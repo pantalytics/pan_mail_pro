@@ -326,6 +326,19 @@ class PanMailRoutingLog(models.Model):
     # ------------------------------------------------------------------ #
 
     @api.model
+    def _may_link(self):
+        """Whether this user may correct a match: `link_to`'s own rule.
+
+        One answer for the method and for the screen. The Inbox reads it off
+        the session (`pan_mail_can_link`) and draws Change link, Link it there
+        and Link to a record only for somebody it is true for, because a
+        button that ends in an access error is a promise the screen breaks
+        (#401). The method still asks, since it answers `call_kw` from any
+        session.
+        """
+        return self.env.user.has_group('pan_mail_pro.group_mail_mailbox_manager')
+
+    @api.model
     def link_to(self, message_ids, model, res_id):
         """Move messages onto another record, and remember the correction.
 
@@ -356,7 +369,7 @@ class PanMailRoutingLog(models.Model):
         and `res_id` are not fields an ordinary user may set -- which is the
         whole reason this lives in one method instead of at a dozen call sites.
         """
-        if not self.env.user.has_group('pan_mail_pro.group_mail_mailbox_manager'):
+        if not self._may_link():
             raise AccessError(_("Linking mail to a record is for mailbox managers."))
         if not model or not res_id or model not in self.env:
             raise UserError(_("That record no longer exists."))

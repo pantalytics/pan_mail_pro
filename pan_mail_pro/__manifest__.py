@@ -192,6 +192,7 @@
             'pan_mail_pro/static/src/compat/attachment_list.js',
             'pan_mail_pro/static/src/compat/attachment_list.xml',
             'pan_mail_pro/static/src/js/chatter_door.js',
+            'pan_mail_pro/static/src/js/failure_reason.js',
             'pan_mail_pro/static/src/js/improve.js',
             'pan_mail_pro/static/src/js/wallet_noise.js',
             'pan_mail_pro/static/src/js/conversation_view/use_panes.js',
