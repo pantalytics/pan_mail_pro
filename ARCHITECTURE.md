@@ -1886,6 +1886,16 @@ The two ids we need only exist on a created draft:
 1. `POST /users/{email}/messages` → returns `internetMessageId` and `conversationId`
 2. `POST /users/{email}/messages/{id}/send`
 
+**Accepted is final (#279).** Once `send_message` reports success the mail
+is on the wire, and a rollback cannot call it back: a mail left `outgoing`
+is one the queue sends again a minute later. So `_after_acceptance` writes
+`sent` first, as the system, and runs everything after it (`_record_sent`,
+the access row, the caller's callback) as the system and behind a savepoint.
+What still raises there is logged and recorded as
+`outgoing.after_send_failed`; it never reaches the mail's state. At Emovr an
+AccessError on the chatter write after the send rolled `sent` back and the
+customer got two copies.
+
 `internetMessageId` prevents the Sent Items sync from re-importing our own mail,
 and `conversationId` is the thread handle. For a reply, step 1 becomes
 `createReply` on the parent's provider id, then a PATCH — see §6.
@@ -2288,7 +2298,7 @@ So every failure the module catches is also **recorded**, as one row with a
 **code** from a fixed list (`pan_mail_error.CODES`: `incoming.mailbox_failed`,
 `outgoing.send_failed`, `oauth.token_revoked`, `inbox.rpc_failed`, ...), the
 flow, the mailbox or account it concerned, the exception's first line and its
-traceback. Four codes name a failure the sync or the send survived, so the
+traceback. Five codes name a failure the sync or the send survived, so the
 mail is in Odoo or on the wire and the row is the only sign something was
 lost:
 
@@ -2300,6 +2310,9 @@ lost:
   mail was imported without them
 - `outgoing.sent_copy_failed`: the mail went out but its copy could not be
   filed in the Sent folder
+- `outgoing.after_send_failed`: the provider accepted the mail but the
+  bookkeeping after it (the lens fields, the thread index, the notification
+  rows) raised; the mail stays `sent` and is never sent again (#279)
 
 One code is never recorded: `incoming.sync_stale` is counted when the
 heartbeat is built, one per `active` mailbox that has not finished a sync run
