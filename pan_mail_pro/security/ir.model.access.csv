@@ -18,3 +18,4 @@ access_pan_mail_mailbox_access_manager,pan.mail.mailbox.access.manager,model_pan
 access_pan_mail_sync_run_manager,pan.mail.sync.run.manager,model_pan_mail_sync_run,pan_mail_pro.group_mail_mailbox_manager,1,1,1,1
 access_pan_mail_mailbox_cursor_user,pan.mail.mailbox.cursor.user,model_pan_mail_mailbox_cursor,base.group_user,1,0,0,0
 access_pan_mail_mailbox_cursor_manager,pan.mail.mailbox.cursor.manager,model_pan_mail_mailbox_cursor,pan_mail_pro.group_mail_mailbox_manager,1,1,1,1
+access_pan_mail_message_private_system,pan.mail.message.private.system,model_pan_mail_message_private,base.group_system,1,0,0,0

@@ -485,6 +485,7 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 |-------|---------|
 | `pan.mail.matcher` | The thread-matching rule ladder. No provider, no HTTP, no mailbox needed |
 | `pan.mail.message.ref` | Every Message-ID under which one `mail.message` may be referenced |
+| `pan.mail.message.private` | The messages only their mailbox's owner and their recipients may read: unplaced mail from a personal mailbox (#292) |
 | `pan.mail.thread.link` | Thread handle → Odoo record, **scoped to the mailbox**. One row per key |
 
 **Seeing what happened**
@@ -3710,6 +3711,7 @@ Record rules narrow the rows a group may see:
 | `rule_mail_account_own` | `pan.mail.account` | internal user | the user's own accounts, and service accounts with no user (a Gmail or IMAP shared mailbox) |
 | `rule_mail_account_manager_all` | `pan.mail.account` | Mailbox Manager | all |
 | `rule_mail_draft_own` | `pan.mail.draft` | internal user | the user's own, and nobody else's; no manager exception |
+| `rule_message_private_owner` | `mail.message` | everyone (global) | a message with a `pan.mail.message.private` row only for its mailbox's owner and its recipients (`partner_ids`); every other message as Odoo has it |
 
 A rule is not an ACL and a group on a menu is neither: a client action opens
 by URL and every public model method answers `call_kw`, so the Inbox's read
@@ -3734,6 +3736,24 @@ door 1. So does mail that reached the reader: the dedup files a mail two
 colleagues received in one mailbox, and the other's copy puts its owner on
 `partner_ids` (`pan.mail.fetcher._note_copy`, #435), so a Cc is never hidden
 from the person it was sent to.
+
+**The contact form says the same (#292).** The clause above holds on the
+Inbox only; the contact's own chatter is Odoo's, and it showed a colleague's
+unplaced mail to everyone. So the sync marks it: a mail imported from a
+personal mailbox that lands on the sender's contact gets a row in
+`pan.mail.message.private`, which `mail.message.x_is_private` (not stored,
+searchable) reads, and the global rule `rule_message_private_owner` lets only
+the owner of its mailbox and its recipients read it, everywhere. A table and
+not a column on `mail_message`, because a host that pulls the code before
+`-u` would fail every request on a missing column (#255); before `-u` the
+table and the rule do not exist and nothing reads them.
+`link_to` keeps the flag true to where the mail is: linked to a record it is
+cleared and the record's access decides; moved back to the contact it is set
+again. A stored flag and not a rule over `x_mailbox_id` and `model`, because
+a message somebody posted on the contact's chatter from Odoo is not the
+sync's fallback and must stay as readable as Odoo made it. Mail imported
+before 19.0.45.0.0 has no row and reads as it did; marking it is a backfill
+over `mail_message`, best run with the fetch cron off.
 
 **Which mailboxes the Inbox lists.** Your own personal mailbox and the
 shared ones, for an administrator too (`_listed_mailbox_domain`, read by
@@ -3854,7 +3874,7 @@ eight groups:
 | Pipeline | `test_incoming_sync.py`, `test_incoming_sync_gmail.py`, `test_incoming_mail.py`, `test_incoming_gates.py`, `test_internal_domains.py`, `test_mail_matcher.py`, `test_thread_drift.py`, `test_reply_sync.py`, `test_attachments.py`, `test_routing_log.py`, `test_mail_coverage.py`, `test_sync_sends_nothing.py` | Fetch → filter → match → post, the reply that comes back to its record, and the one invariant of the sync's outbound side |
 | Sending | `test_outgoing_mail.py`, `test_outgoing_threading.py`, `test_recipient_split.py`, `test_recipient_columns.py`, `test_no_mailbox_fallback.py`, `test_system_notifications.py`, `test_internal_notes.py` | Routing, threading, one mail for the To line and one send per follower, what leaves when nothing is configured, and what a note never does |
 | Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
-| The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_failed_reply.py`, `test_live_mailbox.py`, `test_remote_images.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py` | What the Inbox may show and to whom, every public method over RPC, read state, drafts, correcting a match and who may, a reply that failed and why, the live mailbox, remote images held until asked for, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
+| The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_failed_reply.py`, `test_live_mailbox.py`, `test_remote_images.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py`, `test_private_mail.py` | What the Inbox may show and to whom, a colleague's unplaced mail kept off the contact too, every public method over RPC, read state, drafts, correcting a match and who may, a reply that failed and why, the live mailbox, remote images held until asked for, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
 | The outside | `test_oauth_routes.py`, `test_pantalytics_app.py`, `test_pantalytics_switch.py`, `test_connect_banner.py`, `test_license.py`, `test_inbox_gate.py`, `test_mail_limit.py`, `test_neutralized.py`, `test_copy.py`, `test_staging.py`, `test_hosting.py`, `test_errors.py`, `test_improve.py` | Every route this module opens and who may call it, signing in with Microsoft through the Pantalytics app and moving an own registration to it, the Pantalytics link and the Inbox's gate that connects it, the month's mails it counts and what it pauses over them, a copied database that must not talk to a provider and shows its outgoing mail in the host's catcher instead, and connects as staging of its production, where the Odoo runs and that an Odoo.sh staging branch is a copy, the error ledger, and what leaves for PostHog |
 | Migrations | `test_account_migration.py`, `test_rename_migration.py`, `test_provider_migration.py`, `test_sync_level_migration.py`, `test_session_schema_behind.py`, `test_cron_schema_behind.py`, `test_upgrade_columns.py`, `test_sync_cursor.py` | The scripts in `migrations/`, run against real rows, and the page load between a pull and the `-u` |
 
