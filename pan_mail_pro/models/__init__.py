@@ -29,4 +29,5 @@ from . import mail_thread
 from . import pan_mail_coverage
 from . import res_partner
 from . import pan_mail_draft
+from . import pan_mail_message_private
 from . import pan_mail_conversation

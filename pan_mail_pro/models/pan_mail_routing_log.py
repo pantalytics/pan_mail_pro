@@ -404,11 +404,7 @@ class PanMailRoutingLog(models.Model):
         })
         # Linked to a record, the record's own access decides; moved back to
         # the contact, it is unplaced again and its mailbox's owner's (#292).
-        Message = self.env['mail.message']
-        private = messages.sudo().filtered(
-            lambda m: Message._is_private_landing(model, m.x_mailbox_id))
-        (messages.sudo() - private).filtered('x_is_private').write({'x_is_private': False})
-        private.filtered(lambda m: not m.x_is_private).write({'x_is_private': True})
+        self.env['pan.mail.message.private'].mark(messages, model)
 
         logs = self.sudo().search([('mail_message_id', 'in', messages.ids)])
         self._relink_threads(logs, model, record)

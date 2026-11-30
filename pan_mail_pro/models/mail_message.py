@@ -24,6 +24,7 @@ rows that are notes and system logs, which are the overwhelming majority.
 """
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError
+from odoo.tools.sql import table_exists
 
 # Written on a `mail.message` write that copies the provider's read state in
 # (the import, the refresh), so it is not pushed straight back out to the
@@ -245,43 +246,35 @@ class MailMessage(models.Model):
     # -------------------------------------------------------------------------
     # Private: unplaced mail from somebody's personal mailbox (#292)
     #
-    # A mail the matcher could not place lands on the sender's contact, and a
-    # contact is readable by every internal user, so the same mail the Inbox
-    # hides (`pan.mail.conversation._whose_domain`) was one click away on the
-    # contact form. The rule `rule_message_private_owner` hides a message
-    # carrying this flag from everyone but its mailbox's owner and the people
-    # it reached (`partner_ids`, #435).
-    #
-    # A stored flag rather than a rule over `x_mailbox_id` and `model`: the
-    # flag says "the sync put this here because nothing else fitted", which a
-    # message a user posted on the contact's chatter never is. Written by the
-    # fetcher on import and by `link_to` when a person moves the conversation.
-    #
-    # No index: the rule asks "is it false", which is nearly every row, and an
-    # index on this table is a lock on it during the upgrade. The column is
-    # made by `migrations/19.0.45.0.0/pre-mail-292.py`; rows from before it
-    # stay readable as they were.
+    # Not stored: the mark is a row in `pan.mail.message.private`, so this
+    # table gains no column a code-first deploy would miss (#255). The field
+    # exists for `rule_message_private_owner` to search on, and to read.
     # -------------------------------------------------------------------------
     x_is_private = fields.Boolean(
         string='Private',
-        default=False,
-        copy=False,
-        readonly=True,
+        compute='_compute_x_is_private',
+        search='_search_x_is_private',
         help='Imported from a personal mailbox and linked to nothing but the '
              "sender's contact: readable by the mailbox owner and the people it "
              'reached, nobody else.',
     )
 
-    @api.model
-    def _is_private_landing(self, model, mailbox):
-        """Whether mail of `mailbox` that sits on a `model` record is private.
+    def _compute_x_is_private(self):
+        Private = self.env['pan.mail.message.private'].sudo()
+        if not self.ids or not table_exists(self.env.cr, Private._table):
+            self.x_is_private = False
+            return
+        marked = set(Private.search(
+            [('message_id', 'in', self.ids)]).message_id.ids)
+        for message in self:
+            message.x_is_private = message.id in marked
 
-        Only a personal mailbox has an owner to keep it for, and only the
-        contact is the place mail goes when nothing placed it. A shared
-        mailbox's contact-only mail is the team's pile to work through.
-        """
-        return bool(model == 'res.partner' and mailbox
-                    and mailbox.sudo().mailbox_type == 'personal')
+    def _search_x_is_private(self, operator, value):
+        if operator not in ('=', '!=') or not isinstance(value, bool):
+            return NotImplemented
+        rows = self.env['pan.mail.message.private'].sudo()._search([])
+        private = (operator == '=') == value
+        return [('id', 'in' if private else 'not in', rows.subselect('message_id'))]
 
     # -- computes ---------------------------------------------------------- #
 

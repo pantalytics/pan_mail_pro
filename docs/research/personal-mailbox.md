@@ -51,7 +51,7 @@ be imported with one action, which runs the existing fetcher with
 `pan_mail_force_import`. From that moment it is ordinary Odoo data under
 ordinary Odoo rules -- linked to a record, it is readable by whoever may read
 that record. Left on the sender's contact it is marked private (#292,
-`mail.message.x_is_private`) and stays the mailbox owner's and its
+`pan.mail.message.private`) and stays the mailbox owner's and its
 recipients', on the contact form as in the Inbox. The block list is still not overridable: `force_import` lifts the
 filters, never the objection.
 

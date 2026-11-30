@@ -53,7 +53,8 @@
         <!--
             Unplaced mail from a personal mailbox lands on the sender's
             contact, and a contact is readable by every internal user. The
-            sync marks such a message private (mail.message.x_is_private) and
+            sync marks such a message private (a pan.mail.message.private row,
+            searched through mail.message.x_is_private) and
             this rule keeps it for the mailbox's owner and the people it
             reached (#292, #435). Global, so no group widens it: an
             administrator does not read a colleague's mailbox either. The

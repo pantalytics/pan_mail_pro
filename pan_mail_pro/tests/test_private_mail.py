@@ -4,8 +4,9 @@
 The Inbox hid a colleague's contact-only mail (`_whose_domain`), and the
 contact form showed it to everyone: an unplaced mail lands on the sender's
 contact, and a contact is readable by every internal user. The sync now marks
-such a message `x_is_private`, and `rule_message_private_owner` keeps it for
-the mailbox's owner and the people it reached.
+such a message with a `pan.mail.message.private` row, and
+`rule_message_private_owner` keeps it for the mailbox's owner and the people
+it reached.
 """
 from unittest.mock import patch
 
@@ -112,3 +113,16 @@ class TestPrivateMail(MailProTestCase):
 
         Log.link_to(message.ids, 'res.partner', contact)
         self.assertTrue(message.x_is_private, 'unplaced again, private again')
+
+    def test_mail_message_gains_no_column(self):
+        """#255: Odoo reads `mail_message` on every request, and a host that
+        pulls the code before `-u` must not fail on a column it lacks."""
+        message = self._import(self.personal_mailbox, '<private-006@example.com>')
+        self.env.cr.execute(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_name = 'mail_message' AND column_name = 'x_is_private'")
+        self.assertFalse(self.env.cr.fetchall())
+        self.assertFalse(self.env['mail.message']._fields['x_is_private'].store)
+        self.assertEqual(
+            self.env['pan.mail.message.private'].search([]).message_id, message,
+            'the mark is a row of its own')

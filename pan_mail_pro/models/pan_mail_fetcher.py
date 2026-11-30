@@ -1342,11 +1342,6 @@ class PanMailFetcher(models.AbstractModel):
                     # earlier attempt through msg_dict never managed.
                     'x_email_to': to_addresses,
                     'x_email_cc': cc_addresses,
-                    # Unplaced mail from a personal mailbox is its owner's
-                    # to read, not every colleague's who opens the contact
-                    # (#292).
-                    'x_is_private': self.env['mail.message']._is_private_landing(
-                        target_record._name, mailbox),
                     # The provider's own handle, and what the provider says
                     # about this mail's read state right now. Both are the
                     # mailbox's facts rather than Odoo's: the handle is how
@@ -1359,6 +1354,9 @@ class PanMailFetcher(models.AbstractModel):
                     'x_is_read': bool(full_message.get(
                         'is_read', provider_is_read)),
                 })
+                # Unplaced mail from a personal mailbox is its owner's to
+                # read, not every colleague's who opens the contact (#292).
+                self.env['pan.mail.message.private'].mark(message)
 
             _logger.info(f"[Incoming Mail] Successfully processed: {internet_message_id} -> {target_record._name}/{target_record.id}")
             return True

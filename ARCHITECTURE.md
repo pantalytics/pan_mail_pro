@@ -485,6 +485,7 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 |-------|---------|
 | `pan.mail.matcher` | The thread-matching rule ladder. No provider, no HTTP, no mailbox needed |
 | `pan.mail.message.ref` | Every Message-ID under which one `mail.message` may be referenced |
+| `pan.mail.message.private` | The messages only their mailbox's owner and their recipients may read: unplaced mail from a personal mailbox (#292) |
 | `pan.mail.thread.link` | Thread handle → Odoo record, **scoped to the mailbox**. One row per key |
 
 **Seeing what happened**
@@ -3701,7 +3702,7 @@ Record rules narrow the rows a group may see:
 | `rule_mail_account_own` | `pan.mail.account` | internal user | the user's own accounts, and service accounts with no user (a Gmail or IMAP shared mailbox) |
 | `rule_mail_account_manager_all` | `pan.mail.account` | Mailbox Manager | all |
 | `rule_mail_draft_own` | `pan.mail.draft` | internal user | the user's own, and nobody else's; no manager exception |
-| `rule_message_private_owner` | `mail.message` | everyone (global) | a message marked `x_is_private` only for its mailbox's owner and its recipients (`partner_ids`); every other message as Odoo has it |
+| `rule_message_private_owner` | `mail.message` | everyone (global) | a message with a `pan.mail.message.private` row only for its mailbox's owner and its recipients (`partner_ids`); every other message as Odoo has it |
 
 A rule is not an ACL and a group on a menu is neither: a client action opens
 by URL and every public model method answers `call_kw`, so the Inbox's read
@@ -3730,16 +3731,20 @@ from the person it was sent to.
 **The contact form says the same (#292).** The clause above holds on the
 Inbox only; the contact's own chatter is Odoo's, and it showed a colleague's
 unplaced mail to everyone. So the sync marks it: a mail imported from a
-personal mailbox that lands on the sender's contact gets
-`mail.message.x_is_private`, and the global rule `rule_message_private_owner`
-lets only the mailbox's owner and its recipients read it, everywhere.
+personal mailbox that lands on the sender's contact gets a row in
+`pan.mail.message.private`, which `mail.message.x_is_private` (not stored,
+searchable) reads, and the global rule `rule_message_private_owner` lets only
+the owner of its mailbox and its recipients read it, everywhere. A table and
+not a column on `mail_message`, because a host that pulls the code before
+`-u` would fail every request on a missing column (#255); before `-u` the
+table and the rule do not exist and nothing reads them.
 `link_to` keeps the flag true to where the mail is: linked to a record it is
 cleared and the record's access decides; moved back to the contact it is set
 again. A stored flag and not a rule over `x_mailbox_id` and `model`, because
 a message somebody posted on the contact's chatter from Odoo is not the
-sync's fallback and must stay as readable as Odoo made it. Rows imported
-before 19.0.45.0.0 carry no flag and read as they did; marking them is a
-full-table UPDATE on `mail_message`, which needs the fetch cron off.
+sync's fallback and must stay as readable as Odoo made it. Mail imported
+before 19.0.45.0.0 has no row and reads as it did; marking it is a backfill
+over `mail_message`, best run with the fetch cron off.
 
 **Which mailboxes the Inbox lists.** Your own personal mailbox and the
 shared ones, for an administrator too (`_listed_mailbox_domain`, read by
