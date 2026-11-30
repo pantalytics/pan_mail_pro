@@ -3590,6 +3590,20 @@ Two consequences, and what the module does about each:
   the fetch cron, the heartbeat cron (#280) and `mail.mail.send` (#247) log
   one warning naming `-u pan_mail_pro` and do nothing else; mail stays queued.
   The session flags catch the error in a savepoint instead (#256).
+- *Nobody sees the wait.* A warning is not in a host's error scan, and the
+  heartbeat's `module_version` is the manifest on disk, so on 30-11 a release
+  reached 17 instances, none ran `-u`, and it looked healthy from everywhere
+  (#479). The same three callers now also compare the database's
+  `latest_version` with the code's: when either that or a missing column says
+  the database is behind, the line is an ERROR once a day and a
+  `schema.behind` row in `pan.mail.error`, so the heartbeat's `errors`
+  carries it to Pantalytics. A version behind with every column in place
+  does not pause anything. With a column or table missing the fetch cron
+  waits, and the heartbeat still goes out unless the table behind is one it
+  needs (`HEARTBEAT_TABLES`: the link and the ledger); it says
+  `schema.behind` in that same body and leaves out each count whose tables
+  are behind (`_heartbeat_counts`), which the platform reads as not
+  reported.
 - *Where Odoo reads first, nothing can wait.* Odoo reads every stored column
   of the logged-in `res.users` before any module code runs, and every column
   of `mail.message` and `res.partner` on every chatter. A new stored field
