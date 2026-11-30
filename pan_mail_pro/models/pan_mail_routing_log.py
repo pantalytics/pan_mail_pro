@@ -32,6 +32,7 @@ import logging
 from odoo import models, fields, api, _
 from odoo.exceptions import AccessError, UserError
 from ..compat import Domain
+from .ir_http import warn_if_schema_behind
 
 _logger = logging.getLogger(__name__)
 
@@ -480,8 +481,10 @@ class PanMailRoutingLog(models.Model):
         is worth keeping forever — the value of a routing row is highest in the
         days after it is written. Rows flagged for review survive regardless of
         age until someone ticks them off, because those are the ones somebody
-        asked to keep.
+        asked to keep. Not while the database is behind the code (#477).
         """
+        if warn_if_schema_behind(self.env, _logger, 'Mail Matcher'):
+            return
         days = self._retention_days()
         cutoff = fields.Datetime.subtract(fields.Datetime.now(), days=days)
         stale = self.sudo().search([
