@@ -7,6 +7,9 @@ rows, PostgreSQL aborted the upgrade and the host restarted on the new code.
 The concurrency case below replays that on two real connections: the ORM's
 fill fails the way the upgrade did, and `add_column` does not.
 """
+import importlib.util
+from pathlib import Path
+
 import psycopg2
 
 from odoo.sql_db import db_connect
@@ -59,6 +62,31 @@ class TestUpgradeColumns(TransactionCase):
         self.assertEqual(cr.fetchone()[0], 5)
         self.assertEqual(_column(cr, 'pan_upgrade_probe', 'enabled')[:2], ('bool', 'YES'))
         self.assertEqual(_column(cr, 'pan_upgrade_probe', 'kind')[:2], ('varchar', 'NO'))
+
+    def test_a_database_from_before_sync_enabled_gets_it_without_a_rewrite(self):
+        """19.0.44.0.1's pre-migrate, on a database below 19.0.41.0.0: the
+        column the 26-11 upgrade failed to fill, made with no row written."""
+        self.env['pan.mail.domain'].set_domains(['company.test'])
+        mailbox = self.env['pan.mail.mailbox'].create({'email': 'before@company.test'})
+        self.env.flush_all()
+        cr = self.env.cr
+        cr.execute("ALTER TABLE pan_mail_mailbox DROP COLUMN sync_enabled")
+        self.env.invalidate_all()
+
+        path = Path(__file__).resolve().parents[1] / 'migrations' / '19.0.44.0.1' / 'pre-migrate.py'
+        spec = importlib.util.spec_from_file_location('pan_mail_pro_pre_44_0_1', path)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        script.migrate(cr, '19.0.40.2.2')
+
+        # PostgreSQL keeps a default it added without a rewrite in the catalogue.
+        cr.execute("""
+            SELECT atthasmissing FROM pg_attribute
+             WHERE attrelid = 'pan_mail_mailbox'::regclass AND attname = 'sync_enabled'
+        """)
+        self.assertTrue(cr.fetchone()[0], "the column was made by rewriting rows")
+        self.assertTrue(mailbox.sync_enabled)
+        script.migrate(cr, '19.0.44.0.0')  # the column exists: nothing happens
 
     def test_unknown_type_is_refused(self):
         with self.assertRaises(ValueError):
