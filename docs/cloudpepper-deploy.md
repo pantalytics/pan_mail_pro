@@ -48,6 +48,27 @@ The other two causes, in order of how often they hit:
   then restart. Odoo regenerates them.
 - **A core update with no module upgrade after it.** Same fix as step 4.
 
+## Crons keep running during -u
+
+Cloudpepper runs `-u` next to the live service, and there is no setting to
+pause the crons (Cloudpepper support, 30-11-2026). The fetch cron writes
+`pan_mail_mailbox` every minute. A new stored field with a default makes the
+ORM fill every row inside the upgrade's repeatable-read transaction; a row the
+cron wrote meanwhile aborts the upgrade, and Cloudpepper restarts on the new
+code anyway. That was Juffermans prod on 26-11-2026: `column
+pan_mail_mailbox.sync_enabled does not exist` from 09:25 to 14:40 UTC.
+
+- **A new field with a default:** a pre-migrate in the new version's folder
+  makes the column with `pan_mail_pro/upgrade.py`'s `add_column`. No row is
+  written, and Odoo skips its own fill. `tools/ci_upgrade_columns.py` fails a
+  branch that forgets it.
+- **Anything that rewrites rows** of a table a cron writes (a data migration, a
+  rename, a new stored compute): switch the cron off on each instance first,
+  release, check `ir_module_module`, switch it back on.
+- **A failed upgrade** shows in the Cloudpepper dashboard's notification
+  center. After every release with a schema change, compare
+  `list_installed_modules` with the manifest anyway.
+
 ## Flags per instance
 
 `set_module_auto_deploy` carries two independent switches:
