@@ -295,3 +295,45 @@ class TestNoNewPerRequestColumns(TransactionCase):
             'on the missing column (#255). Put the state in a model of its '
             'own, or add it to PER_REQUEST_COLUMNS knowing every instance '
             'needs the upgrade at once.')
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestCleanupWhileBehind(TransactionCase):
+    """#477: Odoo's autovacuum and the routing log cron ran the cleanup on a
+    table the upgrade had not made yet (`pan_mail_sync_run` on Juffermans
+    staging, 27-11-2026): a traceback a day per method until `-u`. They now
+    ask the schema first, like the fetch cron, and leave the rows alone."""
+
+    def _rename(self, sql):
+        self.env.flush_all()
+        self.env.cr.execute(sql)
+        self.env.invalidate_all()
+
+    def _assert_waits(self, model, method, logger):
+        with self.assertLogs(logger, 'WARNING') as logs:
+            self.assertIsNone(getattr(self.env[model], method)())
+        self.assertIn('run -u pan_mail_pro', logs.output[0])
+
+    def test_the_setup_is_real(self):
+        """Without the check, the cleanup's search raises."""
+        self._rename('ALTER TABLE pan_mail_sync_run RENAME TO pan_mail_sync_run_before_u')
+        with self.assertRaises(errors.UndefinedTable), \
+                self.assertLogs('odoo.sql_db', 'ERROR'), self.env.cr.savepoint():
+            self.env['pan.mail.sync.run'].sudo().search_count([])
+
+    def test_the_run_cleanup_waits_for_a_missing_table(self):
+        self._rename('ALTER TABLE pan_mail_sync_run RENAME TO pan_mail_sync_run_before_u')
+        self._assert_waits('pan.mail.sync.run', '_gc_runs',
+                           'odoo.addons.pan_mail_pro.models.pan_mail_sync_run')
+
+    def test_the_error_cleanup_waits_for_a_missing_column(self):
+        self._rename('ALTER TABLE pan_mail_error RENAME COLUMN code TO code_before_u')
+        self._assert_waits('pan.mail.error', '_gc_errors',
+                           'odoo.addons.pan_mail_pro.models.pan_mail_error')
+
+    def test_the_routing_log_cleanup_waits_for_a_missing_column(self):
+        self._rename(
+            'ALTER TABLE pan_mail_routing_log RENAME COLUMN needs_review TO needs_review_before_u')
+        self._assert_waits('pan.mail.routing.log', '_gc_routing_logs',
+                           'odoo.addons.pan_mail_pro.models.pan_mail_routing_log')
+
