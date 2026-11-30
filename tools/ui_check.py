@@ -1394,7 +1394,7 @@ class Checks:
     # The two everyday questions -- have I read it, is it in Odoo -- come
     # first; the triage filters sit under them.
     FILTERS = ('Unread', 'Read', 'Not in Odoo', 'In Odoo', 'Flagged',
-               'Linked to a contact', 'Linked to nothing', 'Date')
+               'Linked to a contact', 'Date')
 
     def conversation_view(self):
         """The Inbox renders four panes with real mail in them.
@@ -2690,10 +2690,10 @@ class Checks:
         that works over RPC and leaves the screen showing the old state is a
         bug a green Python suite cannot see.
 
-        "Linked to a contact" is the filter this works from, not "Linked to
-        nothing". A mail the ladder could not place is still linked to
-        something, and the contact is what -- delivered, to a place nobody is
-        looking, which is the whole reason the filter exists.
+        "Linked to a contact" is the filter this works from: a mail the
+        ladder could not place is still linked to something, and the contact
+        is what -- delivered, to a place nobody is looking, which is the
+        whole reason the filter exists.
 
         A contact is a record (#422), so the conversation reads "Linked to
         <contact>" like any other, never "not linked", and the suggestion is

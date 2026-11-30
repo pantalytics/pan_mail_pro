@@ -69,7 +69,8 @@ decides whether a mail arrives.
 **One surface: the Inbox, not the routing log.** `pan.mail.routing.log` is an
 audit table under Settings → Technical and nobody works a queue there. Twice now
 (19.0.7.0.0) this module has learned that. The inbox already has the two folders
-this lives in, `On a contact only` and `Linked to nothing`, and
+this lives in, `On a contact only` (`Linked to nothing` was removed in
+19.0.44.0.0, #149: nothing lands there), and
 `pan.mail.conversation._rejected_for()` already reads what the matcher turned
 down.
 

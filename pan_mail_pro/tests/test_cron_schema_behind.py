@@ -7,13 +7,21 @@ of the fetch cron and the heartbeat raise `UndefinedColumn`: a traceback a
 minute and no sync, with nothing saying what to do. They now ask the schema
 first and log one warning naming the fix.
 """
-from unittest.mock import patch
+import logging
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
 
 from psycopg2 import errors
 
+from odoo import fields, release
 from odoo.tests import TransactionCase, tagged
 
-from odoo.addons.pan_mail_pro.models.ir_http import missing_columns
+from odoo.addons.pan_mail_pro.models.ir_http import missing_columns, warn_if_schema_behind
+
+# A database behind (and ahead of) whatever series this checkout is cut for:
+# 19.0.1.0.0 is not behind 18.0.44.0.0.
+OLD = f'{release.series}.1.0.0'
+NEWER = f'{release.series}.999.0.0'
 
 FETCHER_LOG = 'odoo.addons.pan_mail_pro.models.pan_mail_fetcher'
 LICENSE_LOG = 'odoo.addons.pan_mail_pro.models.pan_mail_license'
@@ -59,7 +67,11 @@ class TestCronSchemaBehind(TransactionCase):
         self.assertIn('pan_mail_mailbox.sync_enabled', logs.output[0])
 
     def test_the_heartbeat_cron_warns_once_and_reads_nothing(self):
-        self._behind()
+        """Behind on a table the heartbeat itself reads: it waits for `-u`."""
+        self.env.flush_all()
+        self.env.cr.execute(
+            'ALTER TABLE pan_mail_license RENAME COLUMN last_error TO last_error_before_u')
+        self.env.invalidate_all()
         License = type(self.env['pan.mail.license'])
         with patch.object(License, 'current') as current, \
                 self.assertLogs(LICENSE_LOG, 'WARNING') as logs:
@@ -83,6 +95,164 @@ class TestCronSchemaBehind(TransactionCase):
             self.assertTrue(mail.send())
         self.assertIn('run -u pan_mail_pro', logs.output[0])
         self.assertEqual(mail.state, 'outgoing')
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestSchemaBehindIsReported(TransactionCase):
+    """#479: on 30-11-2026 a release reached 17 instances and none ran `-u`.
+    The release added no column, so nothing paused, nothing was logged above
+    a warning, and the heartbeat said the version on disk. Now the gap is an
+    ERROR line and a `schema.behind` row once a day, and the heartbeat's
+    `errors` carries the code to Pantalytics."""
+
+    LOG = 'odoo.addons.pan_mail_pro.models.pan_mail_fetcher'
+
+    def _database_on(self, version):
+        """What a host that pulled the code and never ran `-u` has: the old
+        version in `latest_version`. Rolled back with the test."""
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE ir_module_module SET latest_version = %s WHERE name = 'pan_mail_pro'",
+            [version])
+        self.env.invalidate_all()
+
+    def _rows(self):
+        return self.env['pan.mail.error'].sudo().search([('code', '=', 'schema.behind')])
+
+    def _check(self):
+        logger = logging.getLogger(self.LOG)
+        return warn_if_schema_behind(self.env, logger, 'Incoming Mail')
+
+    def test_a_database_behind_the_code_is_recorded(self):
+        self._database_on(OLD)
+        with self.assertLogs(self.LOG, 'ERROR') as logs:
+            paused = self._check()
+        self.assertFalse(paused, 'every column is there: nothing to pause')
+        self.assertIn('run -u pan_mail_pro', logs.output[0])
+        self.assertIn(OLD, logs.output[0])
+        row = self._rows()
+        self.assertEqual(len(row), 1)
+        self.assertIn(f'database on {OLD}', row.message)
+
+    def test_the_heartbeat_carries_the_code(self):
+        self._database_on(OLD)
+        with self.assertLogs(self.LOG, 'ERROR'):
+            self._check()
+        since = fields.Datetime.now() - timedelta(hours=24)
+        codes = [row['code'] for row in self.env['pan.mail.license']._error_report(since)]
+        self.assertIn('schema.behind', codes)
+
+    def test_a_database_on_the_code_is_not_recorded(self):
+        with self.assertNoLogs(self.LOG, 'WARNING'):
+            self.assertFalse(self._check())
+        self.assertFalse(self._rows())
+
+    def test_a_database_ahead_of_the_code_is_not_recorded(self):
+        """A rollback of the code without a restore: not this issue."""
+        self._database_on(NEWER)
+        with self.assertNoLogs(self.LOG, 'WARNING'):
+            self._check()
+        self.assertFalse(self._rows())
+
+    def test_once_a_day_not_once_a_minute(self):
+        self._database_on(OLD)
+        with self.assertLogs(self.LOG, 'ERROR'):
+            self._check()
+        with self.assertNoLogs(self.LOG, 'WARNING'):
+            for _minute in range(3):
+                self._check()
+        self.assertEqual(len(self._rows()), 1)
+
+    def test_a_missing_column_is_recorded_once_and_still_pauses(self):
+        self.env.flush_all()
+        self.env.cr.execute(
+            'ALTER TABLE pan_mail_mailbox RENAME COLUMN sync_enabled TO sync_enabled_before_u')
+        self.env.invalidate_all()
+        with self.assertLogs(self.LOG, 'WARNING') as first:
+            self.assertTrue(self._check())
+        with self.assertLogs(self.LOG, 'WARNING') as second:
+            self.assertTrue(self._check())
+        self.assertEqual([r.levelname for r in first.records], ['ERROR'])
+        self.assertIn('pan_mail_mailbox.sync_enabled', first.output[0])
+        self.assertEqual([r.levelname for r in second.records], ['WARNING'])
+        self.assertEqual(len(self._rows()), 1)
+
+    def test_nothing_is_recorded_without_the_ledger(self):
+        """A database from before the error table: the line, and no write
+        that would fail on a table that is not there."""
+        self._database_on(OLD)
+        with patch('odoo.addons.pan_mail_pro.models.ir_http.missing_columns',
+                   return_value=['pan_mail_error.code']), \
+                self.assertLogs(self.LOG, 'WARNING') as logs:
+            self.assertTrue(self._check())
+        self.assertEqual([r.levelname for r in logs.records], ['WARNING'])
+        self.assertFalse(self._rows())
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestHeartbeatWhileBehind(TransactionCase):
+    """#479: a table the heartbeat does not need is behind the code (a new
+    column on the mailbox, or 19.0.43.0.0's new `pan_mail_mailbox_cursor`
+    table). The fetch cron waits for `-u`; the heartbeat goes out, says
+    `schema.behind` and leaves out what it cannot read."""
+
+    def _mailbox_column_behind(self):
+        self.env.flush_all()
+        self.env.cr.execute(
+            'ALTER TABLE pan_mail_mailbox RENAME COLUMN sync_enabled TO sync_enabled_before_u')
+        self.env.invalidate_all()
+
+    def _cursor_table_behind(self):
+        self.env.flush_all()
+        self.env.cr.execute(
+            'ALTER TABLE pan_mail_mailbox_cursor RENAME TO pan_mail_mailbox_cursor_before_u')
+        self.env.invalidate_all()
+
+    def _assert_body_says_behind(self, left_out, kept):
+        body = self.env['pan.mail.license']._heartbeat_body()
+        self.assertIn('schema.behind', [e['code'] for e in body['errors']])
+        self.assertTrue(body['module_version'])
+        for key in left_out:
+            self.assertNotIn(key, body, 'not reported, rather than a guess')
+        for key in kept:
+            self.assertIn(key, body, 'its tables are in step with the code')
+
+    def test_a_mailbox_column_behind_still_builds_the_heartbeat(self):
+        self._mailbox_column_behind()
+        self._assert_body_says_behind(
+            left_out=('sync_ok', 'setup', 'mails_by_day', 'mails_sent_24h'),
+            kept=('mailboxes_connected', 'coverage', 'rules'))
+
+    def test_a_missing_table_still_builds_the_heartbeat(self):
+        self._cursor_table_behind()
+        self.assertIn('pan_mail_mailbox_cursor.mailbox_id', missing_columns(self.env))
+        # The mail counts read the mailbox, not its cursor: they still go.
+        self._assert_body_says_behind(
+            left_out=('sync_ok', 'setup'),
+            kept=('mails_by_day', 'mails_sent_24h', 'mailboxes_connected'))
+
+    def test_the_fetch_cron_pauses_and_the_heartbeat_cron_sends(self):
+        self._cursor_table_behind()
+        License = type(self.env['pan.mail.license'])
+        Provider = type(self.env['pan.mail.provider'])
+        with patch.object(License, '_retry_if_stuck') as retry, \
+                self.assertLogs(FETCHER_LOG, 'WARNING'):
+            self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
+        retry.assert_not_called()
+        link = MagicMock()
+        with patch.object(License, 'current', return_value=link), \
+                patch.object(Provider, '_forget_unused_own_registration') as forget, \
+                self.assertLogs(LICENSE_LOG, 'WARNING'):
+            self.env['pan.mail.license']._cron_heartbeat()
+        link._heartbeat_guarded.assert_called_once()
+        forget.assert_not_called()
+
+    def test_a_healthy_database_reports_everything(self):
+        body = self.env['pan.mail.license']._heartbeat_body()
+        self.assertNotIn('schema.behind', [e['code'] for e in body['errors']])
+        for key in ('sync_ok', 'setup', 'mails_by_day', 'mailboxes_connected',
+                    'coverage', 'rules'):
+            self.assertIn(key, body)
+
 
 # The stored columns this module puts on the models Odoo reads on every
 # request (`res.users`: the logged-in user, before any module code runs) or

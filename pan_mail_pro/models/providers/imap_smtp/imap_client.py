@@ -413,7 +413,7 @@ class ImapSmtpClient(models.AbstractModel):
                 if account.imap_security == 'starttls':
                     conn.starttls(ssl.create_default_context())
             conn.login(account._imap_login(),
-                       password if password is not None else account.password)
+                       password if password is not None else account._get_password())
         except (imaplib.IMAP4.error, OSError) as e:
             raise UserError(_(
                 'Could not connect to IMAP server %(host)s: %(error)s',
@@ -448,7 +448,7 @@ class ImapSmtpClient(models.AbstractModel):
                 conn = smtplib.SMTP(host, port, timeout=timeout)
                 if account.smtp_security == 'starttls':
                     conn.starttls(context=ssl.create_default_context())
-            conn.login(account._imap_login(), account.password)
+            conn.login(account._imap_login(), account._get_password())
         except (smtplib.SMTPException, OSError) as e:
             raise UserError(_(
                 'Could not connect to SMTP server %(host)s: %(error)s',

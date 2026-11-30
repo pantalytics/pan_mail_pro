@@ -36,9 +36,12 @@ came out of it read as one conversation, which is what people open this screen
 to find.
 """
 import base64
+import html
 import logging
 import re
 from datetime import datetime
+
+from lxml import etree, html as lxml_html
 
 from odoo import models, api, fields, _
 from odoo.exceptions import AccessError, UserError
@@ -89,6 +92,64 @@ INLINE_IMAGE_TYPES = {'image/png', 'image/jpeg', 'image/jpg', 'image/gif',
 # Per image. A larger one keeps its broken cid: rather than putting megabytes
 # of base64 into one RPC answer; "Add to Odoo" still files it whole.
 MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024
+
+# A remote image is fetched the moment a body is drawn, and a tracking pixel is
+# exactly that: the sender learns who opened the mail, when and from which
+# address. Every body this screen hands out has its remote images held back:
+# the URL moves to `data-pan-<attribute>` and the reading pane puts it back
+# only when the reader asks (#316). `cid:` and `data:` images come from the
+# mail itself and stay. `//host` is remote too: it inherits the page's scheme.
+REMOTE_URL = re.compile(r'^\s*(?:https?:)?//', re.IGNORECASE)
+REMOTE_SRCSET = re.compile(r'(?:^|,)\s*(?:https?:)?//', re.IGNORECASE)
+REMOTE_CSS_URL = re.compile(
+    r'''url\(\s*(["']?)\s*(?:https?:)?//[^)]*\)''', re.IGNORECASE)
+# The attributes a browser fetches an image from on its own.
+REMOTE_IMAGE_ATTRIBUTES = ('src', 'background', 'poster')
+HELD_PREFIX = 'data-pan-'
+
+
+def hold_remote_images(body):
+    """`body` with every remote image held back, and how many were.
+
+    An element counts once, however many of its attributes pointed out:
+    `src`, `background` and `poster` move to `data-pan-<name>`, a `srcset`
+    with any remote candidate moves whole, and a `style` that loads a remote
+    `url()` moves whole with `none` left in each place. A body with nothing to
+    hold comes back as it was, byte for byte.
+    """
+    if not body or '//' not in body:
+        return body, 0
+    try:
+        root = lxml_html.fragment_fromstring(str(body), create_parent='div')
+    except (etree.ParserError, ValueError):
+        return body, 0
+    held = 0
+    for element in root.iter(etree.Element):
+        moved = False
+        for attribute in REMOTE_IMAGE_ATTRIBUTES:
+            value = element.get(attribute)
+            if value and REMOTE_URL.match(value):
+                element.set(HELD_PREFIX + attribute, value)
+                del element.attrib[attribute]
+                moved = True
+        srcset = element.get('srcset')
+        if srcset and REMOTE_SRCSET.search(srcset):
+            element.set(HELD_PREFIX + 'srcset', srcset)
+            del element.attrib['srcset']
+            moved = True
+        style = element.get('style')
+        if style and REMOTE_CSS_URL.search(style):
+            element.set(HELD_PREFIX + 'style', style)
+            element.set('style', REMOTE_CSS_URL.sub('none', style))
+            moved = True
+        held += moved
+    if not held:
+        return body, 0
+    return ''.join(
+        [html.escape(root.text or '', quote=False)]
+        + [etree.tostring(child, encoding='unicode', method='html') for child in root]
+    ), held
+
 
 # Stop counting a folder here and say "99+". Nobody reads the exact number of
 # conversations in a busy mailbox, and counting it exactly means aggregating
@@ -157,11 +218,6 @@ DRAFTS = 'drafts'
 # folder down to is a `<filter>` in `views/pan_mail_conversation_views.xml`
 # rather than a list here: it produces a domain over `mail.message`, and a
 # domain is the whole contract between that bar and this file.
-#
-# `pan_mail_ungrouped` is the one thing a domain cannot say. Mail linked to
-# nothing is not one conversation, so the filter that asks for it carries that
-# key in its context and the client passes it on as `ungrouped`.
-UNGROUPED_KEY = 'pan_mail_ungrouped'
 
 KINDS = {value: 'folder' for value, _label in MAILBOX_FOLDERS}
 
@@ -186,6 +242,10 @@ ROUTING_RULES = {
 # an `auto_comment` when a template wrote it. Nothing else a chatter produces
 # is a mail somebody typed.
 SENT_TYPES = ('comment', 'auto_comment')
+# A notification in one of these did not reach its recipient: Odoo's own
+# `mail.message.has_error`, spelled out so the domain reads the same on every
+# series.
+FAILED_STATUSES = ('bounce', 'exception')
 
 
 class PanMailConversation(models.AbstractModel):
@@ -218,14 +278,23 @@ class PanMailConversation(models.AbstractModel):
         posted to followers is mailed to them, so it is outgoing too, and it
         is not correspondence.
 
+        A reply whose send failed never got `x_direction`, because nothing
+        accepted it, and it is still the last thing its author did on this
+        conversation. So a public post with a failed notification behind it
+        (`bounce` or `exception`, Odoo's own `has_error`) counts too: it shows
+        in the Mail tab as a mail that was not sent (#189), instead of once in
+        an error dialog and then nowhere on this screen.
+
         The second half is whose: `_whose_domain` says what a colleague's
         personal mailbox shows, and it rides on every query this file makes
         because this is the one domain they all start from.
         """
         return ['|', ('message_type', '=', 'email'),
-                '&', '&', ('x_direction', '=', 'outgoing'),
-                ('message_type', 'in', SENT_TYPES),
-                ('is_internal', '=', False)] + self._whose_domain()
+                '&', '&', ('message_type', 'in', SENT_TYPES),
+                ('is_internal', '=', False),
+                '|', ('x_direction', '=', 'outgoing'),
+                ('notification_ids.notification_status', 'in', FAILED_STATUSES),
+                ] + self._whose_domain()
 
     def _whose_domain(self):
         """A colleague's personal mailbox shows its linked mail, nothing else.
@@ -516,8 +585,7 @@ class PanMailConversation(models.AbstractModel):
 
     @api.model
     def folder_counts(self, mailbox_id=None, partner_id=None,
-                      domain=None, search=None, ungrouped=False,
-                      in_a_mailbox=False):
+                      domain=None, search=None, in_a_mailbox=False):
         """The numbers on the mailbox list, one per folder.
 
         Counted on every read, capped at `COUNT_CAP`. A stored counter would be
@@ -535,13 +603,13 @@ class PanMailConversation(models.AbstractModel):
         """
         self._check_caller()
         base = self._base_domain(mailbox_id, partner_id, domain, in_a_mailbox)
-        totals = self._folder_totals(base, ungrouped)
+        totals = self._folder_totals(base)
         return [self._count_entry(value, label, totals[value])
                 if value != DRAFTS
                 else self._draft_entry(value, label, mailbox_id, search)
                 for value, label in MAILBOX_FOLDERS]
 
-    def _folder_totals(self, domain, ungrouped=False):
+    def _folder_totals(self, domain):
         """Inbox and Sent, from one grouping query over the mailbox's mail.
 
         Inbox is every conversation the domain finds. Sent is the subset
@@ -558,19 +626,10 @@ class PanMailConversation(models.AbstractModel):
         rows come back, Inbox is capped, and the Sent rows among them are
         either all of Sent or more than the cap.
 
-        Under `ungrouped` the list is not grouping either, so the numbers
-        count messages: grouped by direction, Inbox is all of them and Sent
-        is the outgoing bucket. Three rows at most, so no cap is needed.
-
         Returns:
             dict: the uncapped total per folder, `inbox` and `sent`.
         """
         Message = self.env['mail.message']
-        if ungrouped:
-            counts = {direction: count for direction, count in Message._read_group(
-                domain, groupby=['x_direction'], aggregates=['__count'])}
-            return {'inbox': sum(counts.values()),
-                    'sent': counts.get('outgoing', 0)}
         groups = Message._read_group(
             domain, groupby=['model', 'res_id'],
             aggregates=['x_direction:max'],
@@ -608,7 +667,6 @@ class PanMailConversation(models.AbstractModel):
     @api.model
     def search_conversations(self, mailbox_id=None, folder='inbox',
                              partner_id=None, domain=None, search=None,
-                             ungrouped=False,
                              record_model=None, record_id=None,
                              limit=DEFAULT_LIMIT, offset=0, in_a_mailbox=False):
         """One page of conversations, newest first.
@@ -618,12 +676,10 @@ class PanMailConversation(models.AbstractModel):
         a question about it, and the screen keeps them apart because the
         mailbox list is the part people already know how to read.
 
-        `domain` is the search bar's, over `mail.message`. `ungrouped` is the
-        one thing it cannot say: the filter that asks for mail linked to
-        nothing carries `pan_mail_ungrouped` in its context, and the client
-        passes it on here. `search` is the words the reader typed, which is
-        the only part of that bar Drafts can use: those live in a table of
-        their own, so a domain over `mail.message` means nothing to them.
+        `domain` is the search bar's, over `mail.message`. `search` is the
+        words the reader typed, which is the only part of that bar Drafts can
+        use: those live in a table of their own, so a domain over
+        `mail.message` means nothing to them.
 
         `record_model` / `record_id` narrow the list to one record. That is
         door 1 arriving from a chatter: the reader came from a record rather
@@ -664,13 +720,6 @@ class PanMailConversation(models.AbstractModel):
             base = base + [('model', '=', record_model),
                            ('res_id', '=', int(record_id))]
         narrowed = base + self._folder_domain(folder)
-
-        # Mail nobody filed is not one conversation. Grouping it on
-        # (model, res_id) would collapse every unmatched message in the
-        # database into a single row belonging to nobody, which is the exact
-        # opposite of the state that filter exists to make reviewable.
-        if ungrouped:
-            return self._ungrouped_rows(narrowed, limit, offset)
 
         Message = self.env['mail.message']
 
@@ -951,64 +1000,6 @@ class PanMailConversation(models.AbstractModel):
             keys = {link.thread_id for link in links}
         return len(keys) or 1
 
-    @api.model
-    def customer_timeline(self, partner_id, kinds=None, limit=40, offset=0):
-        """One axis for a customer: what is next, then what happened.
-
-        `next` is Salesforce's future half and Odoo's `mail.activity`
-        unchanged. `items` is the past, merged from the kinds asked for.
-
-        Both halves of the merge are fetched to the same depth and the slice
-        happens once, after the sort. Paging the two lists separately serves
-        page one's events again on page two.
-        """
-        self._check_caller()
-        limit, offset = self._page(limit, offset, default=40)
-        kinds = kinds or ['mail', 'activity', 'event']
-        partner = self.env['res.partner'].browse(partner_id)
-        company = partner.commercial_partner_id or partner
-        depth = limit + offset
-
-        merged = []
-        if 'mail' in kinds:
-            merged += [('mail', message) for message in self.env['mail.message'].search(
-                self._base_domain(partner_id=partner_id),
-                order='date desc, id desc', limit=depth,
-            )]
-        if 'event' in kinds:
-            merged += [('event', message) for message in self.env['mail.message'].search([
-                ('message_type', '=', 'notification'),
-                ('model', '=', 'res.partner'),
-                ('res_id', '=', company.id),
-            ], order='date desc, id desc', limit=depth)]
-
-        merged.sort(key=lambda pair: (pair[1].date or datetime.min, pair[1].id),
-                    reverse=True)
-        page = merged[offset:offset + limit]
-
-        items = []
-        for kind, message in page:
-            if kind == 'mail':
-                row = self._message_row(message)
-                row['kind'] = 'mail'
-            else:
-                row = {
-                    'kind': 'event',
-                    'id': message.id,
-                    'date': message.date,
-                    'subject': message.subject or _('Update'),
-                    'author': message.author_id.display_name or '',
-                    'model': message.model,
-                    'res_id': message.res_id,
-                }
-            items.append(row)
-
-        return {
-            'next': self._next_for(company) if 'activity' in kinds else [],
-            'items': items,
-            'has_more': len(merged) > offset + limit,
-        }
-
     # ------------------------------------------------------------------
     # Your own mailbox, read from the provider
     #
@@ -1243,6 +1234,8 @@ class PanMailConversation(models.AbstractModel):
             row['body'] = self._embed_inline_images(
                 client, account, mailbox, message,
                 html_sanitize(body if message.get('body_is_html') else plaintext2html(body)))
+        # After the embedding: a cid: is a data: URI by now and stays.
+        row['body'], row['blocked_images'] = hold_remote_images(row['body'])
         row['linked_record'] = link or False
         # Whose mail this is, for the head start of the picker Add to Odoo
         # opens. One message, so one lookup; the list rows go without.
@@ -1498,26 +1491,6 @@ class PanMailConversation(models.AbstractModel):
     # Batch helpers: one query for the page, never one per row
     # ------------------------------------------------------------------
 
-    def _ungrouped_rows(self, domain, limit, offset):
-        """One row per message, because that is what the reader asked for.
-
-        Nothing groups these: they are the mails the matcher could not place,
-        and the whole point of that filter is to look at them one at a time.
-        The domain is the search bar's, so a reader who combines that filter
-        with another one gets every matching message on its own row -- the
-        one case this drops rather than handles, because a page that is half
-        conversations and half messages cannot be paged.
-        """
-        messages = self.env['mail.message'].search(
-            domain, order='date desc, id desc', limit=limit, offset=offset,
-        )
-        rows = []
-        for message in messages:
-            row = self._conversation_row(message, 1)
-            row['message_id'] = message.id
-            rows.append(row)
-        return rows
-
     def _newest_per_group(self, domain, groups):
         """The newest message of each group, as one recordset.
 
@@ -1669,7 +1642,6 @@ class PanMailConversation(models.AbstractModel):
             # contact's own when there is one; otherwise what the wire said.
             'author_email': (message.author_id.email
                              or self._first_address(message.email_from)),
-            'body': message.body or '',
             'direction': message.x_direction or '',
             'model': message.model or False,
             'res_id': message.res_id or 0,
@@ -1689,12 +1661,33 @@ class PanMailConversation(models.AbstractModel):
             ) or (message.x_direction == 'incoming'
                   and message.x_mailbox_id.email or ''),
             'cc': message.x_email_cc or '',
+            # Why this one did not go out, or '' for every mail that did.
+            'failure': self._failure_of(message),
         }
+        row['body'], row['blocked_images'] = hold_remote_images(message.body or '')
         if row['kind'] == 'event':
             # A record event usually has no body at all: what happened is in
             # the tracking values, and without them the row is a blank line.
             row['tracking'] = self._tracking_rows(message)
         return row
+
+    def _failure_of(self, message):
+        """The sentence a failed send left behind, or ''.
+
+        Read off the failed `mail.notification` rows, where `mail.mail._fail`
+        and Odoo's own send both write it; sudo because those rows are the
+        recipients' and the rule on them reads only your own. The message is
+        one the reader may already read, and the sentence names the mailbox,
+        never the mail. A failed send with no sentence still says so.
+        """
+        if message.message_type not in SENT_TYPES:
+            return ''
+        failed = message.sudo().notification_ids.filtered(
+            lambda notification: notification.notification_status in FAILED_STATUSES)
+        if not failed:
+            return ''
+        return next((n.failure_reason for n in failed if n.failure_reason),
+                    '') or _('The mail was not sent.')
 
     @staticmethod
     def _first_address(value):
@@ -1711,6 +1704,10 @@ class PanMailConversation(models.AbstractModel):
         one mistake on this screen a customer eventually reads about.
         """
         if message.x_direction or message.message_type == 'email':
+            return 'mail'
+        if not message.is_internal and self._failure_of(message):
+            # A reply that failed never left, so it has no direction, and it
+            # is still the mail its author meant to send, not a note.
             return 'mail'
         if message.message_type == 'notification':
             return 'event'
@@ -2306,19 +2303,6 @@ class PanMailConversation(models.AbstractModel):
         if 'email_from' in Model._fields and partner.email:
             return [('email_from', 'ilike', partner.email)]
         return None
-
-    def _next_for(self, company):
-        """This customer's open activities, soonest first.
-
-        Scoped to the customer whose timeline is on screen. An earlier version
-        OR'd in every activity assigned to the reader anywhere in the database,
-        which put somebody else's stock count under a customer's
-        correspondence.
-        """
-        return self._activity_rows(self.env['mail.activity'].search(
-            [('res_model', '=', 'res.partner'), ('res_id', '=', company.id)],
-            order='date_deadline asc', limit=5,
-        ))
 
     def _activity_rows(self, activities):
         """One shape for an open activity, wherever it is listed."""
