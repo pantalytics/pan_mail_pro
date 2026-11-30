@@ -187,11 +187,12 @@ Outlook already open.
 ## How it is paid for
 
 Per mail, per Odoo instance, through the Pantalytics account. Every connected
-Odoo gets a free number of mails a month, counted on what reaches Odoo, sent
-and received alike. More than that is bought in paid packs on the account,
-which bills through Stripe. Over the free mails without a card, incoming sync
-waits until the next month or a card; sending never stops, because the module
-took over Odoo's own mail and holding that hostage would break more than mail.
+Odoo gets 500 mails a month free, counted on what reaches Odoo, sent and
+received alike (the first import of a mailbox does not count). Above that it
+is 6 euro per 100, invoiced once a month through the account and Stripe. Over
+500 without a card, incoming sync waits until a card is added; sending still
+goes out, capped at 200 a day as a spam guard, because the module took over
+Odoo's own mail and stopping it would break more than mail.
 No seats: a new colleague is never the thing that hits the limit. The numbers
 and the plan are in odoo-mcp-pro-admin `docs/plans/mail-pro-billing.md`, and
 what the module does with the answer is in ARCHITECTURE.md (*Over the month's

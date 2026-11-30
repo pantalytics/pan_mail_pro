@@ -9,9 +9,9 @@ change).
 ## The MVP, in one sentence
 
 A customer runs Mail Pro on an Odoo instance connected to a Pantalytics
-account, and we can see what they send. Billing is per mail: a free number
-of mails a month per Odoo instance, more in paid packs on the Pantalytics
-account, which bills through Stripe (odoo-mcp-pro-admin
+account, and we can see what they send. Billing is per mail: 500 mails a
+month free per Odoo instance, then 6 euro per 100, invoiced monthly through
+the Pantalytics account and Stripe (odoo-mcp-pro-admin
 `docs/plans/mail-pro-billing.md`, agreed 2026-11-02; it replaced the daily
 send limit of
 [mail-pro-paid.md](https://github.com/pantalytics/mail-pro-admin/blob/main/docs/plans/mail-pro-paid.md)).
@@ -73,7 +73,7 @@ healthy mailboxes, heartbeat today.
 | A way to put an installation on Pro or Max | mail-pro-admin | **Yes**, as a script or one SQL line. Not a page |
 | Rollout of the gate to Juffermans (7.14.0) and EmoVR (still `pan_outlook_pro` 19.0.1.0.17) | #126 | **Yes.** They are the customers |
 | End-user doc for Connect to Pantalytics | docs/ | **Yes**, one page |
-| Paid packs and the card, through Stripe | the Pantalytics account (`mail-pro-billing.md`) | **Yes.** The free mails have to run out somewhere a customer can pay; the module's half (#365) ships |
+| The monthly invoice and the card, through Stripe | the Pantalytics account (`mail-pro-billing.md`) | **Yes.** The free mails have to run out somewhere a customer can pay; the module's half (#365) ships |
 | Download page, per-instance detail, revoke button, staff view | mail-pro-admin, phase 3 | No. Cloudpepper pulls git; revoke and staff views are psql |
 | CRM `x_mailpro_*` fields via odoo_sync | phase 4 | No |
 | Chatter door, customer timeline, Cc block | conversation-view.md | No. Sell the Inbox that exists |

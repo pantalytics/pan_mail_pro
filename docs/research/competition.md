@@ -152,7 +152,7 @@ The honest reading of the survey is that (2) is the bet and (1) is the shop
 window.
 
 Decided since (2026-11-02): (2) without the seats. Mail Pro is paid per mail,
-a free number a month per Odoo instance and paid packs on top, billed through
+500 mails a month free per Odoo instance, then 6 euro per 100, billed through
 the Pantalytics account. Missive is still what the price is set against; a
 seat count is not how it is metered. The product brief's *How it is paid for*
 has the decision.
