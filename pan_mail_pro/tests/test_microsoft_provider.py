@@ -168,6 +168,70 @@ class TestMicrosoftTokenLifecycle(TransactionCase):
         account.invalidate_recordset()
         self.assertEqual(account._get_refresh_token(), 'still-mine')
 
+    # ------------------------------------------------------------------ #
+    # A grant from before the identity was kept learns it at a refresh (#351)
+    # ------------------------------------------------------------------ #
+    def test_a_refresh_reads_me_once_for_a_grant_that_never_said_who_it_is(self):
+        """Emovr: the migration wrote `info@` on an account whose sign-in is
+        anna@stalero. The first refresh asks `/me` and keeps the answer; the
+        address the mailboxes route on is left alone."""
+        account = self._account(
+            email='info@emovr.test', access_token='stale', refresh_token='r',
+            token_expiry=fields.Datetime.now() - timedelta(minutes=1))
+        me = self._ok_response({'id': 'obj-anna', 'mail': 'anna@stalero.test',
+                                'userPrincipalName': 'anna@stalero.test',
+                                'displayName': 'Anna'})
+        with patch(GRAPH_POST, return_value=self._ok_response(
+                {'access_token': 'fresh', 'expires_in': 3600})), \
+                patch(GRAPH_GET, return_value=me) as get:
+            self.client.get_valid_token(account)
+        get.assert_called_once()
+        self.assertEqual(get.call_args.kwargs['headers']['Authorization'], 'Bearer fresh')
+        self.assertEqual(account.provider_user_id, 'obj-anna')
+        self.assertEqual(account.principal_name, 'anna@stalero.test')
+        self.assertEqual(account.identity_name, 'Anna')
+        self.assertEqual(account.email, 'info@emovr.test')
+        self.assertEqual(account._sign_in_address(), 'anna@stalero.test')
+
+        # Known now: the next refresh asks nothing.
+        account.token_expiry = fields.Datetime.now() - timedelta(minutes=1)
+        with patch(GRAPH_POST, return_value=self._ok_response(
+                {'access_token': 'fresher', 'expires_in': 3600})), \
+                patch(GRAPH_GET) as get:
+            self.client.get_valid_token(account)
+        get.assert_not_called()
+
+    def test_a_grant_that_knows_its_identity_is_not_asked_again(self):
+        account = self._account(
+            access_token='stale', refresh_token='r', principal_name='graph_user@test.local',
+            token_expiry=fields.Datetime.now() - timedelta(minutes=1))
+        with patch(GRAPH_POST, return_value=self._ok_response(
+                {'access_token': 'fresh', 'expires_in': 3600})), \
+                patch(GRAPH_GET) as get:
+            self.client.get_valid_token(account)
+        get.assert_not_called()
+        self.assertFalse(account.provider_user_id)
+
+    def test_me_not_answering_writes_nothing_and_the_refresh_still_works(self):
+        account = self._account(
+            access_token='stale', refresh_token='r',
+            token_expiry=fields.Datetime.now() - timedelta(minutes=1))
+        with patch(GRAPH_POST, return_value=self._ok_response(
+                {'access_token': 'fresh', 'expires_in': 3600})), \
+                patch(GRAPH_GET, side_effect=requests.exceptions.ConnectionError('down')):
+            self.assertEqual(self.client.get_valid_token(account), 'fresh')
+        self.assertFalse(account.principal_name)
+        self.assertFalse(account.provider_user_id)
+
+    def test_a_delegation_refusal_names_the_principal_not_the_stale_address(self):
+        account = self._account(email='info@emovr.test',
+                                principal_name='anna@stalero.test')
+        mailbox = MagicMock(email='verkoop@emovr.test')
+        exc = self._http_error({'error': {'code': 'ErrorAccessDenied'}})
+        reason = self.client._delegation_denied_reason(exc, account, mailbox)
+        self.assertIn('anna@stalero.test', reason)
+        self.assertNotIn('info@emovr.test', reason)
+
     def test_no_expiry_and_no_access_token_raises(self):
         """An account that was never authorized must say so, not return None
         and fail later with an opaque 401 from Graph."""

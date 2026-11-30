@@ -1263,6 +1263,15 @@ registration's, or a consumer Google account, is refused with the reason
 (`identity_refusal`, `oauth.tenant_mismatch`) rather than failing at the
 first send with a 404 that reads like a missing right.
 
+A grant from before 19.0.28.0.0 kept none of it, and a migration may have
+written somebody else's address on it (#351, Emovr: `info@` on a sign-in
+that is anna@stalero). So the first successful refresh of an account with no
+`principal_name` asks `read_user_info` once with the fresh token
+(`pan.mail.account._learn_identity`) and fills the empty identity fields; the
+address is left alone, because the mailboxes route on it. The sentences that
+name the sign-in an administrator grants rights to read
+`_sign_in_address()`: the principal name, the address only when none is known.
+
 The mailbox form is one page (#420). On a personal mailbox, the owner rule
 (`owner_is_address`, the address is the owner's own) hides Owner: whoever
 connected it owns it, and changing that is archiving the mailbox and
