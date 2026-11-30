@@ -24,6 +24,7 @@ rows that are notes and system logs, which are the overwhelming majority.
 """
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError
+from odoo.tools.sql import table_exists
 
 # Written on a `mail.message` write that copies the provider's read state in
 # (the import, the refresh), so it is not pushed straight back out to the
@@ -229,18 +230,54 @@ class MailMessage(models.Model):
     # provider boundary (ARCHITECTURE.md section 3).
     # -------------------------------------------------------------------------
     x_email_to = fields.Char(
-        string='To',
+        # Not "To": mail.mail inherits this field beside its own email_to,
+        # and two fields called "To" on one model is a warning at every
+        # registry load and a guess in every export list (#167).
+        string='Mail To',
         readonly=True,
         help='To addresses as they stood on the mail. Written by the sync; '
              'display only.',
     )
 
     x_email_cc = fields.Char(
-        string='Cc',
+        string='Mail Cc',
         readonly=True,
         help='Cc addresses as they stood on the mail. Written by the sync; '
              'display only.',
     )
+
+    # -------------------------------------------------------------------------
+    # Private: unplaced mail from somebody's personal mailbox (#292)
+    #
+    # Not stored: the mark is a row in `pan.mail.message.private`, so this
+    # table gains no column a code-first deploy would miss (#255). The field
+    # exists for `rule_message_private_owner` to search on, and to read.
+    # -------------------------------------------------------------------------
+    x_is_private = fields.Boolean(
+        string='Private',
+        compute='_compute_x_is_private',
+        search='_search_x_is_private',
+        help='Imported from a personal mailbox and linked to nothing but the '
+             "sender's contact: readable by the mailbox owner and the people it "
+             'reached, nobody else.',
+    )
+
+    def _compute_x_is_private(self):
+        Private = self.env['pan.mail.message.private'].sudo()
+        if not self.ids or not table_exists(self.env.cr, Private._table):
+            self.x_is_private = False
+            return
+        marked = set(Private.search(
+            [('message_id', 'in', self.ids)]).message_id.ids)
+        for message in self:
+            message.x_is_private = message.id in marked
+
+    def _search_x_is_private(self, operator, value):
+        if operator not in ('=', '!=') or not isinstance(value, bool):
+            return NotImplemented
+        rows = self.env['pan.mail.message.private'].sudo()._search([])
+        private = (operator == '=') == value
+        return [('id', 'in' if private else 'not in', rows.subselect('message_id'))]
 
     # -- computes ---------------------------------------------------------- #
 

@@ -286,6 +286,49 @@ class PanMailAccount(models.Model):
         name = identity.get('name') or self.identity_name
         return f'{name} ({email})' if name and name != email else email
 
+    def _sign_in_address(self):
+        """The name this sign-in is known by at the provider: the principal
+        name where one was reported, the address otherwise.
+
+        Not always the same thing. A grant from before the identity was kept
+        may carry an address that is not the one that signed in (#351), and a
+        guest's principal name is not an address at all. What an
+        administrator grants rights to is the principal.
+        """
+        self.ensure_one()
+        return self.principal_name or self.email
+
+    def _learn_identity(self, client, token, id_token=None):
+        """Read who this sign-in is, once, for a grant that never said (#351).
+
+        A grant made before 19.0.28 kept no identity: `principal_name`,
+        `provider_user_id` and `identity_name` are empty, and every sentence
+        that names the sign-in falls back to `email`, which a migration may
+        have filled with somebody else's address. The refresh that just
+        handed back a working token asks the provider through its own
+        client (`read_user_info`, which never raises), and the answer is
+        written on the row.
+
+        At most once: an account with a principal name is left alone, so a
+        refresh is one call to the provider for an old grant and none for
+        every other. Only empty fields are filled; the address is not
+        touched, because the mailboxes route on it.
+        """
+        self.ensure_one()
+        if self.principal_name or not token:
+            return
+        identity = client.read_user_info(token, id_token=id_token)
+        vals = {}
+        for key, field_name in (('provider_user_id', 'provider_user_id'),
+                                ('principal_name', 'principal_name'),
+                                ('name', 'identity_name')):
+            if identity.get(key) and not self[field_name]:
+                vals[field_name] = identity[key]
+        if vals:
+            self.sudo().write(vals)
+            _logger.info('[OAuth] Learned the identity of account %s: %s',
+                         self.id, vals.get('principal_name') or self.principal_name)
+
     def has_scope(self, scope):
         """Does this grant carry `scope`, as the provider reported it?
 

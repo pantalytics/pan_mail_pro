@@ -10,6 +10,8 @@ than a SendAs on somebody else's token.
 The HTTP is mocked at the requests boundary, the same way common.py mocks Graph.
 No real network, no real Google client.
 """
+import base64
+import json
 from datetime import datetime, timedelta
 
 from odoo import fields
@@ -765,6 +767,31 @@ class TestGoogleProvider(TransactionCase):
         account.invalidate_recordset()
         self.assertEqual(account._get_access_token(), 'fresh')
         self.assertEqual(account._get_refresh_token(), 'the-refresh')
+
+    def test_a_refresh_reads_the_profile_once_for_a_grant_that_never_said(self):
+        """#351 on Gmail: the profile names the address, the id_token beside
+        the refreshed access token carries `sub`."""
+        account = self._google_account(
+            access_token='stale', refresh_token='r',
+            token_expiry=fields.Datetime.now() - timedelta(minutes=1))
+        claims = base64.urlsafe_b64encode(json.dumps(
+            {'sub': 'g-123', 'email': 'gmail_user@test.local'}).encode()).decode().rstrip('=')
+        with patch(GMAIL_POST, return_value=self._ok_response(
+                {'access_token': 'fresh', 'expires_in': 3600,
+                 'id_token': f'e30.{claims}.sig'})), \
+                patch(GMAIL_GET, return_value=self._ok_response(
+                    {'emailAddress': 'gmail_user@test.local'})) as get:
+            self.client.get_valid_token(account)
+        get.assert_called_once()
+        self.assertEqual(account.principal_name, 'gmail_user@test.local')
+        self.assertEqual(account.provider_user_id, 'g-123')
+
+        account.token_expiry = fields.Datetime.now() - timedelta(minutes=1)
+        with patch(GMAIL_POST, return_value=self._ok_response(
+                {'access_token': 'fresher', 'expires_in': 3600})), \
+                patch(GMAIL_GET) as get:
+            self.client.get_valid_token(account)
+        get.assert_not_called()
 
     def test_invalid_grant_tells_the_user_to_reconnect(self):
         """A revoked/expired refresh token must surface as a reconnect prompt,

@@ -50,6 +50,30 @@
             </field>
         </record>
 
+        <!--
+            Unplaced mail from a personal mailbox lands on the sender's
+            contact, and a contact is readable by every internal user. The
+            sync marks such a message private (a pan.mail.message.private row,
+            searched through mail.message.x_is_private) and
+            this rule keeps it for the mailbox's owner and the people it
+            reached (#292, #435). Global, so no group widens it: an
+            administrator does not read a colleague's mailbox either. The
+            subquery on the mailbox runs as superuser, as every rule does.
+        -->
+        <record id="rule_message_private_owner" model="ir.rule">
+            <field name="name">Message: private mail is visible to its mailbox owner and recipients only</field>
+            <field name="model_id" ref="mail.model_mail_message"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="False"/>
+            <field name="perm_unlink" eval="True"/>
+            <field name="domain_force">
+                ['|', '|', ('x_is_private', '=', False),
+                 ('x_mailbox_id.owner_user_id', '=', user.id),
+                 ('partner_ids', 'in', user.partner_id.ids)]
+            </field>
+        </record>
+
         <record id="rule_mailbox_manager_all" model="ir.rule">
             <field name="name">Mailbox: managers see all mailboxes</field>
             <field name="model_id" ref="model_pan_mail_mailbox"/>

@@ -36,6 +36,22 @@ class TestRecipientColumns(MailProTestCase):
         self.mailbox = self.personal_mailbox
         self.mailbox.write({'sync_level': 'everyone'})
 
+    def test_labels_do_not_repeat_odoo_own(self):
+        """mail.mail inherits both columns beside its own To and Cc (#167).
+
+        Two fields with one label is a warning at every registry load and two
+        identical columns in an export list or in Studio.
+        """
+        for model in ('mail.message', 'mail.mail'):
+            fields = self.env[model]._fields
+            labels = {}
+            for name, field in fields.items():
+                labels.setdefault(field.string, []).append(name)
+            for ours in ('x_email_to', 'x_email_cc'):
+                self.assertEqual(
+                    labels[fields[ours].string], [ours],
+                    '%s.%s shares its label %r' % (model, ours, fields[ours].string))
+
     def _normalized(self, **overrides):
         message = {
             'provider_message_id': 'X1',

@@ -44,6 +44,7 @@ import traceback as traceback_module
 
 from odoo import SUPERUSER_ID, api, fields, models
 
+from .ir_http import warn_if_schema_behind
 from .mail_provider_client import PROVIDER_SELECTION
 
 _logger = logging.getLogger(__name__)
@@ -193,6 +194,9 @@ class PanMailError(models.Model):
 
     @api.autovacuum
     def _gc_errors(self):
+        """Not while the database is behind the code (#477)."""
+        if warn_if_schema_behind(self.env, _logger, 'Mail Pro'):
+            return
         cutoff = fields.Datetime.subtract(fields.Datetime.now(), days=RETENTION_DAYS)
         stale = self.sudo().search([('create_date', '<', cutoff)])
         if stale:

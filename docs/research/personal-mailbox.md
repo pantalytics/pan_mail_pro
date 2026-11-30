@@ -49,10 +49,10 @@ That settles three questions at once.
 **Reading is private; filing is public.** A live row that is not in Odoo can
 be imported with one action, which runs the existing fetcher with
 `pan_mail_force_import`. From that moment it is ordinary Odoo data under
-ordinary Odoo rules -- a mail from a colleague filed this way lands on that
-colleague's contact and is readable by whoever may read contacts. The screen
-says so at the moment of the click, because that is the only moment it
-matters. The block list is still not overridable: `force_import` lifts the
+ordinary Odoo rules -- linked to a record, it is readable by whoever may read
+that record. Left on the sender's contact it is marked private (#292,
+`pan.mail.message.private`) and stays the mailbox owner's and its
+recipients', on the contact form as in the Inbox. The block list is still not overridable: `force_import` lifts the
 filters, never the objection.
 
 ## What this is not

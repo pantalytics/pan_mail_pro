@@ -1354,6 +1354,9 @@ class PanMailFetcher(models.AbstractModel):
                     'x_is_read': bool(full_message.get(
                         'is_read', provider_is_read)),
                 })
+                # Unplaced mail from a personal mailbox is its owner's to
+                # read, not every colleague's who opens the contact (#292).
+                self.env['pan.mail.message.private'].mark(message)
 
             _logger.info(f"[Incoming Mail] Successfully processed: {internet_message_id} -> {target_record._name}/{target_record.id}")
             return True

@@ -499,6 +499,10 @@ class MicrosoftGraphClient(models.AbstractModel):
                 'refresh_token': token_data.get('refresh_token') or refresh_token,
                 'token_expiry': expiry,
             })
+            # A grant from before the identity was kept says who it is
+            # now, once (#351).
+            account._learn_identity(self, token_data.get('access_token'),
+                                    token_data.get('id_token'))
 
             return token_data.get('access_token')
         except requests.exceptions.RequestException as e:
@@ -646,7 +650,8 @@ class MicrosoftGraphClient(models.AbstractModel):
         it, and the answer is left to the first real send.
         """
         token = self.get_valid_token(account)
-        who = f'{account.identity_name} ({account.email})' if account.identity_name else account.email
+        who = (f'{account.identity_name} ({account._sign_in_address()})'
+               if account.identity_name else account._sign_in_address())
         target = requests.utils.quote(address, safe='@')
         answer = access_shape()
 
@@ -713,7 +718,7 @@ class MicrosoftGraphClient(models.AbstractModel):
         return _(
             '%(who)s cannot send from %(mailbox)s. An administrator grants '
             'Full Access and Send As on that address in the Exchange admin '
-            'center.', who=account.email, mailbox=mailbox.email)
+            'center.', who=account._sign_in_address(), mailbox=mailbox.email)
 
     @staticmethod
     def _graph_error_code(exception):

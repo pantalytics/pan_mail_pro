@@ -18,6 +18,8 @@ import logging
 
 from odoo import api, fields, models, _
 
+from .ir_http import warn_if_schema_behind
+
 _logger = logging.getLogger(__name__)
 
 # How long a run that read nothing and failed nothing is kept.
@@ -100,7 +102,10 @@ class PanMailSyncRun(models.Model):
 
     @api.autovacuum
     def _gc_runs(self):
-        """A day for a run that read nothing, thirty for every other one."""
+        """A day for a run that read nothing, thirty for every other one.
+        Not while the database is behind the code (#477)."""
+        if warn_if_schema_behind(self.env, _logger, 'Incoming Mail'):
+            return
         now = fields.Datetime.now()
         empty = fields.Datetime.subtract(now, days=EMPTY_RUN_RETENTION_DAYS)
         old = fields.Datetime.subtract(now, days=RUN_RETENTION_DAYS)
