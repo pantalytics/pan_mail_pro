@@ -9,7 +9,7 @@ first and log one warning naming the fix.
 """
 import logging
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from psycopg2 import errors
 
@@ -62,7 +62,11 @@ class TestCronSchemaBehind(TransactionCase):
         self.assertIn('pan_mail_mailbox.sync_enabled', logs.output[0])
 
     def test_the_heartbeat_cron_warns_once_and_reads_nothing(self):
-        self._behind()
+        """Behind on a table the heartbeat itself reads: it waits for `-u`."""
+        self.env.flush_all()
+        self.env.cr.execute(
+            'ALTER TABLE pan_mail_license RENAME COLUMN last_error TO last_error_before_u')
+        self.env.invalidate_all()
         License = type(self.env['pan.mail.license'])
         with patch.object(License, 'current') as current, \
                 self.assertLogs(LICENSE_LOG, 'WARNING') as logs:
@@ -177,6 +181,72 @@ class TestSchemaBehindIsReported(TransactionCase):
             self.assertTrue(self._check())
         self.assertEqual([r.levelname for r in logs.records], ['WARNING'])
         self.assertFalse(self._rows())
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestHeartbeatWhileBehind(TransactionCase):
+    """#479: a table the heartbeat does not need is behind the code (a new
+    column on the mailbox, or 19.0.43.0.0's new `pan_mail_mailbox_cursor`
+    table). The fetch cron waits for `-u`; the heartbeat goes out, says
+    `schema.behind` and leaves out what it cannot read."""
+
+    def _mailbox_column_behind(self):
+        self.env.flush_all()
+        self.env.cr.execute(
+            'ALTER TABLE pan_mail_mailbox RENAME COLUMN sync_enabled TO sync_enabled_before_u')
+        self.env.invalidate_all()
+
+    def _cursor_table_behind(self):
+        self.env.flush_all()
+        self.env.cr.execute(
+            'ALTER TABLE pan_mail_mailbox_cursor RENAME TO pan_mail_mailbox_cursor_before_u')
+        self.env.invalidate_all()
+
+    def _assert_body_says_behind(self, left_out, kept):
+        body = self.env['pan.mail.license']._heartbeat_body()
+        self.assertIn('schema.behind', [e['code'] for e in body['errors']])
+        self.assertTrue(body['module_version'])
+        for key in left_out:
+            self.assertNotIn(key, body, 'not reported, rather than a guess')
+        for key in kept:
+            self.assertIn(key, body, 'its tables are in step with the code')
+
+    def test_a_mailbox_column_behind_still_builds_the_heartbeat(self):
+        self._mailbox_column_behind()
+        self._assert_body_says_behind(
+            left_out=('sync_ok', 'setup', 'mails_by_day', 'mails_sent_24h'),
+            kept=('mailboxes_connected', 'coverage', 'rules'))
+
+    def test_a_missing_table_still_builds_the_heartbeat(self):
+        self._cursor_table_behind()
+        self.assertIn('pan_mail_mailbox_cursor.mailbox_id', missing_columns(self.env))
+        # The mail counts read the mailbox, not its cursor: they still go.
+        self._assert_body_says_behind(
+            left_out=('sync_ok', 'setup'),
+            kept=('mails_by_day', 'mails_sent_24h', 'mailboxes_connected'))
+
+    def test_the_fetch_cron_pauses_and_the_heartbeat_cron_sends(self):
+        self._cursor_table_behind()
+        License = type(self.env['pan.mail.license'])
+        Provider = type(self.env['pan.mail.provider'])
+        with patch.object(License, '_retry_if_stuck') as retry, \
+                self.assertLogs(FETCHER_LOG, 'WARNING'):
+            self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
+        retry.assert_not_called()
+        link = MagicMock()
+        with patch.object(License, 'current', return_value=link), \
+                patch.object(Provider, '_forget_unused_own_registration') as forget, \
+                self.assertLogs(LICENSE_LOG, 'WARNING'):
+            self.env['pan.mail.license']._cron_heartbeat()
+        link._heartbeat_guarded.assert_called_once()
+        forget.assert_not_called()
+
+    def test_a_healthy_database_reports_everything(self):
+        body = self.env['pan.mail.license']._heartbeat_body()
+        self.assertNotIn('schema.behind', [e['code'] for e in body['errors']])
+        for key in ('sync_ok', 'setup', 'mails_by_day', 'mailboxes_connected',
+                    'coverage', 'rules'):
+            self.assertIn(key, body)
 
 
 # The stored columns this module puts on the models Odoo reads on every

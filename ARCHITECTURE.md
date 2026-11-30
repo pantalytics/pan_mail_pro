@@ -3566,9 +3566,12 @@ Two consequences, and what the module does about each:
   the database is behind, the line is an ERROR once a day and a
   `schema.behind` row in `pan.mail.error`, so the heartbeat's `errors`
   carries it to Pantalytics. A version behind with every column in place
-  does not pause anything. With a column missing the heartbeat itself waits,
-  so there the platform sees the code only after `-u`, and before that a
-  heartbeat that stopped.
+  does not pause anything. With a column or table missing the fetch cron
+  waits, and the heartbeat still goes out unless the table behind is one it
+  needs (`HEARTBEAT_TABLES`: the link and the ledger); it says
+  `schema.behind` in that same body and leaves out each count whose tables
+  are behind (`_heartbeat_counts`), which the platform reads as not
+  reported.
 - *Where Odoo reads first, nothing can wait.* Odoo reads every stored column
   of the logged-in `res.users` before any module code runs, and every column
   of `mail.message` and `res.partner` on every chatter. A new stored field
