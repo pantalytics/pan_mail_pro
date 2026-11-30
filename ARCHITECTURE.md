@@ -221,21 +221,17 @@ view rather than a patched component:
 | Contact, From | `author_id`, `email_from`, each with Odoo's own autocomplete |
 | Unread | `x_is_read = False`, the mailbox's own read state (§9.18) |
 | Linked to a contact | `model = res.partner` |
-| Linked to nothing | `model = False`, and `pan_mail_ungrouped` in its context |
 | Date | Odoo's standard month / quarter / year filter |
 
 Group By and Favourites are off (`searchMenuTypes: ["filter"]`): the grouping
 is the conversation, and a favourite would be a saved search per model rather
 than per screen.
 
-`pan_mail_ungrouped` is the one thing a domain cannot say. Mail filed on
-nothing is not one conversation -- grouping it on `(model, res_id)` would
-collapse every unmatched message in the database into a single row belonging to
-nobody -- so that filter carries the key in its context, the client passes it on
-as `ungrouped=True`, and the list returns one row per message. A reader who
-combines it with another filter gets messages rather than conversations for the
-whole list; that is the case this drops, because a page that is half
-conversations and half messages cannot be paged.
+There is no filter for mail on no document at all (`model = False`). The
+module never writes that state: the fetcher's fallback is the sender's contact,
+so unplaced mail is `Linked to a contact`. And `mail.message._search` shows a
+message with no document to its author alone, which on a real database is the
+customer, so such a filter would be empty for every reader (#149).
 
 The mailbox and the folder are not filters. They are pane 1, and a filter
 saying the same thing twice is two controls that can disagree.
@@ -504,7 +500,7 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 
 | Model | Purpose |
 |-------|---------|
-| `pan.mail.conversation` | AbstractModel, no table. The queries behind the Inbox screen: folders, conversations, one thread with its files and follow-ups, a customer's timeline, and what the chatter's door needs |
+| `pan.mail.conversation` | AbstractModel, no table. The queries behind the Inbox screen: folders, conversations, one thread with its files and follow-ups, and what the chatter's door needs |
 | `pan.mail.draft` | One saved composer: an unsent mail on the record it will be sent from. The only thing the Inbox stores, and private to its author |
 
 Every configuration and diagnostic screen lives under Settings → Technical →
@@ -2176,8 +2172,8 @@ which is the only part of triage that compounds. The inbox says so in those
 words when it confirms.
 
 The word is **linked**, everywhere: the chip row reads `Linked to`, the search
-bar's own filters say `Linked to a contact` and `Linked to nothing`, and the
-report in §7 is called link coverage.
+bar's own filter says `Linked to a contact`, and the report in §7 is called
+link coverage.
 
 **A contact is a record** (#422). A conversation on one is linked, to it: the
 chip row says `Linked to <contact>` the same way it says `Linked to <quote>`,

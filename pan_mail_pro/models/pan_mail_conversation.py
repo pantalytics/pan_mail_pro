@@ -218,11 +218,6 @@ DRAFTS = 'drafts'
 # folder down to is a `<filter>` in `views/pan_mail_conversation_views.xml`
 # rather than a list here: it produces a domain over `mail.message`, and a
 # domain is the whole contract between that bar and this file.
-#
-# `pan_mail_ungrouped` is the one thing a domain cannot say. Mail linked to
-# nothing is not one conversation, so the filter that asks for it carries that
-# key in its context and the client passes it on as `ungrouped`.
-UNGROUPED_KEY = 'pan_mail_ungrouped'
 
 KINDS = {value: 'folder' for value, _label in MAILBOX_FOLDERS}
 
@@ -590,8 +585,7 @@ class PanMailConversation(models.AbstractModel):
 
     @api.model
     def folder_counts(self, mailbox_id=None, partner_id=None,
-                      domain=None, search=None, ungrouped=False,
-                      in_a_mailbox=False):
+                      domain=None, search=None, in_a_mailbox=False):
         """The numbers on the mailbox list, one per folder.
 
         Counted on every read, capped at `COUNT_CAP`. A stored counter would be
@@ -609,13 +603,13 @@ class PanMailConversation(models.AbstractModel):
         """
         self._check_caller()
         base = self._base_domain(mailbox_id, partner_id, domain, in_a_mailbox)
-        totals = self._folder_totals(base, ungrouped)
+        totals = self._folder_totals(base)
         return [self._count_entry(value, label, totals[value])
                 if value != DRAFTS
                 else self._draft_entry(value, label, mailbox_id, search)
                 for value, label in MAILBOX_FOLDERS]
 
-    def _folder_totals(self, domain, ungrouped=False):
+    def _folder_totals(self, domain):
         """Inbox and Sent, from one grouping query over the mailbox's mail.
 
         Inbox is every conversation the domain finds. Sent is the subset
@@ -632,19 +626,10 @@ class PanMailConversation(models.AbstractModel):
         rows come back, Inbox is capped, and the Sent rows among them are
         either all of Sent or more than the cap.
 
-        Under `ungrouped` the list is not grouping either, so the numbers
-        count messages: grouped by direction, Inbox is all of them and Sent
-        is the outgoing bucket. Three rows at most, so no cap is needed.
-
         Returns:
             dict: the uncapped total per folder, `inbox` and `sent`.
         """
         Message = self.env['mail.message']
-        if ungrouped:
-            counts = {direction: count for direction, count in Message._read_group(
-                domain, groupby=['x_direction'], aggregates=['__count'])}
-            return {'inbox': sum(counts.values()),
-                    'sent': counts.get('outgoing', 0)}
         groups = Message._read_group(
             domain, groupby=['model', 'res_id'],
             aggregates=['x_direction:max'],
@@ -682,7 +667,6 @@ class PanMailConversation(models.AbstractModel):
     @api.model
     def search_conversations(self, mailbox_id=None, folder='inbox',
                              partner_id=None, domain=None, search=None,
-                             ungrouped=False,
                              record_model=None, record_id=None,
                              limit=DEFAULT_LIMIT, offset=0, in_a_mailbox=False):
         """One page of conversations, newest first.
@@ -692,12 +676,10 @@ class PanMailConversation(models.AbstractModel):
         a question about it, and the screen keeps them apart because the
         mailbox list is the part people already know how to read.
 
-        `domain` is the search bar's, over `mail.message`. `ungrouped` is the
-        one thing it cannot say: the filter that asks for mail linked to
-        nothing carries `pan_mail_ungrouped` in its context, and the client
-        passes it on here. `search` is the words the reader typed, which is
-        the only part of that bar Drafts can use: those live in a table of
-        their own, so a domain over `mail.message` means nothing to them.
+        `domain` is the search bar's, over `mail.message`. `search` is the
+        words the reader typed, which is the only part of that bar Drafts can
+        use: those live in a table of their own, so a domain over
+        `mail.message` means nothing to them.
 
         `record_model` / `record_id` narrow the list to one record. That is
         door 1 arriving from a chatter: the reader came from a record rather
@@ -738,13 +720,6 @@ class PanMailConversation(models.AbstractModel):
             base = base + [('model', '=', record_model),
                            ('res_id', '=', int(record_id))]
         narrowed = base + self._folder_domain(folder)
-
-        # Mail nobody filed is not one conversation. Grouping it on
-        # (model, res_id) would collapse every unmatched message in the
-        # database into a single row belonging to nobody, which is the exact
-        # opposite of the state that filter exists to make reviewable.
-        if ungrouped:
-            return self._ungrouped_rows(narrowed, limit, offset)
 
         Message = self.env['mail.message']
 
@@ -1024,64 +999,6 @@ class PanMailConversation(models.AbstractModel):
         if not keys:
             keys = {link.thread_id for link in links}
         return len(keys) or 1
-
-    @api.model
-    def customer_timeline(self, partner_id, kinds=None, limit=40, offset=0):
-        """One axis for a customer: what is next, then what happened.
-
-        `next` is Salesforce's future half and Odoo's `mail.activity`
-        unchanged. `items` is the past, merged from the kinds asked for.
-
-        Both halves of the merge are fetched to the same depth and the slice
-        happens once, after the sort. Paging the two lists separately serves
-        page one's events again on page two.
-        """
-        self._check_caller()
-        limit, offset = self._page(limit, offset, default=40)
-        kinds = kinds or ['mail', 'activity', 'event']
-        partner = self.env['res.partner'].browse(partner_id)
-        company = partner.commercial_partner_id or partner
-        depth = limit + offset
-
-        merged = []
-        if 'mail' in kinds:
-            merged += [('mail', message) for message in self.env['mail.message'].search(
-                self._base_domain(partner_id=partner_id),
-                order='date desc, id desc', limit=depth,
-            )]
-        if 'event' in kinds:
-            merged += [('event', message) for message in self.env['mail.message'].search([
-                ('message_type', '=', 'notification'),
-                ('model', '=', 'res.partner'),
-                ('res_id', '=', company.id),
-            ], order='date desc, id desc', limit=depth)]
-
-        merged.sort(key=lambda pair: (pair[1].date or datetime.min, pair[1].id),
-                    reverse=True)
-        page = merged[offset:offset + limit]
-
-        items = []
-        for kind, message in page:
-            if kind == 'mail':
-                row = self._message_row(message)
-                row['kind'] = 'mail'
-            else:
-                row = {
-                    'kind': 'event',
-                    'id': message.id,
-                    'date': message.date,
-                    'subject': message.subject or _('Update'),
-                    'author': message.author_id.display_name or '',
-                    'model': message.model,
-                    'res_id': message.res_id,
-                }
-            items.append(row)
-
-        return {
-            'next': self._next_for(company) if 'activity' in kinds else [],
-            'items': items,
-            'has_more': len(merged) > offset + limit,
-        }
 
     # ------------------------------------------------------------------
     # Your own mailbox, read from the provider
@@ -1573,26 +1490,6 @@ class PanMailConversation(models.AbstractModel):
     # ------------------------------------------------------------------
     # Batch helpers: one query for the page, never one per row
     # ------------------------------------------------------------------
-
-    def _ungrouped_rows(self, domain, limit, offset):
-        """One row per message, because that is what the reader asked for.
-
-        Nothing groups these: they are the mails the matcher could not place,
-        and the whole point of that filter is to look at them one at a time.
-        The domain is the search bar's, so a reader who combines that filter
-        with another one gets every matching message on its own row -- the
-        one case this drops rather than handles, because a page that is half
-        conversations and half messages cannot be paged.
-        """
-        messages = self.env['mail.message'].search(
-            domain, order='date desc, id desc', limit=limit, offset=offset,
-        )
-        rows = []
-        for message in messages:
-            row = self._conversation_row(message, 1)
-            row['message_id'] = message.id
-            rows.append(row)
-        return rows
 
     def _newest_per_group(self, domain, groups):
         """The newest message of each group, as one recordset.
@@ -2406,19 +2303,6 @@ class PanMailConversation(models.AbstractModel):
         if 'email_from' in Model._fields and partner.email:
             return [('email_from', 'ilike', partner.email)]
         return None
-
-    def _next_for(self, company):
-        """This customer's open activities, soonest first.
-
-        Scoped to the customer whose timeline is on screen. An earlier version
-        OR'd in every activity assigned to the reader anywhere in the database,
-        which put somebody else's stock count under a customer's
-        correspondence.
-        """
-        return self._activity_rows(self.env['mail.activity'].search(
-            [('res_model', '=', 'res.partner'), ('res_id', '=', company.id)],
-            order='date_deadline asc', limit=5,
-        ))
 
     def _activity_rows(self, activities):
         """One shape for an open activity, wherever it is listed."""
