@@ -314,6 +314,10 @@ class GoogleGmailClient(models.AbstractModel):
                 'refresh_token': token_data.get('refresh_token') or refresh_token,
                 'token_expiry': fields.Datetime.now() + timedelta(seconds=expires_in),
             })
+            # A grant from before the identity was kept says who it is
+            # now, once (#351).
+            account._learn_identity(self, token_data.get('access_token'),
+                                    token_data.get('id_token'))
             return token_data.get('access_token')
         except requests.exceptions.RequestException as e:
             error_code = self._error_code(e)
