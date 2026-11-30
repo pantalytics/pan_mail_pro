@@ -351,7 +351,7 @@
                         says how it is narrowed. The states that are ours are
                         filters rather than folders. A folder is a place mail
                         is and the provider decides what those are, while
-                        "linked to nothing" is a question we ask about it, so
+                        "linked to a contact" is a question we ask about it, so
                         the mailbox list never grew them and the facets name
                         the ones in use.
                     -->
@@ -684,6 +684,9 @@
                         </div>
                         <div class="o_mailpro_messages">
                             <article class="o_mailpro_message o_mailpro_message_open">
+                                <t t-call="pan_mail_pro.HeldImages">
+                                    <t t-set="heldMessage" t-value="this.state.live"/>
+                                </t>
                                 <div class="o_mailpro_body" t-out="this.safeBody(this.state.live.body)"/>
                             </article>
                         </div>
@@ -1046,6 +1049,12 @@
                                      mistaken for a mail to the customer. -->
                                 <span t-if="message.kind === 'note'"
                                       class="o_mailpro_note_tag flex-shrink-0">Internal note</span>
+                                <!-- A reply whose send failed: the
+                                     chatter's red envelope, on the
+                                     screen it was written on (#189). -->
+                                <span t-elif="message.failure"
+                                      class="o_mailpro_note_tag o_mailpro_failed_tag flex-shrink-0"
+                                      t-att-title="message.failure">Not sent</span>
                             </span>
                             <span class="o_mailpro_date" t-att-title="this.fullDate(message.date)"
                                   t-esc="this.day(message.date)"/>
@@ -1105,6 +1114,11 @@
                             <dd t-esc="this.fullDate(message.date)"/>
                         </dl>
                     </div>
+                    <div t-if="message.failure" class="o_mailpro_failed_reason" role="alert"
+                         t-esc="message.failure"/>
+                    <t t-call="pan_mail_pro.HeldImages">
+                        <t t-set="heldMessage" t-value="message"/>
+                    </t>
                     <div class="o_mailpro_body" t-out="this.visibleBody(message)"/>
                     <div t-if="this.hasQuote(message)" class="o_mailpro_quote_block">
                         <button type="button" class="o_mailpro_quote_toggle"
@@ -1296,6 +1310,21 @@
         the provider. Only there, because a live row is one provider message;
         an imported conversation is many, in mailboxes that are not yours.
     -->
+    <!--
+        The line over a body whose remote images the server held back
+        (`hold_remote_images`, #316): a tracking pixel fires on open, so
+        nothing remote loads until the reader asks, for this message only.
+        `heldMessage` is the thread message or the live one.
+    -->
+    <t t-name="pan_mail_pro.HeldImages">
+        <div t-if="heldMessage.blocked_images"
+             class="o_mailpro_images_held d-flex flex-wrap align-items-baseline gap-2 small text-muted mb-2">
+            <span>External images were not loaded.</span>
+            <button type="button" class="btn btn-link btn-sm p-0 align-baseline"
+                    t-on-click="() => this.showImages(heldMessage)">Show images</button>
+        </div>
+    </t>
+
     <t t-name="pan_mail_pro.LiveMarks">
         <button type="button"
                 class="btn btn-link btn-sm p-0 o_mailpro_flag_toggle"
@@ -1339,8 +1368,11 @@
             <!-- Secondary, and deliberately quiet: a
                  correctly linked conversation is the
                  normal case and this is the exception
-                 next to it. -->
-            <button type="button"
+                 next to it. Only for somebody `link_to`
+                 lets link, like every linking button
+                 here: a button that ends in an access
+                 error is worse than none (#401). -->
+            <button t-if="this.state.canLink" type="button"
                     class="btn btn-link btn-sm p-0 o_mailpro_relink_toggle"
                     t-on-click="() => this.openLinkDialog()">Change link</button>
         </div>
@@ -1363,7 +1395,7 @@
             number behind it stays in the routing log, one
             level deeper.
         -->
-        <div t-if="this.state.conversation.suggestion"
+        <div t-if="this.state.canLink and this.state.conversation.suggestion"
              class="o_mailpro_suggestion d-flex align-items-center flex-wrap gap-2">
             <span class="o_mailpro_suggestion_text">
                 Link it to
@@ -1400,7 +1432,7 @@
             to Odoo's own list dialog, which opens on
             everything and knows nothing about who wrote.
         -->
-        <div t-if="this.state.selected and !this.state.conversation.records.length"
+        <div t-if="this.state.canLink and this.state.selected and !this.state.conversation.records.length"
              class="o_mailpro_relink_open">
             <button type="button" class="btn btn-link btn-sm p-0 o_mailpro_relink_toggle"
                     t-on-click="() => this.openLinkDialog()">Link to a record</button>

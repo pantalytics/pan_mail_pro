@@ -16,7 +16,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from odoo import fields
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 
 from .common import MailProTestCase
@@ -376,3 +376,78 @@ class TestAfterTheSend(MailProTestCase):
             mail.send()
         self.assertIn('certificate check failed', mail.failure_reason)
         self.assertNotIn('CERTIFICATE_VERIFY_FAILED', mail.failure_reason)
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestAcceptedStaysSent(MailProTestCase):
+    """Once the provider accepted a mail, nothing after it may make it look
+    unsent (#279). At Emovr the chatter write after the send raised an
+    AccessError, the transaction rolled back, the mail was `outgoing` again
+    and the next queue run mailed the customer a second copy."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = 0
+
+        def send_message(client_self, mail_record, mailbox, account, reply_context=None):
+            self.calls += 1
+            return {'success': True, 'message_id': '<accepted@test>', 'thread_id': 'T'}
+        self.startPatcher(patch.object(
+            type(self.env['microsoft.graph.client']), 'send_message', send_message))
+
+    def _mail(self):
+        message = self.env['mail.message'].create({
+            'model': 'res.partner',
+            'res_id': self.external_partner.id,
+            'message_type': 'email',
+            'subject': 'Quotation',
+            'author_id': self.salesperson.partner_id.id,
+        })
+        return self.env['mail.mail'].create({
+            'mail_message_id': message.id,
+            'body_html': '<p>Hello</p>',
+            'x_send_from_mailbox_id': self.shared_mailbox.id,
+            'recipient_ids': [(6, 0, [self.external_partner.id])],
+            'auto_delete': False,
+        })
+
+    def _send_then_queue_twice(self, mail):
+        mail.send()
+        self.env['mail.mail'].process_email_queue(mail.ids)
+        self.env['mail.mail'].process_email_queue(mail.ids)
+
+    def _assert_sent_once(self, mail):
+        self.assertEqual(mail.state, 'sent')
+        self.assertEqual(self.calls, 1)
+        self.assertTrue(self.env['pan.mail.error'].search_count(
+            [('code', '=', 'outgoing.after_send_failed')]))
+
+    def test_an_access_error_after_the_send_leaves_it_sent(self):
+        Message = type(self.env['mail.message'])
+        original = Message.write
+
+        def write(records, vals):
+            if 'x_direction' in vals:
+                raise AccessError("You are not allowed to modify 'Message' records.")
+            return original(records, vals)
+        mail = self._mail()
+        with patch.object(Message, 'write', write):
+            self._send_then_queue_twice(mail)
+        self._assert_sent_once(mail)
+
+    def test_any_error_after_the_send_leaves_it_sent(self):
+        mail = self._mail()
+        with patch.object(type(mail), '_index_sent_message',
+                          side_effect=RuntimeError('index went away')):
+            self._send_then_queue_twice(mail)
+        self._assert_sent_once(mail)
+
+    def test_the_lens_is_written_as_the_system(self):
+        """A sender who may not write the message they posted still gets the
+        outgoing stamp on it: the bookkeeping runs as the system."""
+        mail = self._mail()
+        mail.with_user(self.salesperson).sudo(False).send()
+        self.assertEqual(mail.state, 'sent')
+        self.assertEqual(mail.mail_message_id.x_direction, 'outgoing')
+        self.assertFalse(self.env['pan.mail.error'].search_count(
+            [('code', '=', 'outgoing.after_send_failed')]))

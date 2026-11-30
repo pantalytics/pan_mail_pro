@@ -7,6 +7,7 @@ import requests
 
 from odoo import fields, models, api, tools, _
 from odoo.addons.base.models.ir_mail_server import MailDeliveryException
+from odoo.addons.mail.tools.discuss import Store
 from odoo.exceptions import AccessError, UserError
 
 from .mail_provider_client import (
@@ -50,6 +51,25 @@ REPLY_CHAIN_WALK_LIMIT = 100
 # notification mailbox to be configured. Recognisable so the setup checklist
 # can count them, and so an admin reading the queue knows it is a setup gap
 # rather than a delivery failure.
+# The headline Odoo's chatter puts on a failed send's red envelope is the
+# notification's `failure_type`, so `_fail()` picks the closest of Odoo's own
+# per code rather than `unknown`, which Odoo draws as "(Exception)" (#189).
+# The sentence that says what to do is `failure_reason`, which the envelope
+# shows after it (`MailNotification._to_store_defaults`).
+#
+# Never `mail_email_invalid` or `mail_email_missing`: Odoo's
+# `_postprocess_sent_message` deletes an `auto_delete` mail on those two, and
+# with it the retry, which is right for a typo in an address and wrong for a
+# refusal that a second try may get past.
+FAILURE_TYPES = {
+    # No mailbox may send this mail: there is no From to send it with.
+    'outgoing.no_route': 'mail_from_missing',
+    # The provider refused the sign-in on this address: it may not send as it.
+    'access.send_denied': 'mail_from_invalid',
+}
+# Every other failure is the provider, or the way to it, refusing the mail.
+DEFAULT_FAILURE_TYPE = 'mail_smtp'
+
 NOTIFICATION_PENDING_REASON = (
     'Waiting for the Notification mailbox to be configured '
     '(Settings → Mail Pro). This email will be sent automatically once it is.'
@@ -653,12 +673,8 @@ class MailMail(models.Model):
             return reason
 
         if result['success']:
-            self._record_sent(result, mailbox, account, reply_context, batch=batch)
-            # A delivered mail is the one proof of Send As on Microsoft and
-            # SMTP: the access row for this pair learns it here.
-            self.env['pan.mail.mailbox.access'].note_send(mailbox, account, True)
-            if post_send_callback:
-                post_send_callback(self)
+            self._after_acceptance(result, mailbox, account, reply_context,
+                                   batch=batch, post_send_callback=post_send_callback)
             return None
 
         if result.get('error_code') == ERROR_THROTTLED:
@@ -762,28 +778,77 @@ class MailMail(models.Model):
         sent" marker and its retry button in the chatter, and it is the reason
         `send()` can afford not to raise on a mixed batch: the author still sees
         that something failed, on the record it failed on, without a rollback
-        that would resend the mails which did go out.
+        that would resend the mails which did go out. The marker's headline is
+        `FAILURE_TYPES`' pick for the code, and the reason follows it.
         """
         self.ensure_one()
-        self.write({'state': 'exception', 'failure_reason': reason})
+        failure_type = FAILURE_TYPES.get(code, DEFAULT_FAILURE_TYPE)
+        self.write({'state': 'exception', 'failure_reason': reason,
+                    'failure_type': failure_type})
         postprocess_sent_message(
             self,
             success_pids=self.env['res.partner'],
             success_emails=[],
             failure_reason=reason,
-            failure_type='unknown',
+            failure_type=failure_type,
         )
         _logger.error(f"[Outgoing Mail] Mail {self.id} not sent: {reason}")
         self.env['pan.mail.error']._record(code, error, mailbox=mailbox, detail=reason)
         return reason
 
+    def _after_acceptance(self, result, mailbox, account, reply_context=None, batch=None,
+                          post_send_callback=None):
+        """Everything that follows a send the provider accepted (#279).
+
+        The mail is on the wire and no rollback calls it back, so nothing from
+        here on may make it look unsent: a mail still `outgoing` is one the
+        queue sends again a minute later, and the recipient gets it twice. At
+        Emovr the chatter write below raised an AccessError for the user who
+        pressed Send, the transaction rolled back, and that is what happened.
+
+        So `sent` is written first, on its own and as the system, and the
+        bookkeeping after it runs as the system too (the sender may not write
+        the message it posted, nor the notification rows of other partners)
+        inside a savepoint. Whatever still raises there is a lost index row or
+        a notification left pending: it is rolled back to the savepoint,
+        logged and recorded as `outgoing.after_send_failed`, and the mail
+        stays sent.
+        """
+        self.ensure_one()
+        self.sudo().write({'state': 'sent'})
+        try:
+            with self.env.cr.savepoint():
+                self.sudo()._record_sent(result, mailbox, account, reply_context, batch=batch)
+                # A delivered mail is the one proof of Send As on Microsoft and
+                # SMTP: the access row for this pair learns it here.
+                self.env['pan.mail.mailbox.access'].sudo().note_send(mailbox, account, True)
+        except Exception as e:  # noqa: BLE001 - the mail went out; this must not undo it
+            self._after_send_failed(e, mailbox, account)
+        if post_send_callback:
+            # Odoo's queue passes one that reports cron progress, which may
+            # commit: no savepoint around it, only the same guard.
+            try:
+                post_send_callback(self)
+            except Exception as e:  # noqa: BLE001
+                self._after_send_failed(e, mailbox, account)
+
+    def _after_send_failed(self, error, mailbox, account):
+        _logger.warning(
+            "[Outgoing Mail] Mail %s was sent, but recording it afterwards failed: %s",
+            self.id, error, exc_info=error)
+        self.env['pan.mail.error']._record(
+            'outgoing.after_send_failed', error, level='warning', mailbox=mailbox,
+            account=account)
+
     def _record_sent(self, result, mailbox, account, reply_context=None, batch=None):
-        """Store the provider's ids so replies thread onto this message."""
+        """Store the provider's ids so replies thread onto this message.
+
+        Runs after `_after_acceptance` wrote `sent`, as the system and inside
+        its savepoint: a failure here must never reach the mail's state.
+        """
         self.ensure_one()
         message_id = result.get('message_id')
         thread_id = result.get('thread_id')
-
-        self.write({'state': 'sent'})
 
         if mailbox != self.x_send_from_mailbox_id:
             # The mail left from a mailbox nobody wrote on the record — the
@@ -1242,3 +1307,21 @@ class MailMail(models.Model):
         """
         self.ensure_one()
         return self.author_id.user_ids.filtered(lambda user: not user.share)[:1]
+
+
+class MailNotification(models.Model):
+    _inherit = 'mail.notification'
+
+    def _to_store_defaults(self, target):
+        """The failed envelope's own sentence, beside Odoo's headline.
+
+        Odoo sends the chatter a notification's `failure_type` and nothing
+        else, so the popover on a red envelope reads "(Connection failed)"
+        where `failure_reason` already says what happened and what to do
+        (#189). Only on a failed row: a delivered one has nothing to say, and
+        `static/src/js/failure_reason.js` draws it after the headline.
+        """
+        return super()._to_store_defaults(target) + [
+            Store.Attr('failure_reason', predicate=lambda notification:
+                       notification.notification_status in ('bounce', 'exception')),
+        ]

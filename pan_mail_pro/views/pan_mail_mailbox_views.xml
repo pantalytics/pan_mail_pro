@@ -147,7 +147,12 @@
         <field name="arch" type="xml">
             <form string="Sync Level" class="o_mailpro_mailbox_sync_level" create="false" delete="false">
                 <sheet>
-                    <field name="sync_level" widget="mailpro_sync_level" nolabel="1"/>
+                    <field name="sync_level_editable" invisible="1"/>
+                    <field name="sync_level" widget="mailpro_sync_level" nolabel="1"
+                           readonly="not sync_level_editable"/>
+                    <div class="text-muted" invisible="sync_level_editable">
+                        The owner sets this on My Preferences.
+                    </div>
                 </sheet>
             </form>
         </field>

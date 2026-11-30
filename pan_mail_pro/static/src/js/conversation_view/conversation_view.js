@@ -92,12 +92,6 @@ const UNREAD_KEY = "pan_mail_unread";
 const READ_KEY = "pan_mail_read";
 const FLAGGED_KEY = "pan_mail_flagged";
 
-// The context key the "Linked to nothing" filter carries. Mail filed on
-// nothing is not one conversation, and that is the one thing its domain
-// cannot say. Kept in step with `UNGROUPED_KEY` in
-// `models/pan_mail_conversation.py`.
-const UNGROUPED_KEY = "pan_mail_ungrouped";
-
 // The icon beside each folder. Font Awesome, which Odoo already ships, drawn
 // the way Outlook and Gmail draw the same three folders: a tray, a paper
 // plane, a sheet being written on.
@@ -194,6 +188,10 @@ const QUOTE_MARKERS = [
     "#appendonsend",
     ".OutlookMessageHeader",
 ].join(", ");
+
+// The attributes the server moved to `data-pan-<name>` so a remote image is
+// not fetched on open (`hold_remote_images`, #316). Show images moves them back.
+const HELD_ATTRIBUTES = ["src", "srcset", "background", "poster", "style"];
 
 /** The record pane, isolated so a form-view failure cannot take the page. */
 export class OdooRecordPane extends Component {
@@ -396,9 +394,11 @@ export class ConversationView extends Component {
             // Whether the database has any mailbox. Without one the screen
             // is the way to step 4, not chatter mail (`inbox_has_mailbox`).
             hasMailbox: true,
-            // A mailbox manager, the one who may link (`link_to`). Read by
-            // the tour, which only teaches linking to somebody who can.
-            canLink: false,
+            // Whether this person may link mail to a record: `link_to`'s own
+            // rule, off the session (`pan_mail_can_link`). Every button that
+            // links reads it, and so does the tour, which only teaches
+            // linking to somebody who can (#401).
+            canLink: Boolean(session.pan_mail_can_link),
             // Whether the gate's Connect starts a pairing (`inbox_gate`), and
             // whether one is being asked for, so a second press does not
             // start a second.
@@ -513,8 +513,6 @@ export class ConversationView extends Component {
                 this.orm.call("pan.mail.conversation", "inbox_has_mailbox", [])
                     .then((has) => (this.state.hasMailbox = has)),
                 this.loadMailboxes(),
-                user.hasGroup("pan_mail_pro.group_mail_mailbox_manager")
-                    .then((yes) => (this.state.canLink = yes)),
                 this.orm.call("pan.mail.conversation", "inbox_search_view_id", [])
                     .then((searchViewId) => this.searchModel.load({
                         resModel: "mail.message",
@@ -1109,7 +1107,8 @@ export class ConversationView extends Component {
      * button and not something opening a message does on its own. Where it
      * lands is a question, asked in the same two steps as linking and New
      * Email (a kind of record, then the record), because a mail dropped on
-     * the sender's contact is the "Linked to nothing" state by another name.
+     * the sender's contact is the "Linked to a contact" state: delivered, and
+     * to a place nobody is looking.
      * The answer goes to the matcher as its first rule, so the next reply in
      * this conversation lands on the same record without being asked.
      */
@@ -1261,22 +1260,25 @@ export class ConversationView extends Component {
         if (conversation.live) {
             return this.liveRowMenuItems(conversation);
         }
-        return [
+        const items = [
             { id: "open", label: _t("Open conversation"), onSelected: () => this.pick(conversation) },
             {
                 id: "read",
                 label: conversation.unread ? _t("Mark read") : _t("Mark unread"),
                 onSelected: () => this.setRead(conversation, conversation.unread),
             },
-            {
+        ];
+        if (this.state.canLink) {
+            items.push({
                 id: "link",
                 label: _t("Link to…"),
                 onSelected: async () => {
                     await this.pick(conversation);
                     this.openLinkDialog();
                 },
-            },
-        ];
+            });
+        }
+        return items;
     }
 
     openRowMenu(ev, conversation) {
@@ -1958,7 +1960,7 @@ export class ConversationView extends Component {
         this.state.folder = folder;
         this.closeMailboxList();
         // The search is a question about the folder you are in, so switching
-        // folder keeps it: "linked to nothing" in Sent is a fair question,
+        // folder keeps it: "linked to a contact" in Sent is a fair question,
         // and dropping it on every click is the thing that makes a search
         // bar feel like it undoes itself. Drafts live in another table, so
         // the filters over `mail.message` simply do not reach them -- only
@@ -2062,11 +2064,8 @@ export class ConversationView extends Component {
      * What the search bar is asking for, as the two arguments every read of
      * the list takes.
      *
-     * The domain is the whole of it, bar two things a domain cannot say.
-     * Mail filed on nothing is not one conversation, so the filter that asks
-     * for it carries `pan_mail_ungrouped` in its own context and the list
-     * stops grouping -- a search view attribute, not a special case in here.
-     * And Drafts are a table of their own, so a domain over `mail.message`
+     * The domain is the whole of it, bar one thing a domain cannot say:
+     * Drafts are a table of their own, so a domain over `mail.message`
      * means nothing to them; what does carry across is the words somebody
      * typed, which is every text facet in the bar.
      */
@@ -2074,7 +2073,6 @@ export class ConversationView extends Component {
         return {
             domain: this.searchModel.domain,
             search: this.searchText(),
-            ungrouped: !!this.searchModel.context[UNGROUPED_KEY],
         };
     }
 
@@ -2604,6 +2602,30 @@ export class ConversationView extends Component {
         return markup(body || "");
     }
 
+    /**
+     * Load the remote images the server held back, for this message only.
+     *
+     * The body is parsed inertly (a DOMParser document fetches nothing), each
+     * held attribute is put back, and the split is redone on the new body.
+     * Nothing is remembered: the next read of this mail holds them again.
+     */
+    showImages(message) {
+        const doc = new DOMParser().parseFromString(message.body || "", "text/html");
+        const held = HELD_ATTRIBUTES.map((name) => `[data-pan-${name}]`).join(", ");
+        for (const element of doc.body.querySelectorAll(held)) {
+            for (const name of HELD_ATTRIBUTES) {
+                const key = `data-pan-${name}`;
+                if (element.hasAttribute(key)) {
+                    element.setAttribute(name, element.getAttribute(key));
+                    element.removeAttribute(key);
+                }
+            }
+        }
+        this.split.delete(message.id);
+        message.body = doc.body.innerHTML;
+        message.blocked_images = 0;
+    }
+
     /** The one line a collapsed message shows, taken from what was written. */
     snippet(message) {
         return this.parts(message).text.slice(0, 200);
@@ -2792,8 +2814,8 @@ export class ConversationView extends Component {
      * screen stays where it was.
      *
      * The record is not optional. This module files mail on documents -- a
-     * mail sent from here with no record behind it is the "Linked to nothing"
-     * state the Inbox has a filter for, arriving by our own hand. So the same
+     * mail sent from here with no record behind it is mail on no document,
+     * which nobody but its author can read, arriving by our own hand. So the same
      * dialog linking uses asks the same two questions, in the same two
      * searchable steps, and the composer only opens once both are answered.
      * One dialog for "where does this mail belong" is one thing to learn.

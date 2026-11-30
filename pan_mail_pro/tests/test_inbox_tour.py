@@ -120,10 +120,15 @@ class TestInboxTour(TransactionCase):
         for step in taught:
             self.assertIn('CAN_LINK', step)
         view = read('static', 'src', 'js', 'conversation_view', 'conversation_view.js')
-        self.assertIn('user.hasGroup("pan_mail_pro.group_mail_mailbox_manager")', view)
+        # One rule for the tour, the buttons and the method: `_may_link`,
+        # read once per page load off the session (#401).
+        self.assertIn('canLink: Boolean(session.pan_mail_can_link)', view)
         self.assertIn('o_mailpro_can_link: this.state.canLink', view)
-        self.assertIn("has_group('pan_mail_pro.group_mail_mailbox_manager')",
-                      read('models', 'pan_mail_routing_log.py'))
+        self.assertIn("result['pan_mail_can_link'] = self.env['pan.mail.routing.log']._may_link()",
+                      read('models', 'ir_http.py'))
+        routing_log = read('models', 'pan_mail_routing_log.py')
+        self.assertIn("has_group('pan_mail_pro.group_mail_mailbox_manager')", routing_log)
+        self.assertIn('if not self._may_link():', routing_log)
 
     def test_the_question_mark(self):
         """In the top bar, beside the search, on a phone too."""

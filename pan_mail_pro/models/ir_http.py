@@ -4,7 +4,8 @@ mailbox, or reconnect it through the Pantalytics app, is this Odoo connected
 to a Pantalytics account, and may the Inbox report how it is used. And once,
 after a sign-in, the line that says who signed in (`pan_mail_notice`). And
 whether this database is a copy (`pan_mail_copy`), which the Inbox says in
-one line.
+one line. And whether this user may link mail to a record
+(`pan_mail_can_link`), so the Inbox only offers the buttons that work.
 
 The webclient asks nothing extra for it. `session_info` is already fetched once
 per page load, so the banner knows whether to draw itself before the first
@@ -30,6 +31,7 @@ from werkzeug.exceptions import HTTPException
 from odoo import models
 from odoo.exceptions import AccessDenied, UserError
 from odoo.http import request
+from odoo.tools import parse_version
 
 from .neutralization import database_is_copy
 from .res_users import SIGN_IN_NOTICE_KEY
@@ -37,6 +39,7 @@ from .res_users import SIGN_IN_NOTICE_KEY
 _logger = logging.getLogger(__name__)
 
 SCHEMA_BEHIND = (errors.UndefinedTable, errors.UndefinedColumn)
+SCHEMA_BEHIND_CODE = 'schema.behind'
 
 
 def missing_columns(env):
@@ -72,10 +75,75 @@ def missing_columns(env):
                   for column in columns if (table, column) not in have)
 
 
+def database_version(env):
+    """The version the last upgrade wrote into the database, as a string.
+
+    Odoo's names are the other way round: `latest_version` is this one,
+    `installed_version` is the manifest on disk. SQL, because the base
+    table is the one thing a database behind the code is sure to have.
+    """
+    env.cr.execute(
+        "SELECT latest_version FROM ir_module_module WHERE name = 'pan_mail_pro'")
+    row = env.cr.fetchone()
+    return (row and row[0]) or ''
+
+
+def version_behind(env):
+    """`(database, code)` when the database runs an older version of this
+    module than the code on disk, else None.
+
+    The 30-11-2026 shape (#479): a release pulled, `-u` never run, and no
+    column missing because the release added none. Nothing paused and
+    nothing said so, while the heartbeat reported the version on disk.
+    """
+    in_database = database_version(env)
+    on_disk = env['pan.mail.license']._module_version()
+    if in_database and on_disk and parse_version(in_database) < parse_version(on_disk):
+        return in_database, on_disk
+    return None
+
+
+def _schema_behind_recorded_today(env, missing):
+    """True when `schema.behind` cannot be recorded, or already was in the
+    last 24 hours. The ledger is a table of this module too: a database that
+    predates it, or misses one of its columns, records nothing."""
+    if any(column.startswith('pan_mail_error.') for column in missing):
+        return True
+    env.cr.execute("SELECT to_regclass('pan_mail_error')")
+    if not env.cr.fetchone()[0]:
+        return True
+    env.cr.execute("""
+        SELECT 1 FROM pan_mail_error
+         WHERE code = %s
+           AND create_date > (now() AT TIME ZONE 'UTC') - interval '24 hours'
+         LIMIT 1
+    """, [SCHEMA_BEHIND_CODE])
+    return bool(env.cr.fetchone())
+
+
 def warn_if_schema_behind(env, logger, flow):
-    """True, after one warning, when the database is behind the code."""
+    """True, after one warning, when the database is behind the code.
+
+    Paused only on a missing column, which is what would break the read
+    that follows. A version that is behind with every column in place runs
+    on, but is still the upgrade nobody ran: once a day either one is an
+    ERROR in the log (a host's error scan does not read warnings) and a
+    `schema.behind` row in the ledger, whose code the heartbeat carries to
+    Pantalytics (#479).
+    """
     missing = missing_columns(env)
-    if missing:
+    behind = version_behind(env)
+    if (missing or behind) and not _schema_behind_recorded_today(env, missing):
+        in_database, on_disk = behind or (
+            database_version(env), env['pan.mail.license']._module_version())
+        detail = f'database on {in_database}, code on {on_disk}'
+        if missing:
+            detail += '; missing: %s' % ', '.join(missing[:5])
+        logger.error(
+            "[%s] The database is behind the code (%s): run -u pan_mail_pro.%s",
+            flow, detail, ' Paused until then.' if missing else '')
+        env['pan.mail.error']._record(SCHEMA_BEHIND_CODE, detail=detail)
+    elif missing:
         logger.warning(
             "[%s] The database is behind the code (%s missing): run -u "
             "pan_mail_pro. Paused until then.", flow, ', '.join(missing[:5])
@@ -113,6 +181,9 @@ class IrHttp(models.AbstractModel):
             # (`neutralization.entitlement_says_staging`), so it can neither
             # be behind the code nor fail; outside the savepoint.
             result['pan_mail_copy'] = database_is_copy(self.env)
+            # Whether the Inbox draws its linking buttons: the rule `link_to`
+            # enforces, asked once per page load rather than once per button.
+            result['pan_mail_can_link'] = self.env['pan.mail.routing.log']._may_link()
             # Good once: the callback leaves it, the first page load after
             # it takes it (connect_banner.js shows it).
             result['pan_mail_notice'] = request.session.pop(SIGN_IN_NOTICE_KEY, False) \

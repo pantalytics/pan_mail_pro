@@ -117,7 +117,9 @@ from odoo.http import request
 
 from . import encryption_utils
 from .hosting import edition, hosting
-from .ir_http import warn_if_schema_behind
+from .ir_http import (
+    SCHEMA_BEHIND_CODE, missing_columns, version_behind, warn_if_schema_behind,
+)
 from .neutralization import database_is_copy, database_sees_a_copy
 from .pan_mail_error import MAX_CODES_REPORTED
 from .res_users import _referer_path
@@ -156,6 +158,16 @@ DASHBOARD_PATH = '/admin/mail-pro'
 # The server accepts this many rule rows; the ladder has six, so the cap only
 # guards against a rule name that is somehow not one of ours.
 MAX_RULE_ENTRIES = 20
+# What the heartbeat itself cannot go without: the link it reports for and
+# the ledger whose codes it carries. With one of these behind the code it
+# waits for `-u`; with any other table behind it goes out, carrying
+# `schema.behind` and leaving out what it cannot read (#479).
+HEARTBEAT_TABLES = ('pan_mail_license', 'pan_mail_error')
+
+
+def _tables_behind(env):
+    """The tables with a column (or the whole table) `-u` has not made."""
+    return {column.split('.', 1)[0] for column in missing_columns(env)}
 
 # The floor under a setup push. It is the server's own minimum interval: a
 # second heartbeat inside a minute is refused there, so asking sooner buys
@@ -876,7 +888,10 @@ class PanMailLicense(models.Model):
         # The schema first, like the fetch cron (#280): `current()` reads
         # every stored column of the link, so a column `-u` has not added yet
         # was a traceback a day and no heartbeat.
-        if warn_if_schema_behind(self.env, _logger, 'License'):
+        # Since #479, only a table the heartbeat itself needs stops it: with
+        # any other table behind, the heartbeat is how Pantalytics hears so.
+        paused = warn_if_schema_behind(self.env, _logger, 'License')
+        if paused and _tables_behind(self.env).intersection(HEARTBEAT_TABLES):
             return
         # Guarded, like every other caller: a heartbeat that raises would
         # otherwise take the cron's transaction with it, and with it the
@@ -885,6 +900,8 @@ class PanMailLicense(models.Model):
         link = self.current()
         if link:
             link._heartbeat_guarded()
+        if paused:
+            return
         # The net under `pan.mail.account`'s own call: an own app nobody
         # signs in through any more goes, once a day at the latest (#369).
         self.env['pan.mail.provider']._forget_unused_own_registration()
@@ -1136,35 +1153,12 @@ class PanMailLicense(models.Model):
         counts around them, and both are what the customer reads on their own
         Link Coverage screen and routing log.
         """
-        Mailbox = self.env['pan.mail.mailbox'].sudo()
-        mailboxes = Mailbox.search_count([])
         since = fields.Datetime.now() - timedelta(hours=24)
         errors = self._error_report(since)
-        stale = any(e['code'] == 'incoming.sync_stale' for e in errors)
-        rules = self.env['pan.mail.routing.log'].rule_counts_since(since)
-        mails = self._mail_counts_since(since)
         body = {
             'db_uuid': self._db_uuid(),
             'module_version': self._module_version(),
             'odoo_version': release.major_version,
-            'mailboxes_connected': self.env['pan.mail.account'].sudo().search_count(
-                [('connected', '=', True)]),
-            'mails_sent_24h': mails['outgoing'],
-            'mails_received_24h': mails['incoming'],
-            # The meter (#599): whole UTC days, which a second heartbeat on
-            # the same day restates. The two 24h numbers above stay for a
-            # platform from before them.
-            'mails_by_day': self._mails_by_day(),
-            'sync_ok': (not stale and not Mailbox.search_count([('state', '=', 'error')])
-                        if mailboxes else None),
-            # The setup steps as `pan.mail.setup` answers them, which is the
-            # same answer the checklist on the settings page draws. Four
-            # booleans about this database's configuration; a step name can
-            # carry nothing else.
-            'setup': self._setup_report(),
-            'coverage': self.env['pan.mail.coverage'].counts_since(since),
-            'rules': rules[:MAX_RULE_ENTRIES],
-            'corrections': sum(r['corrected'] for r in rules),
             # What failed here in the last day, as codes and counts
             # (`pan.mail.error.CODES`): the server draws one `heartbeat_error`
             # per code, which is how a release that breaks sending for one
@@ -1187,9 +1181,57 @@ class PanMailLicense(models.Model):
             # so an Odoo that changed edition is right the next day.
             'edition': edition(self.env),
         }
+        body.update(self._heartbeat_counts(since, errors))
         if database_sees_a_copy(self.env):
             body['staging'] = True
         return body
+
+    def _heartbeat_counts(self, since, errors):
+        """The counts of the heartbeat, each one only when every table it
+        reads is in step with the code.
+
+        A database behind the code (#479) still sends its heartbeat, so the
+        `schema.behind` in `errors` reaches Pantalytics; a count it cannot
+        read is left out, which the platform reads as "not reported", never
+        as zero. The sync and setup answers read more than one can list, so
+        they wait for a database with nothing behind.
+        """
+        behind = _tables_behind(self.env)
+
+        def fresh(*tables):
+            return not behind.intersection(tables)
+
+        counts = {}
+        Mailbox = self.env['pan.mail.mailbox'].sudo()
+        if fresh('pan_mail_account'):
+            counts['mailboxes_connected'] = self.env['pan.mail.account'].sudo().search_count(
+                [('connected', '=', True)])
+        if fresh('pan_mail_mailbox', 'mail_message'):
+            mails = self._mail_counts_since(since)
+            counts['mails_sent_24h'] = mails['outgoing']
+            counts['mails_received_24h'] = mails['incoming']
+            # The meter (#599): whole UTC days, which a second heartbeat on
+            # the same day restates. The two 24h numbers above stay for a
+            # platform from before them.
+            counts['mails_by_day'] = self._mails_by_day()
+        if not behind:
+            stale = any(e['code'] == 'incoming.sync_stale' for e in errors)
+            mailboxes = Mailbox.search_count([])
+            counts['sync_ok'] = (
+                not stale and not Mailbox.search_count([('state', '=', 'error')])
+                if mailboxes else None)
+            # The setup steps as `pan.mail.setup` answers them, which is the
+            # same answer the checklist on the settings page draws. Four
+            # booleans about this database's configuration; a step name can
+            # carry nothing else.
+            counts['setup'] = self._setup_report()
+        if fresh('mail_message'):
+            counts['coverage'] = self.env['pan.mail.coverage'].counts_since(since)
+        if fresh('pan_mail_routing_log'):
+            rules = self.env['pan.mail.routing.log'].rule_counts_since(since)
+            counts['rules'] = rules[:MAX_RULE_ENTRIES]
+            counts['corrections'] = sum(r['corrected'] for r in rules)
+        return counts
 
     @api.model
     def _error_report(self, since):
@@ -1202,13 +1244,22 @@ class PanMailLicense(models.Model):
         memory, a cron Odoo switched off) is `active` and reads healthy by
         state alone. The form already says it is stale; this says it to us.
         """
-        Mailbox = self.env['pan.mail.mailbox'].sudo()
-        stale = len(Mailbox.search([('state', '=', 'active')]).filtered(
-            lambda mailbox: mailbox._sync_is_stale()))
+        behind = _tables_behind(self.env)
         errors = self.env['pan.mail.error'].codes_since(since)
+        # A stale mailbox reads the mailbox and its cursor; while a table is
+        # behind the code that read is what would fail, so it waits.
+        stale = 0 if behind else len(
+            self.env['pan.mail.mailbox'].sudo().search([('state', '=', 'active')]).filtered(
+                lambda mailbox: mailbox._sync_is_stale()))
         if stale:
             errors = ([{'code': 'incoming.sync_stale', 'count': stale}]
                       + errors)[:MAX_CODES_REPORTED]
+        # Said in this same heartbeat, not only from the ledger: the row is
+        # written on a cursor of its own, which a running cron's transaction
+        # does not see until its next run (#479).
+        if (behind or version_behind(self.env)) and SCHEMA_BEHIND_CODE not in {
+                e['code'] for e in errors}:
+            errors = ([{'code': SCHEMA_BEHIND_CODE, 'count': 1}] + errors)[:MAX_CODES_REPORTED]
         return errors
 
     @api.model

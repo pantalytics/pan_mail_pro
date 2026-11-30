@@ -14,6 +14,7 @@ from .mail_provider_client import (
 )
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
+from .pan_mail_mailbox_cursor import SYNC_STATE_FIELDS
 
 _logger = logging.getLogger(__name__)
 
@@ -498,6 +499,11 @@ class PanMailMailbox(models.Model):
         ('everyone', 'Replies, existing and new contacts'),
     ], string='Sync Level', default='replies', required=True, tracking=True)
 
+    # Whether the person looking may move the slider (#258): on a mailbox
+    # that is somebody's own address, only that somebody (§9.19). The form
+    # reads it; `_check_sync_level_is_mine` is what holds over RPC.
+    sync_level_editable = fields.Boolean(compute='_compute_sync_level_editable')
+
     route_to_team = fields.Boolean(
         string='To Team',
         default=False,
@@ -512,9 +518,15 @@ class PanMailMailbox(models.Model):
         default=fields.Datetime.now,
         help='Import emails starting from this date. Default is today.'
     )
+    # The three fields below live on `pan.mail.mailbox.cursor` (#473): the
+    # cron moves them every minute, and a write on this row races any upgrade
+    # that touches it. Read and edited here as before; the cron writes them
+    # with `_write_sync_state`, which never touches this row.
+    cursor_ids = fields.One2many('pan.mail.mailbox.cursor', 'mailbox_id')
     last_sync_date = fields.Datetime(
         string='Last synced',
         readonly=True,
+        compute='_compute_sync_state', inverse='_inverse_sync_state',
         help='Timestamp of last successful sync'
     )
     # One cursor per folder. A single cursor across both had to be the minimum
@@ -526,6 +538,7 @@ class PanMailMailbox(models.Model):
     last_sent_sync_date = fields.Datetime(
         string='Sent folder synced',
         readonly=True,
+        compute='_compute_sync_state', inverse='_inverse_sync_state',
         help="Timestamp of the last message read from the Sent folder. Kept "
              "apart from 'Last synced' so a quiet folder cannot hold the "
              "other one back."
@@ -541,6 +554,7 @@ class PanMailMailbox(models.Model):
         string='Last checked',
         readonly=True,
         copy=False,
+        compute='_compute_sync_state', inverse='_inverse_sync_state',
         help="When this mailbox last completed a sync run, whether or not "
              "there was anything to read. Kept apart from 'Last synced', "
              "which is the date of the newest message read."
@@ -837,6 +851,44 @@ class PanMailMailbox(models.Model):
     # -------------------------------------------------------------------------
     # What a failed sync run means
     # -------------------------------------------------------------------------
+    @api.depends('cursor_ids.last_sync_date', 'cursor_ids.last_sent_sync_date',
+                 'cursor_ids.last_check_date')
+    def _compute_sync_state(self):
+        # Code pulled, `-u` not run yet: no cursor table. The crons wait for
+        # the upgrade (#280); the screens show no dates rather than an error.
+        self.env.cr.execute("SELECT to_regclass('pan_mail_mailbox_cursor')")
+        ready = bool(self.env.cr.fetchone()[0])
+        for record in self:
+            cursor = record.sudo().cursor_ids[:1] if ready else None
+            for name in SYNC_STATE_FIELDS:
+                record[name] = cursor[name] if cursor else False
+
+    def _inverse_sync_state(self):
+        """A person's edit, or a test's: onto the cursor row."""
+        for record in self:
+            record._write_sync_state(
+                {name: record[name] for name in SYNC_STATE_FIELDS}, only_changed=False)
+
+    def _write_sync_state(self, vals, only_changed=True):
+        """The cron's write: the cursor row, never this one (#473).
+
+        Writing `last_sync_date` through `write` would stamp this row's
+        `write_date` even though the field is not stored here, which is the
+        very write the separate table exists to avoid. Values that did not
+        change are dropped, so an idle run writes nothing at all.
+        """
+        self.ensure_one()
+        Cursor = self.env['pan.mail.mailbox.cursor'].sudo()
+        cursor = Cursor.search([('mailbox_id', '=', self.id)], limit=1)
+        if only_changed and cursor:
+            vals = {name: value for name, value in vals.items() if cursor[name] != value}
+        if not vals:
+            return
+        if cursor:
+            cursor.write(vals)
+        else:
+            Cursor.create(dict(vals, mailbox_id=self.id))
+
     def _record_sync_failure(self, reason):
         """One failed run is not a broken mailbox.
 
@@ -894,7 +946,8 @@ class PanMailMailbox(models.Model):
         # it is IDLE_WRITE_EVERY_MINUTES old (#471): an idle mailbox is
         # written once in five minutes rather than every minute.
         if vals or idle_write_due(self.last_check_date):
-            vals['last_check_date'] = fields.Datetime.now()
+            self._write_sync_state({'last_check_date': fields.Datetime.now()})
+        if vals:
             self.write(vals)
 
     # -------------------------------------------------------------------------
@@ -1410,6 +1463,14 @@ class PanMailMailbox(models.Model):
         if any(vals.get('is_notification_mailbox') for vals in vals_list):
             self._hand_over_notifications()
         records = super().create(vals_list)
+        # Its cursor row from the start, so the sync only ever writes a row
+        # that exists: two first runs at once (the cron and Sync Now) would
+        # otherwise both create one, and the second fail on the unique
+        # constraint. A date given in `vals` already made its row.
+        Cursor = self.env['pan.mail.mailbox.cursor'].sudo()
+        has_row = set(Cursor.search([('mailbox_id', 'in', records.ids)]).mailbox_id.ids)
+        Cursor.create([{'mailbox_id': record.id} for record in records
+                       if record.id not in has_row])
         if is_first:
             self._activate_smtp_takeover()
         return records
@@ -1517,9 +1578,49 @@ class PanMailMailbox(models.Model):
     def _unlink_except_notification_mailbox(self):
         self._refuse_losing_notifications(leaving=True)
 
+    @api.depends_context('uid')
+    @api.depends('owner_user_id', 'owner_user_id.email', 'owner_user_id.login',
+                 'owner_user_id.x_pan_mail_account_ids.email', 'email')
+    def _compute_sync_level_editable(self):
+        for record in self:
+            record.sync_level_editable = not record._sync_level_refused()
+
+    def _sync_level_refused(self):
+        """True when the person writing may not set this mailbox's level.
+
+        The sync level of somebody's own address is theirs (§9.19): a mailbox
+        manager who raised a colleague's would have the colleague's inbox
+        imported with the colleague's own token, and read it in the Inbox.
+        The owner rule decides, not `mailbox_type`: a `notifications@` its
+        owner merely owns is the workspace's setting. `sudo()` passes, which
+        is how My Preferences writes it (guarded there by
+        `_check_mailbox_is_mine`), and so do the cron and the migrations.
+        Administrators keep the exemption that check gives them. A manager
+        who wants it lower disconnects the mailbox.
+        """
+        self.ensure_one()
+        if self.env.su or self.owner_user_id == self.env.user:
+            return False
+        if self._owner_rule_type() != 'personal':
+            return False
+        return not self.env.user.has_group('base.group_system')
+
+    def _check_sync_level_is_mine(self, vals):
+        if 'sync_level' not in vals:
+            return
+        for record in self:
+            if record.sync_level != vals['sync_level'] and record._sync_level_refused():
+                _logger.warning(
+                    '[Mail Pro] User %s (id=%s) tried to change the sync level of %s',
+                    self.env.user.login, self.env.user.id, record.email)
+                raise AccessError(_(
+                    'Only %(user)s can change the sync level of %(email)s.',
+                    user=record.owner_user_id.name, email=record.email))
+
     def write(self, vals):
         """Reset both folder cursors when sync_start_date moves earlier, and
         keep exactly one notification mailbox."""
+        self._check_sync_level_is_mine(vals)
         if vals.get('sync_enabled') and 'sync_failure_count' not in vals:
             # Turning a stopped sync on again starts its count afresh, or the
             # next bad minute would stop it at once.

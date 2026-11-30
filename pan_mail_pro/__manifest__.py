@@ -139,7 +139,7 @@
     'website': "https://www.pantalytics.com/apps/mail-pro/",
     'support': "support@pantalytics.com",
     'category': 'Discuss',
-    'version': '19.0.42.3.0',
+    'version': '19.0.44.0.0',
     'license': 'Other proprietary',  # Elastic License 2.0 — see LICENSE
     'depends': ['mail', 'base', 'crm', 'web_tour'],
     'external_dependencies': {
@@ -192,6 +192,7 @@
             'pan_mail_pro/static/src/compat/attachment_list.js',
             'pan_mail_pro/static/src/compat/attachment_list.xml',
             'pan_mail_pro/static/src/js/chatter_door.js',
+            'pan_mail_pro/static/src/js/failure_reason.js',
             'pan_mail_pro/static/src/js/improve.js',
             'pan_mail_pro/static/src/js/wallet_noise.js',
             'pan_mail_pro/static/src/js/conversation_view/use_panes.js',

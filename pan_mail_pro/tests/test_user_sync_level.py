@@ -14,7 +14,7 @@ The field lives on `res.users`, reads and writes the mailbox's own
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
-from .common import MailProTestCase
+from .common import MailProTestCase, groups_field
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
@@ -82,3 +82,57 @@ class TestUserSyncLevel(MailProTestCase):
         so it is not their personal setting (#387: their own address is)."""
         self.assertFalse(
             self.notif_owner.x_pan_mail_personal_mailbox_id)
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestManagerCannotSetSyncLevel(MailProTestCase):
+    """#258: the mailbox form is a second way to the same field, open to every
+    mailbox manager on every row. A manager who raised a colleague's level
+    would have the colleague's inbox imported with the colleague's token."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        manager_group = cls.env.ref('pan_mail_pro.group_mail_mailbox_manager')
+        cls.other_user.write({groups_field(cls.env): [(4, manager_group.id)]})
+        cls.manager = cls.other_user
+        cls.manager_mailbox = cls.env['pan.mail.mailbox'].create({
+            'email': cls.manager.email,
+            'owner_user_id': cls.manager.id,
+        })
+        assert not cls.manager.has_group('base.group_system')
+
+    def test_a_manager_cannot_raise_a_colleague_s_level(self):
+        mailbox = self.personal_mailbox.with_user(self.manager)
+        self.assertEqual(mailbox._owner_rule_type(), 'personal')
+        self.assertFalse(mailbox.sync_level_editable)
+        with self.assertRaises(AccessError):
+            mailbox.write({'sync_level': 'everyone'})
+        self.assertEqual(self.personal_mailbox.sync_level, 'replies')
+
+    def test_the_owner_sets_their_own(self):
+        mailbox = self.manager_mailbox.with_user(self.manager)
+        self.assertTrue(mailbox.sync_level_editable)
+        mailbox.write({'sync_level': 'everyone'})
+        self.assertEqual(self.manager_mailbox.sync_level, 'everyone')
+
+    def test_the_owner_sets_it_on_my_preferences(self):
+        self.salesperson.with_user(self.salesperson).write({
+            'x_pan_mail_sync_level': 'contacts',
+        })
+        self.assertEqual(self.personal_mailbox.sync_level, 'contacts')
+
+    def test_a_shared_mailbox_is_the_workspace_s(self):
+        # A reading shared mailbox needs an owner, on an address not theirs.
+        self.shared_mailbox.owner_user_id = self.salesperson
+        self.assertEqual(self.shared_mailbox._owner_rule_type(), 'shared')
+        mailbox = self.shared_mailbox.with_user(self.manager)
+        self.assertTrue(mailbox.sync_level_editable)
+        mailbox.write({'sync_level': 'both'})
+        self.assertEqual(self.shared_mailbox.sync_level, 'both')
+
+    def test_other_fields_of_a_colleague_s_mailbox_stay_the_manager_s(self):
+        """Only the level is the owner's; the rest of the row is not."""
+        self.personal_mailbox.with_user(self.manager).write({
+            'sync_level': 'replies', 'sync_enabled': False})
+        self.assertFalse(self.personal_mailbox.sync_enabled)

@@ -176,6 +176,23 @@ shifted left. The indent is those widths added up in
 `static/src/scss/conversation_view.scss`, which is why the row's own padding is
 written there instead of left to the browser's button default.
 
+### Remote images wait for the reader
+
+A remote image is fetched the moment a body is drawn, and a tracking pixel is
+that fetch: the sender learns who opened the mail, when, and from which
+address (#316). So every body the Inbox hands out, imported (`_message_row`,
+the conversation and the customer timeline) or live (`read_live_message`,
+after the sanitizer and after `cid:` became `data:`), goes through
+`hold_remote_images`: a remote `src`, `background` or `poster` (http, https
+or `//`) moves to `data-pan-<name>`, a `srcset` with a remote candidate and a
+`style` with a remote `url()` move whole (the style keeps `none` in each
+place), and the row's `blocked_images` says how many elements were held.
+`cid:` and `data:` images are the mail's own parts and show at once. The
+pane draws one line over such a body, "External images were not loaded.",
+with **Show images**, which moves the attributes back in the browser for that
+message only; the next read holds them again. No allow list per sender and no
+setting: the issue asked for exactly this much.
+
 ### The search bar
 
 The bar over the list is Odoo's own `SearchBar`, on a `SearchModel` this screen
@@ -204,21 +221,17 @@ view rather than a patched component:
 | Contact, From | `author_id`, `email_from`, each with Odoo's own autocomplete |
 | Unread | `x_is_read = False`, the mailbox's own read state (§9.18) |
 | Linked to a contact | `model = res.partner` |
-| Linked to nothing | `model = False`, and `pan_mail_ungrouped` in its context |
 | Date | Odoo's standard month / quarter / year filter |
 
 Group By and Favourites are off (`searchMenuTypes: ["filter"]`): the grouping
 is the conversation, and a favourite would be a saved search per model rather
 than per screen.
 
-`pan_mail_ungrouped` is the one thing a domain cannot say. Mail filed on
-nothing is not one conversation -- grouping it on `(model, res_id)` would
-collapse every unmatched message in the database into a single row belonging to
-nobody -- so that filter carries the key in its context, the client passes it on
-as `ungrouped=True`, and the list returns one row per message. A reader who
-combines it with another filter gets messages rather than conversations for the
-whole list; that is the case this drops, because a page that is half
-conversations and half messages cannot be paged.
+There is no filter for mail on no document at all (`model = False`). The
+module never writes that state: the fetcher's fallback is the sender's contact,
+so unplaced mail is `Linked to a contact`. And `mail.message._search` shows a
+message with no document to its author alone, which on a real database is the
+customer, so such a filter would be empty for every reader (#149).
 
 The mailbox and the folder are not filters. They are pane 1, and a filter
 saying the same thing twice is two controls that can disagree.
@@ -447,6 +460,7 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 | `pan.mail.mailbox` | Mailbox configuration (email, type, sync mode, routing, `provider` — inherited from `pan.mail.provider.current_code()`, never asked on the form) |
 | `pan.mail.account` | Credentials for one address on one provider (nullable `user_id`), and the identity behind them as the provider reported it at consent: its stable id, the principal name, the display name, the tenant, the scope line of the grant. `registration` is the app that issued the tokens (`pantalytics` / `own`), and the one every refresh goes through (§9.20) |
 | `pan.mail.mailbox.access` | What one sign-in may do with one mailbox, as the provider last said: `can_read`, `can_send`, each yes / no / unknown, and the provider's own sentence for a refusal. One row per (mailbox, account), written by the access check and by the send path; read by health, the checklist and the heartbeat (§2 *Verified access*) |
+| `pan.mail.mailbox.cursor` | Where the fetch cron got to on one mailbox: the inbox and Sent cursors and the heartbeat (`last_check_date`). One row per mailbox, written by the cron through `pan.mail.mailbox._write_sync_state`, so the cron never writes the mailbox row and an upgrade that touches `pan_mail_mailbox` has nothing to race (#473). The mailbox shows the three as its own fields, with an inverse onto this row |
 | `pan.mail.provider` | The application registration of the provider this database runs on. One row, and the default every new mailbox and account takes; has its own list under Settings → Technical → Email → Mail Pro. For Microsoft, `registration` says whose app: the Pantalytics app (default, nothing to register, §9.20) or the customer's own |
 | `pan.mail.domain` | One row per internal domain; the one definition of "is this address ours?". Has its own list under Settings → Technical → Email → Mail Pro |
 | `pan.mail.setup` | Setup steps 2 to 5 and the phase three of them add up to (abstract). Step 1, the Pantalytics account, is `pan.mail.license` |
@@ -486,7 +500,7 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 
 | Model | Purpose |
 |-------|---------|
-| `pan.mail.conversation` | AbstractModel, no table. The queries behind the Inbox screen: folders, conversations, one thread with its files and follow-ups, a customer's timeline, and what the chatter's door needs |
+| `pan.mail.conversation` | AbstractModel, no table. The queries behind the Inbox screen: folders, conversations, one thread with its files and follow-ups, and what the chatter's door needs |
 | `pan.mail.draft` | One saved composer: an unsent mail on the record it will be sent from. The only thing the Inbox stores, and private to its author |
 
 Every configuration and diagnostic screen lives under Settings → Technical →
@@ -1885,6 +1899,16 @@ The two ids we need only exist on a created draft:
 1. `POST /users/{email}/messages` → returns `internetMessageId` and `conversationId`
 2. `POST /users/{email}/messages/{id}/send`
 
+**Accepted is final (#279).** Once `send_message` reports success the mail
+is on the wire, and a rollback cannot call it back: a mail left `outgoing`
+is one the queue sends again a minute later. So `_after_acceptance` writes
+`sent` first, as the system, and runs everything after it (`_record_sent`,
+the access row, the caller's callback) as the system and behind a savepoint.
+What still raises there is logged and recorded as
+`outgoing.after_send_failed`; it never reaches the mail's state. At Emovr an
+AccessError on the chatter write after the send rolled `sent` back and the
+customer got two copies.
+
 `internetMessageId` prevents the Sent Items sync from re-importing our own mail,
 and `conversationId` is the thread handle. For a reply, step 1 becomes
 `createReply` on the parent's provider id, then a PATCH — see §6.
@@ -2148,8 +2172,8 @@ which is the only part of triage that compounds. The inbox says so in those
 words when it confirms.
 
 The word is **linked**, everywhere: the chip row reads `Linked to`, the search
-bar's own filters say `Linked to a contact` and `Linked to nothing`, and the
-report in §7 is called link coverage.
+bar's own filter says `Linked to a contact`, and the report in §7 is called
+link coverage.
 
 **A contact is a record** (#422). A conversation on one is linked, to it: the
 chip row says `Linked to <contact>` the same way it says `Linked to <quote>`,
@@ -2287,7 +2311,7 @@ So every failure the module catches is also **recorded**, as one row with a
 **code** from a fixed list (`pan_mail_error.CODES`: `incoming.mailbox_failed`,
 `outgoing.send_failed`, `oauth.token_revoked`, `inbox.rpc_failed`, ...), the
 flow, the mailbox or account it concerned, the exception's first line and its
-traceback. Four codes name a failure the sync or the send survived, so the
+traceback. Five codes name a failure the sync or the send survived, so the
 mail is in Odoo or on the wire and the row is the only sign something was
 lost:
 
@@ -2299,6 +2323,9 @@ lost:
   mail was imported without them
 - `outgoing.sent_copy_failed`: the mail went out but its copy could not be
   filed in the Sent folder
+- `outgoing.after_send_failed`: the provider accepted the mail but the
+  bookkeeping after it (the lens fields, the thread index, the notification
+  rows) raised; the mail stays `sent` and is never sent again (#279)
 
 One code is never recorded: `incoming.sync_stale` is counted when the
 heartbeat is built, one per `active` mailbox that has not finished a sync run
@@ -2415,6 +2442,15 @@ key and ciphertext share the dump. `PAN_MAIL_ENCRYPTION_KEY` in the
 environment is the way out for hosts that offer one. `docs/security.md` says
 the same to customers; all encryption goes through `models/encryption_utils.py`.
 
+A decrypted token never leaves the server (#352). `pan.mail.account`'s
+`access_token`, `refresh_token` and the IMAP/SMTP `password` are
+write-only: a write encrypts through the inverse, a read returns nothing, for
+an administrator over RPC as for anyone. The provider clients read them
+through `_get_access_token()`, `_get_refresh_token()` and `_get_password()`,
+which RPC cannot call. A field is what `read`,
+`search_read`, an export and every MCP server with an admin key can ask for,
+and a refresh token is a long-lived key to somebody's mailbox.
+
 ### 9.2 Polling over webhooks
 
 Works out of the box on Odoo.sh with no public endpoint, reuses the existing
@@ -2465,7 +2501,13 @@ That does not make a mixed batch silent. `_fail()` marks the `mail.notification`
 rows through Odoo's own `_postprocess_sent_message`, which is what draws the red
 "message not sent" marker and its retry button in the chatter. The author finds
 out on the record it failed on, which is a better place than a dialog anyway —
-and it is Odoo's mechanism, not a second one of ours.
+and it is Odoo's mechanism, not a second one of ours. The marker's headline is
+the closest of Odoo's own failure types for the code (`FAILURE_TYPES` in
+`mail_mail.py`, never `unknown`, which Odoo draws as "(Exception)"), and the
+sentence in `failure_reason` follows it in the popover. The Inbox's Mail tab
+lists the failed reply too, marked Not sent with the same sentence: it never
+got `x_direction`, so `_mail_domain` also takes a public post whose
+notification failed (#189).
 
 ### 9.6 IMAP/SMTP: what the protocols make the contract absorb
 
@@ -3362,6 +3404,16 @@ mailbox and written back to it. The selection comes from
 `pan.mail.mailbox._fields['sync_level']`, so a rung added to the ladder cannot
 be missing from the user's copy of it.
 
+Stored once, and the mailbox form is the second way to it, open to every
+mailbox manager on every row. So `pan.mail.mailbox.write` refuses a change of
+`sync_level` on a mailbox that is somebody's own address (the owner rule, not
+`mailbox_type`: a `notifications@` its owner merely owns stays the
+workspace's) unless the owner writes it, an administrator does, or it runs
+under `sudo()`, which is how My Preferences, the cron and the migrations write
+(#258). The Sync Level page shows the slider read-only to everybody else
+(`sync_level_editable`). A manager who wants a colleague's level lower
+disconnects the mailbox.
+
 Three decisions hold it up.
 
 **The mailbox is searched, not stored.** A personal mailbox is one whose owner
@@ -3557,6 +3609,20 @@ Two consequences, and what the module does about each:
   the fetch cron, the heartbeat cron (#280) and `mail.mail.send` (#247) log
   one warning naming `-u pan_mail_pro` and do nothing else; mail stays queued.
   The session flags catch the error in a savepoint instead (#256).
+- *Nobody sees the wait.* A warning is not in a host's error scan, and the
+  heartbeat's `module_version` is the manifest on disk, so on 30-11 a release
+  reached 17 instances, none ran `-u`, and it looked healthy from everywhere
+  (#479). The same three callers now also compare the database's
+  `latest_version` with the code's: when either that or a missing column says
+  the database is behind, the line is an ERROR once a day and a
+  `schema.behind` row in `pan.mail.error`, so the heartbeat's `errors`
+  carries it to Pantalytics. A version behind with every column in place
+  does not pause anything. With a column or table missing the fetch cron
+  waits, and the heartbeat still goes out unless the table behind is one it
+  needs (`HEARTBEAT_TABLES`: the link and the ledger); it says
+  `schema.behind` in that same body and leaves out each count whose tables
+  are behind (`_heartbeat_counts`), which the platform reads as not
+  reported.
 - *Where Odoo reads first, nothing can wait.* Odoo reads every stored column
   of the logged-in `res.users` before any module code runs, and every column
   of `mail.message` and `res.partner` on every chatter. A new stored field
@@ -3720,7 +3786,7 @@ and no hint why.
 
 Fields added to *Odoo's own* models take the `x_` prefix per Odoo.sh guidelines
 (`x_pan_mail_connected`, `x_send_from_mailbox_id`). Fields on the module's own
-models do not — `pan.mail.account.refresh_token` and `pan.mail.mailbox.provider`
+models do not — `pan.mail.account.connected` and `pan.mail.mailbox.provider`
 are plain, because the model is ours. See the vocabulary in §1 for the rest of
 the naming rules.
 
@@ -3779,9 +3845,9 @@ eight groups:
 | Pipeline | `test_incoming_sync.py`, `test_incoming_sync_gmail.py`, `test_incoming_mail.py`, `test_incoming_gates.py`, `test_internal_domains.py`, `test_mail_matcher.py`, `test_thread_drift.py`, `test_reply_sync.py`, `test_attachments.py`, `test_routing_log.py`, `test_mail_coverage.py`, `test_sync_sends_nothing.py` | Fetch → filter → match → post, the reply that comes back to its record, and the one invariant of the sync's outbound side |
 | Sending | `test_outgoing_mail.py`, `test_outgoing_threading.py`, `test_recipient_split.py`, `test_recipient_columns.py`, `test_no_mailbox_fallback.py`, `test_system_notifications.py`, `test_internal_notes.py` | Routing, threading, one mail for the To line and one send per follower, what leaves when nothing is configured, and what a note never does |
 | Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
-| The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_live_mailbox.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py` | What the Inbox may show and to whom, every public method over RPC, read state, drafts, correcting a match, the live mailbox, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
+| The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_failed_reply.py`, `test_live_mailbox.py`, `test_remote_images.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py` | What the Inbox may show and to whom, every public method over RPC, read state, drafts, correcting a match and who may, a reply that failed and why, the live mailbox, remote images held until asked for, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
 | The outside | `test_oauth_routes.py`, `test_pantalytics_app.py`, `test_pantalytics_switch.py`, `test_connect_banner.py`, `test_license.py`, `test_inbox_gate.py`, `test_mail_limit.py`, `test_neutralized.py`, `test_copy.py`, `test_staging.py`, `test_hosting.py`, `test_errors.py`, `test_improve.py` | Every route this module opens and who may call it, signing in with Microsoft through the Pantalytics app and moving an own registration to it, the Pantalytics link and the Inbox's gate that connects it, the month's mails it counts and what it pauses over them, a copied database that must not talk to a provider and shows its outgoing mail in the host's catcher instead, and connects as staging of its production, where the Odoo runs and that an Odoo.sh staging branch is a copy, the error ledger, and what leaves for PostHog |
-| Migrations | `test_account_migration.py`, `test_rename_migration.py`, `test_provider_migration.py`, `test_sync_level_migration.py`, `test_session_schema_behind.py`, `test_cron_schema_behind.py`, `test_upgrade_columns.py` | The scripts in `migrations/`, run against real rows, and the page load between a pull and the `-u` |
+| Migrations | `test_account_migration.py`, `test_rename_migration.py`, `test_provider_migration.py`, `test_sync_level_migration.py`, `test_session_schema_behind.py`, `test_cron_schema_behind.py`, `test_upgrade_columns.py`, `test_sync_cursor.py` | The scripts in `migrations/`, run against real rows, and the page load between a pull and the `-u` |
 
 `tests/common.py` provides the shared fixture -- a notification mailbox, a
 shared mailbox, a personal mailbox, connected users, an external partner, and a

@@ -9,10 +9,13 @@ change).
 ## The MVP, in one sentence
 
 A customer runs Mail Pro on an Odoo instance connected to a Pantalytics
-account, on a plan we set by hand, and we can see what they send. Nothing
-self-serve, no Stripe, no download page. Selling by hand first is what
-[mail-pro-paid.md](https://github.com/pantalytics/mail-pro-admin/blob/main/docs/plans/mail-pro-paid.md)
-already decided; this file only says how far that is from here.
+account, and we can see what they send. Billing is per mail: 500 mails a
+month free per Odoo instance, then 6 euro per 100, invoiced monthly through
+the Pantalytics account and Stripe (odoo-mcp-pro-admin
+`docs/plans/mail-pro-billing.md`, agreed 2026-11-02; it replaced the daily
+send limit of
+[mail-pro-paid.md](https://github.com/pantalytics/mail-pro-admin/blob/main/docs/plans/mail-pro-paid.md)).
+No download page. This file only says how far that is from here.
 
 ## Health of the repos
 
@@ -51,7 +54,8 @@ built: New mail, search, filter, linking, the two triage rungs and the
 correction. What is genuinely not built: door 1's per-message
 more-messages-elsewhere line (its button ships in 19.0.15.3.0), the customer
 timeline screen
-(`customer_timeline` has no caller), Cc in the composer, and any AI rung.
+(its read method `customer_timeline` had no caller and was removed in
+19.0.44.0.0, #286), Cc in the composer, and any AI rung.
 
 **Connect and entitlement.** Built end to end and live: the Connect button,
 the pairing flow, the Ed25519-signed answer, the daily heartbeat, the gate
@@ -65,11 +69,11 @@ healthy mailboxes, heartbeat today.
 |---|---|---|
 | ~~Module reads `seats_allowed`; server signs `daily_send_limit`~~ | pan_mail_pro #169 | Done 2026-09-20: the module reads `daily_send_limit`. The counts below are still open |
 | Heartbeat carries no send/receive counts or error codes | pan_mail_pro #169 | **Yes.** The dashboard's "sent today" column and `mailpro_usage_daily` are fed zeros |
-| Send throttle (defer over the limit) and the one-month trial | pan_mail_pro, phase 2 | **Yes**, after the two above. Free has to bite or nobody pays |
+| ~~Send throttle (defer over the limit) and the one-month trial~~ | pan_mail_pro #128 | Superseded by monthly billing (#365): over the month's free mails without a card, incoming waits; sending is never throttled |
 | A way to put an installation on Pro or Max | mail-pro-admin | **Yes**, as a script or one SQL line. Not a page |
 | Rollout of the gate to Juffermans (7.14.0) and EmoVR (still `pan_outlook_pro` 19.0.1.0.17) | #126 | **Yes.** They are the customers |
 | End-user doc for Connect to Pantalytics | docs/ | **Yes**, one page |
-| Stripe checkout, portal, webhooks, prices | mail-pro-admin, phase 6 | No. Invoice from Odoo until the third paying customer |
+| The monthly invoice and the card, through Stripe | the Pantalytics account (`mail-pro-billing.md`) | **Yes.** The free mails have to run out somewhere a customer can pay; the module's half (#365) ships |
 | Download page, per-instance detail, revoke button, staff view | mail-pro-admin, phase 3 | No. Cloudpepper pulls git; revoke and staff views are psql |
 | CRM `x_mailpro_*` fields via odoo_sync | phase 4 | No |
 | Chatter door, customer timeline, Cc block | conversation-view.md | No. Sell the Inbox that exists |
@@ -80,7 +84,8 @@ healthy mailboxes, heartbeat today.
 
 - ~~**#96**~~: fixed 2026-09-20, one provider send per recipient partner
   (`mail.mail._one_send_per_recipient`).
-- **#149**: "Linked to nothing" is empty for everyone but the sender.
+- ~~**#149**~~: fixed in 19.0.44.0.0 by removing the "Linked to nothing"
+  filter: the module never writes that state and only the author could see it.
 - **#140**: attachments invisible in the conversation pane.
 - **#134**: Cloudpepper never runs `-u`. Not only on mailpro-dev: production
   Pantalytics sits on 12.5.0 in the database with 13.1.0 on disk right now.
