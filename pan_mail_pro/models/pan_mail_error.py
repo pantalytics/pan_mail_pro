@@ -63,6 +63,7 @@ FLOWS = [
     ('access', 'Mailbox access'),
     ('license', 'Pantalytics'),
     ('inbox', 'Inbox'),
+    ('schema', 'Module upgrade'),
 ]
 
 # `<flow>.<what>`: the fixed vocabulary. Adding one is adding a line here and
@@ -89,6 +90,8 @@ CODES = {
     'access.check_failed': 'The access check itself raised, before the provider could answer',
     'license.heartbeat_failed': 'The heartbeat to Pantalytics raised or was refused',
     'inbox.rpc_failed': 'A request from the browser failed inside this module',
+    # Fixed by whoever hosts the database: run -u pan_mail_pro (#479).
+    'schema.behind': 'The code on the server is newer than the database: run -u pan_mail_pro',
 }
 
 
