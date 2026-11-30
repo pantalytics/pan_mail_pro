@@ -13,10 +13,15 @@ from unittest.mock import MagicMock, patch
 
 from psycopg2 import errors
 
-from odoo import fields
+from odoo import fields, release
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.pan_mail_pro.models.ir_http import missing_columns, warn_if_schema_behind
+
+# A database behind (and ahead of) whatever series this checkout is cut for:
+# 19.0.1.0.0 is not behind 18.0.44.0.0.
+OLD = f'{release.series}.1.0.0'
+NEWER = f'{release.series}.999.0.0'
 
 FETCHER_LOG = 'odoo.addons.pan_mail_pro.models.pan_mail_fetcher'
 LICENSE_LOG = 'odoo.addons.pan_mail_pro.models.pan_mail_license'
@@ -118,18 +123,18 @@ class TestSchemaBehindIsReported(TransactionCase):
         return warn_if_schema_behind(self.env, logger, 'Incoming Mail')
 
     def test_a_database_behind_the_code_is_recorded(self):
-        self._database_on('19.0.1.0.0')
+        self._database_on(OLD)
         with self.assertLogs(self.LOG, 'ERROR') as logs:
             paused = self._check()
         self.assertFalse(paused, 'every column is there: nothing to pause')
         self.assertIn('run -u pan_mail_pro', logs.output[0])
-        self.assertIn('19.0.1.0.0', logs.output[0])
+        self.assertIn(OLD, logs.output[0])
         row = self._rows()
         self.assertEqual(len(row), 1)
-        self.assertIn('database on 19.0.1.0.0', row.message)
+        self.assertIn(f'database on {OLD}', row.message)
 
     def test_the_heartbeat_carries_the_code(self):
-        self._database_on('19.0.1.0.0')
+        self._database_on(OLD)
         with self.assertLogs(self.LOG, 'ERROR'):
             self._check()
         since = fields.Datetime.now() - timedelta(hours=24)
@@ -143,13 +148,13 @@ class TestSchemaBehindIsReported(TransactionCase):
 
     def test_a_database_ahead_of_the_code_is_not_recorded(self):
         """A rollback of the code without a restore: not this issue."""
-        self._database_on('19.0.999.0.0')
+        self._database_on(NEWER)
         with self.assertNoLogs(self.LOG, 'WARNING'):
             self._check()
         self.assertFalse(self._rows())
 
     def test_once_a_day_not_once_a_minute(self):
-        self._database_on('19.0.1.0.0')
+        self._database_on(OLD)
         with self.assertLogs(self.LOG, 'ERROR'):
             self._check()
         with self.assertNoLogs(self.LOG, 'WARNING'):
@@ -174,7 +179,7 @@ class TestSchemaBehindIsReported(TransactionCase):
     def test_nothing_is_recorded_without_the_ledger(self):
         """A database from before the error table: the line, and no write
         that would fail on a table that is not there."""
-        self._database_on('19.0.1.0.0')
+        self._database_on(OLD)
         with patch('odoo.addons.pan_mail_pro.models.ir_http.missing_columns',
                    return_value=['pan_mail_error.code']), \
                 self.assertLogs(self.LOG, 'WARNING') as logs:

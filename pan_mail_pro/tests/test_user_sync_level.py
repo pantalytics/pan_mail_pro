@@ -14,7 +14,7 @@ The field lives on `res.users`, reads and writes the mailbox's own
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
-from .common import MailProTestCase
+from .common import MailProTestCase, groups_field
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
@@ -94,7 +94,7 @@ class TestManagerCannotSetSyncLevel(MailProTestCase):
     def setUpClass(cls):
         super().setUpClass()
         manager_group = cls.env.ref('pan_mail_pro.group_mail_mailbox_manager')
-        cls.other_user.write({'group_ids': [(4, manager_group.id)]})
+        cls.other_user.write({groups_field(cls.env): [(4, manager_group.id)]})
         cls.manager = cls.other_user
         cls.manager_mailbox = cls.env['pan.mail.mailbox'].create({
             'email': cls.manager.email,

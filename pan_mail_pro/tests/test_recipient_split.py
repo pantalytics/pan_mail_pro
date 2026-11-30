@@ -413,8 +413,8 @@ class TestAcceptedStaysSent(MailProTestCase):
 
     def _send_then_queue_twice(self, mail):
         mail.send()
-        self.env['mail.mail'].process_email_queue(email_ids=mail.ids)
-        self.env['mail.mail'].process_email_queue(email_ids=mail.ids)
+        self.env['mail.mail'].process_email_queue(mail.ids)
+        self.env['mail.mail'].process_email_queue(mail.ids)
 
     def _assert_sent_once(self, mail):
         self.assertEqual(mail.state, 'sent')
