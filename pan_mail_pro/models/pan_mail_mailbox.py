@@ -499,6 +499,11 @@ class PanMailMailbox(models.Model):
         ('everyone', 'Replies, existing and new contacts'),
     ], string='Sync Level', default='replies', required=True, tracking=True)
 
+    # Whether the person looking may move the slider (#258): on a mailbox
+    # that is somebody's own address, only that somebody (§9.19). The form
+    # reads it; `_check_sync_level_is_mine` is what holds over RPC.
+    sync_level_editable = fields.Boolean(compute='_compute_sync_level_editable')
+
     route_to_team = fields.Boolean(
         string='To Team',
         default=False,
@@ -1573,9 +1578,49 @@ class PanMailMailbox(models.Model):
     def _unlink_except_notification_mailbox(self):
         self._refuse_losing_notifications(leaving=True)
 
+    @api.depends_context('uid')
+    @api.depends('owner_user_id', 'owner_user_id.email', 'owner_user_id.login',
+                 'owner_user_id.x_pan_mail_account_ids.email', 'email')
+    def _compute_sync_level_editable(self):
+        for record in self:
+            record.sync_level_editable = not record._sync_level_refused()
+
+    def _sync_level_refused(self):
+        """True when the person writing may not set this mailbox's level.
+
+        The sync level of somebody's own address is theirs (§9.19): a mailbox
+        manager who raised a colleague's would have the colleague's inbox
+        imported with the colleague's own token, and read it in the Inbox.
+        The owner rule decides, not `mailbox_type`: a `notifications@` its
+        owner merely owns is the workspace's setting. `sudo()` passes, which
+        is how My Preferences writes it (guarded there by
+        `_check_mailbox_is_mine`), and so do the cron and the migrations.
+        Administrators keep the exemption that check gives them. A manager
+        who wants it lower disconnects the mailbox.
+        """
+        self.ensure_one()
+        if self.env.su or self.owner_user_id == self.env.user:
+            return False
+        if self._owner_rule_type() != 'personal':
+            return False
+        return not self.env.user.has_group('base.group_system')
+
+    def _check_sync_level_is_mine(self, vals):
+        if 'sync_level' not in vals:
+            return
+        for record in self:
+            if record.sync_level != vals['sync_level'] and record._sync_level_refused():
+                _logger.warning(
+                    '[Mail Pro] User %s (id=%s) tried to change the sync level of %s',
+                    self.env.user.login, self.env.user.id, record.email)
+                raise AccessError(_(
+                    'Only %(user)s can change the sync level of %(email)s.',
+                    user=record.owner_user_id.name, email=record.email))
+
     def write(self, vals):
         """Reset both folder cursors when sync_start_date moves earlier, and
         keep exactly one notification mailbox."""
+        self._check_sync_level_is_mine(vals)
         if vals.get('sync_enabled') and 'sync_failure_count' not in vals:
             # Turning a stopped sync on again starts its count afresh, or the
             # next bad minute would stop it at once.
