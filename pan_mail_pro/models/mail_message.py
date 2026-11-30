@@ -242,6 +242,47 @@ class MailMessage(models.Model):
              'display only.',
     )
 
+    # -------------------------------------------------------------------------
+    # Private: unplaced mail from somebody's personal mailbox (#292)
+    #
+    # A mail the matcher could not place lands on the sender's contact, and a
+    # contact is readable by every internal user, so the same mail the Inbox
+    # hides (`pan.mail.conversation._whose_domain`) was one click away on the
+    # contact form. The rule `rule_message_private_owner` hides a message
+    # carrying this flag from everyone but its mailbox's owner and the people
+    # it reached (`partner_ids`, #435).
+    #
+    # A stored flag rather than a rule over `x_mailbox_id` and `model`: the
+    # flag says "the sync put this here because nothing else fitted", which a
+    # message a user posted on the contact's chatter never is. Written by the
+    # fetcher on import and by `link_to` when a person moves the conversation.
+    #
+    # No index: the rule asks "is it false", which is nearly every row, and an
+    # index on this table is a lock on it during the upgrade. The column is
+    # made by `migrations/19.0.45.0.0/pre-mail-292.py`; rows from before it
+    # stay readable as they were.
+    # -------------------------------------------------------------------------
+    x_is_private = fields.Boolean(
+        string='Private',
+        default=False,
+        copy=False,
+        readonly=True,
+        help='Imported from a personal mailbox and linked to nothing but the '
+             "sender's contact: readable by the mailbox owner and the people it "
+             'reached, nobody else.',
+    )
+
+    @api.model
+    def _is_private_landing(self, model, mailbox):
+        """Whether mail of `mailbox` that sits on a `model` record is private.
+
+        Only a personal mailbox has an owner to keep it for, and only the
+        contact is the place mail goes when nothing placed it. A shared
+        mailbox's contact-only mail is the team's pile to work through.
+        """
+        return bool(model == 'res.partner' and mailbox
+                    and mailbox.sudo().mailbox_type == 'personal')
+
     # -- computes ---------------------------------------------------------- #
 
     @api.depends('model')

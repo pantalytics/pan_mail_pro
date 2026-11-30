@@ -265,7 +265,10 @@ PER_REQUEST_COLUMNS = {
     'res.partner': {'x_email_sync_blocked'},
     'mail.message': {'x_account_id', 'x_direction', 'x_email_cc', 'x_email_to',
                      'x_is_read', 'x_mailbox_id', 'x_provider_message_id',
-                     'x_provider_thread_id', 'x_res_model_id'},
+                     'x_provider_thread_id', 'x_res_model_id',
+                     # #292, on purpose: Rutger chose a stored flag (30-11).
+                     # The release needs `-u` on every instance at deploy.
+                     'x_is_private'},
 }
 
 
