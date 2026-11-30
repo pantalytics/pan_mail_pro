@@ -91,11 +91,7 @@ class TestConversationApi(TransactionCase):
         view = self.env.ref('pan_mail_pro.view_pan_mail_inbox_search')
         node = etree.fromstring(view.arch).find(f'.//filter[@name="{name}"]')
         self.assertIsNotNone(node, f'the search view has no {name} filter')
-        context = literal_eval(node.get('context') or '{}')
-        return {
-            'domain': literal_eval(node.get('domain')),
-            'ungrouped': bool(context.get('pan_mail_ungrouped')),
-        }
+        return {'domain': literal_eval(node.get('domain'))}
 
     # ------------------------------------------------------------------ shape
 
@@ -140,7 +136,7 @@ class TestConversationApi(TransactionCase):
     def test_the_mailbox_list_holds_folders_and_the_search_bar_the_filters(self):
         """The mailbox list is the shape every mail client has, and nothing else.
 
-        Our own states -- unread, and the two unlinked ones -- are questions
+        Our own states -- unread, and linked to a contact -- are questions
         about a list rather than places mail sits, so they are filters in the
         Inbox's search view and the counts know nothing about them. Drafts is
         a folder by that same test: unsent mail is somewhere it sits, even
@@ -160,7 +156,10 @@ class TestConversationApi(TransactionCase):
                          'the search bar searches the mail the list groups')
         names = etree.fromstring(view.arch).xpath('//filter/@name')
         self.assertEqual(names, ['unread', 'read', 'not_in_odoo', 'in_odoo',
-                                 'flagged', 'on_contact', 'unlinked', 'date'])
+                                 'flagged', 'on_contact', 'date'])
+        # Mail on no document is visible to its author alone, and the module
+        # never writes it, so a filter for it would always be empty (#149).
+        self.assertNotIn('unlinked', names)
 
     def test_a_conversation_on_a_contact_is_linked_to_it(self):
         """A contact is a record (#422), so mail on one is linked, to it.
@@ -298,42 +297,6 @@ class TestConversationApi(TransactionCase):
             mailbox_id=self.mailbox.id)[0]
         self.assertEqual(row['subject'], 'Re: Second')
         self.assertEqual(row['count'], 3, 'three messages, not one incoming')
-
-    def test_unlinked_mail_is_not_one_conversation(self):
-        """Two unmatched mails from two companies are two rows.
-
-        Grouping on (model, res_id) collapsed every unlinked message in the
-        database into a single row belonging to nobody, under the one filter
-        that exists to make those messages reviewable. The rail counts them
-        the same way, one per message.
-        """
-        for subject in ('Stranger one', 'Stranger two'):
-            self.env['mail.message'].create({
-                'model': False,
-                'message_type': 'email',
-                'subject': subject,
-                'body': '<p>Who is this</p>',
-                'email_from': 'nobody@elsewhere.test',
-                'x_direction': 'incoming',
-                'x_mailbox_id': self.mailbox.id,
-            })
-        unlinked = self._search_filter('unlinked')
-        self.assertTrue(unlinked['ungrouped'],
-                        'the filter is what tells the list to stop grouping')
-        rows = self.Conversation.search_conversations(
-            mailbox_id=self.mailbox.id, **unlinked)
-        self.assertEqual(len(rows), 2)
-        self.assertEqual({row['subject'] for row in rows},
-                         {'Stranger one', 'Stranger two'})
-        counts = {row['id']: row['count'] for row in self.Conversation.folder_counts(
-            mailbox_id=self.mailbox.id, **unlinked)}
-        self.assertEqual(counts['inbox'], 2,
-                         'the number says how many mails there are to review')
-
-        # And each one opens on its own message rather than on all of them.
-        thread = self.Conversation.read_conversation(
-            False, 0, message_id=rows[0]['message_id'])
-        self.assertEqual(len(thread['messages']), 1)
 
     def test_pagination_does_not_repeat_or_lose_a_conversation(self):
         leads = [self.lead] + [self.env['crm.lead'].create({
@@ -838,19 +801,6 @@ class TestConversationApi(TransactionCase):
         self.assertIn('outgoing', values)
         self.assertEqual(max(values), 'outgoing')
 
-    def test_the_unlinked_counts_count_messages_in_both_folders(self):
-        """Under the filter that stops grouping, Sent counts the outgoing
-        messages the way Inbox counts all of them."""
-        for direction in ('incoming', 'incoming', 'outgoing'):
-            self.env['mail.message'].create({
-                'model': False, 'message_type': 'email', 'subject': 'Stranger',
-                'body': '<p>Who is this</p>', 'email_from': 'nobody@elsewhere.test',
-                'x_direction': direction, 'x_mailbox_id': self.mailbox.id,
-            })
-        counts = {row['id']: row['count'] for row in self.Conversation.folder_counts(
-            mailbox_id=self.mailbox.id, **self._search_filter('unlinked'))}
-        self.assertEqual((counts['inbox'], counts['sent']), (3, 1))
-
     def test_a_template_mail_is_correspondence_too(self):
         """A quote sent from the record is an `auto_comment`, and the customer
         reads it as mail like any other."""
@@ -924,7 +874,7 @@ class TestConversationApi(TransactionCase):
         the rule is Odoo's own and stays right when the record's rules change.
         """
         self._mail()
-        on_contact = self._mail(record=self.customer, subject='Not a lead')
+        self._mail(record=self.customer, subject='Not a lead')
         reader = self._mailbox_manager('sam@company.test')
 
         as_reader = self.Conversation.with_user(reader)
@@ -936,12 +886,6 @@ class TestConversationApi(TransactionCase):
         thread = as_reader.read_conversation('crm.lead', self.lead.id)
         self.assertEqual(thread['messages'], [])
         self.assertEqual(thread['records'], [], 'not even the record name')
-
-        timeline = as_reader.customer_timeline(self.customer.id)
-        ids = [item['id'] for item in timeline['items']]
-        self.assertIn(on_contact.id, ids)
-        self.assertNotIn(self.lead.message_ids[:1].id, ids,
-                         'the lead is not theirs, on the timeline either')
 
     def test_a_record_the_reader_may_not_open_is_closed_on_every_door(self):
         """The four reads that go further than `read_conversation` and could
@@ -1013,9 +957,9 @@ class TestConversationApi(TransactionCase):
         has, and the counts beside the folders agree with the list.
         """
         owner, theirs = self._personal_mailbox('anna@company.test')
-        unlinked = self._mail(record=self.customer, subject='Only on the contact',
-                              mailbox=theirs)
-        linked = self._mail(subject='On the lead', mailbox=theirs)
+        self._mail(record=self.customer, subject='Only on the contact',
+                   mailbox=theirs)
+        self._mail(subject='On the lead', mailbox=theirs)
         reader = self._mailbox_manager('sam.whose@company.test')
         self._may_read_every_lead(reader)
         as_reader = self.Conversation.with_user(reader)
@@ -1031,10 +975,9 @@ class TestConversationApi(TransactionCase):
         self.assertEqual(counts['inbox'], 1)
         on_contact = self._search_filter('on_contact')
         self.assertEqual(as_reader.search_conversations(
-            mailbox_id=theirs.id, domain=on_contact['domain'],
-            ungrouped=on_contact['ungrouped']), [])
+            mailbox_id=theirs.id, **on_contact), [])
 
-        # Every other door: reading, unfolding, marking, door 1, the timeline.
+        # Every other door: reading, unfolding, marking, door 1.
         self.assertEqual(as_reader.read_conversation(
             'res.partner', self.customer.id, mailbox_id=theirs.id)['messages'], [])
         self.assertEqual(as_reader.conversation_messages(
@@ -1043,9 +986,6 @@ class TestConversationApi(TransactionCase):
             'res.partner', self.customer.id, mailbox_id=theirs.id)['count'], 0)
         self.assertEqual(as_reader.record_conversations(
             'res.partner', self.customer.id)['here'], 0)
-        ids = [item['id'] for item in as_reader.customer_timeline(self.customer.id)['items']]
-        self.assertNotIn(unlinked.id, ids)
-        self.assertIn(linked.id, ids)
 
     def test_the_mailbox_list_is_yours_and_the_team_s(self):
         """Daniel's call: an administrator is a Mailbox Manager and sees
@@ -1102,8 +1042,7 @@ class TestConversationApi(TransactionCase):
         self.assertEqual(counts['inbox'], 2)
         on_contact = self._search_filter('on_contact')
         rows = as_owner.search_conversations(
-            mailbox_id=mine.id, domain=on_contact['domain'],
-            ungrouped=on_contact['ungrouped'])
+            mailbox_id=mine.id, **on_contact)
         self.assertEqual([row['subject'] for row in rows], ['Only on the contact'])
 
     def test_a_cc_in_a_colleague_s_mailbox_is_on_screen_for_its_recipient(self):
@@ -1472,41 +1411,6 @@ class TestConversationApi(TransactionCase):
         self.assertEqual(self.env['res.partner'].browse(ids).email_normalized,
                          'anna@jansen.test')
 
-    def test_customer_timeline_merges_and_orders(self):
-        self._mail(subject='Oldest')
-        self._mail(subject='Newest')
-        timeline = self.Conversation.customer_timeline(self.customer.id)
-        self.assertIn('next', timeline)
-        self.assertTrue(timeline['items'])
-        dates = [item['date'] for item in timeline['items']]
-        self.assertEqual(dates, sorted(dates, reverse=True), 'newest first')
-
-    def test_customer_timeline_honours_kinds(self):
-        self._mail()
-        only_activities = self.Conversation.customer_timeline(
-            self.customer.id, kinds=['activity'])
-        self.assertEqual(only_activities['items'], [])
-
-    def test_next_is_this_customer_s_activities_only(self):
-        """Not every activity assigned to me, which is what an OR gave."""
-        stranger = self.env['res.partner'].create({'name': 'Somebody else'})
-        self.env['mail.activity'].create({
-            'res_model_id': self.env['ir.model']._get('res.partner').id,
-            'res_id': self.customer.id,
-            'activity_type_id': self.env.ref('mail.mail_activity_data_call').id,
-            'summary': 'Call Bart about line 3',
-            'user_id': self.env.user.id,
-        })
-        self.env['mail.activity'].create({
-            'res_model_id': self.env['ir.model']._get('res.partner').id,
-            'res_id': stranger.id,
-            'activity_type_id': self.env.ref('mail.mail_activity_data_call').id,
-            'summary': 'Somebody else entirely',
-            'user_id': self.env.user.id,
-        })
-        timeline = self.Conversation.customer_timeline(self.customer.id)
-        self.assertEqual([row['summary'] for row in timeline['next']],
-                         ['Call Bart about line 3'])
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

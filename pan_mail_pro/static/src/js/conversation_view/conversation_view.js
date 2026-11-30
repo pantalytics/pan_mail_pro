@@ -92,12 +92,6 @@ const UNREAD_KEY = "pan_mail_unread";
 const READ_KEY = "pan_mail_read";
 const FLAGGED_KEY = "pan_mail_flagged";
 
-// The context key the "Linked to nothing" filter carries. Mail filed on
-// nothing is not one conversation, and that is the one thing its domain
-// cannot say. Kept in step with `UNGROUPED_KEY` in
-// `models/pan_mail_conversation.py`.
-const UNGROUPED_KEY = "pan_mail_ungrouped";
-
 // The icon beside each folder. Font Awesome, which Odoo already ships, drawn
 // the way Outlook and Gmail draw the same three folders: a tray, a paper
 // plane, a sheet being written on.
@@ -1109,7 +1103,8 @@ export class ConversationView extends Component {
      * button and not something opening a message does on its own. Where it
      * lands is a question, asked in the same two steps as linking and New
      * Email (a kind of record, then the record), because a mail dropped on
-     * the sender's contact is the "Linked to nothing" state by another name.
+     * the sender's contact is the "Linked to a contact" state: delivered, and
+     * to a place nobody is looking.
      * The answer goes to the matcher as its first rule, so the next reply in
      * this conversation lands on the same record without being asked.
      */
@@ -1958,7 +1953,7 @@ export class ConversationView extends Component {
         this.state.folder = folder;
         this.closeMailboxList();
         // The search is a question about the folder you are in, so switching
-        // folder keeps it: "linked to nothing" in Sent is a fair question,
+        // folder keeps it: "linked to a contact" in Sent is a fair question,
         // and dropping it on every click is the thing that makes a search
         // bar feel like it undoes itself. Drafts live in another table, so
         // the filters over `mail.message` simply do not reach them -- only
@@ -2062,11 +2057,8 @@ export class ConversationView extends Component {
      * What the search bar is asking for, as the two arguments every read of
      * the list takes.
      *
-     * The domain is the whole of it, bar two things a domain cannot say.
-     * Mail filed on nothing is not one conversation, so the filter that asks
-     * for it carries `pan_mail_ungrouped` in its own context and the list
-     * stops grouping -- a search view attribute, not a special case in here.
-     * And Drafts are a table of their own, so a domain over `mail.message`
+     * The domain is the whole of it, bar one thing a domain cannot say:
+     * Drafts are a table of their own, so a domain over `mail.message`
      * means nothing to them; what does carry across is the words somebody
      * typed, which is every text facet in the bar.
      */
@@ -2074,7 +2066,6 @@ export class ConversationView extends Component {
         return {
             domain: this.searchModel.domain,
             search: this.searchText(),
-            ungrouped: !!this.searchModel.context[UNGROUPED_KEY],
         };
     }
 
@@ -2792,8 +2783,8 @@ export class ConversationView extends Component {
      * screen stays where it was.
      *
      * The record is not optional. This module files mail on documents -- a
-     * mail sent from here with no record behind it is the "Linked to nothing"
-     * state the Inbox has a filter for, arriving by our own hand. So the same
+     * mail sent from here with no record behind it is mail on no document,
+     * which nobody but its author can read, arriving by our own hand. So the same
      * dialog linking uses asks the same two questions, in the same two
      * searchable steps, and the composer only opens once both are answered.
      * One dialog for "where does this mail belong" is one thing to learn.

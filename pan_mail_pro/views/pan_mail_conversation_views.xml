@@ -92,21 +92,15 @@
                         context="{'pan_mail_flagged': True}"/>
                 <separator/>
                 <!--
-                    The two states the link coverage report counts, as the
-                    filters that show you the mail behind the number. Their own
-                    group, so the reader can ask for either or for both.
-
-                    `pan_mail_ungrouped` is what the Inbox reads to stop
-                    grouping: mail that is filed on nothing is not one
-                    conversation, and grouping it on (model, res_id) would
-                    collapse every unmatched message in the database into a
-                    single row belonging to nobody.
+                    The state the link coverage report counts as "on a
+                    contact only", as the filter that shows you the mail
+                    behind the number. Mail on no document at all has no
+                    filter: the module never writes that state, and
+                    `mail.message` shows such a message to its author alone
+                    (#149).
                 -->
                 <filter name="on_contact" string="Linked to a contact"
                         domain="[('model', '=', 'res.partner')]"/>
-                <filter name="unlinked" string="Linked to nothing"
-                        domain="[('model', '=', False)]"
-                        context="{'pan_mail_ungrouped': True}"/>
                 <separator/>
                 <filter name="date" string="Date" date="date"/>
             </search>

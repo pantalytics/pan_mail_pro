@@ -351,7 +351,7 @@
                         says how it is narrowed. The states that are ours are
                         filters rather than folders. A folder is a place mail
                         is and the provider decides what those are, while
-                        "linked to nothing" is a question we ask about it, so
+                        "linked to a contact" is a question we ask about it, so
                         the mailbox list never grew them and the facets name
                         the ones in use.
                     -->

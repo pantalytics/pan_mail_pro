@@ -151,6 +151,12 @@ Three ways to be paid for this, with what each implies:
 The honest reading of the survey is that (2) is the bet and (1) is the shop
 window.
 
+Decided since (2026-11-02): (2) without the seats. Mail Pro is paid per mail,
+a free number a month per Odoo instance and paid packs on top, billed through
+the Pantalytics account. Missive is still what the price is set against; a
+seat count is not how it is metered. The product brief's *How it is paid for*
+has the decision.
+
 ## Sizing, with the assumptions showing
 
 Odoo's own [About Us](https://www.odoo.com/page/about-us) page claims **28

@@ -67,10 +67,10 @@ That is the whole API. Each returns plain dicts, and each is paginated.
 
 | Method | Takes | Returns |
 |---|---|---|
-| `folder_counts` | `mailbox_id`, `partner_id`, `domain`, `ungrouped` | one row per mailbox-list folder with its count, narrowed by the same search the list is |
-| `search_conversations` | `mailbox_id`, `folder`, `partner_id`, `domain`, `ungrouped`, `limit`, `offset` | list rows: `model`, `res_id`, `message_id`, `subject`, `preview`, `correspondent`, `partner_id`, `date`, `count`, `record_name`, `unread`, `mailbox` |
+| `folder_counts` | `mailbox_id`, `partner_id`, `domain` | one row per mailbox-list folder with its count, narrowed by the same search the list is |
+| `search_conversations` | `mailbox_id`, `folder`, `partner_id`, `domain`, `limit`, `offset` | list rows: `model`, `res_id`, `message_id`, `subject`, `preview`, `correspondent`, `partner_id`, `date`, `count`, `record_name`, `unread`, `mailbox` |
 | `read_conversation` | `model`, `res_id`, `mailbox_id`, `message_id`, `limit`, `offset`, `scope` | the messages (`scope` picks Mail or Everything), the record chips, the files, the open activities, and for an unfiled one what the matcher rejected |
-| `customer_timeline` | `partner_id`, `kinds`, `limit`, `offset` | the merged axis: messages, done activities, record events |
+| `customer_timeline` | `partner_id`, `kinds`, `limit`, `offset` | the merged axis: messages, done activities, record events. Removed in 19.0.44.0.0 (#286): nothing called it, and it comes back with the screen |
 | `record_conversations` | `model`, `res_id` | what door 1 needs: how many conversations touch this record, and how many of their messages sit elsewhere |
 
 ### Start from the messages, never from the index
@@ -216,7 +216,8 @@ company with no headcount to spare.
    leaves no way to write a note, and shipping the replacement while the
    chatter is still there is the second composer all over again.
 5. Door 1, the chatter patch.
-6. The customer view and its timeline, which is `customer_timeline` plus a tab.
+6. The customer view and its timeline: a tab, and `customer_timeline` again, which
+   was built ahead of its screen and removed in 19.0.44.0.0 (#286).
 
 ### Turning the chatter off: candidate 2 landed
 

@@ -106,7 +106,7 @@ Naming these is the point of the section. Each one is a real request we refuse.
 | Companies that decided Odoo is a back office and Outlook is the front | Odoo's own free Mail Plugin serves them from inside Outlook. 8 of 28 respondents live here, and we are not going to win them with a screen inside the ERP |
 | Teams that want a helpdesk: assignment, SLA timers, collision detection | That is Missive, Front and Chatwoot, and two Odoo store modules. The chatter already holds the internal conversation |
 | Marketing and mass mailing | Odoo's own Email Marketing app, and Brevo underneath it if the volume is real |
-| One admin who only sends invoices | Odoo out of the box is fine. Nothing here is worth a seat for that person |
+| One admin who only sends invoices | Odoo out of the box is fine. Nothing here is worth paying for, for that person |
 
 ## What we sell them
 
@@ -123,7 +123,8 @@ Three sentences, in the order they matter.
 
 The first two exist, and so does the third as of 19.0.10.0.0: the inbox ships
 with the record beside the thread. What is still on paper is the chatter's own
-door into it and the per-customer timeline.
+door into it and the per-customer timeline, which has no screen and, since
+19.0.44.0.0, no read method either (#286).
 
 ## The shape of the thing
 
@@ -185,11 +186,22 @@ Outlook already open.
 
 ## How it is paid for
 
-Per seat, priced against Missive rather than against the Odoo store. The store
-is a shop window: the download counts in that category are 1, 66 and 137, and
-Odoo keeps 30% of a one-off sale. The people who actually have this problem pay
-Missive around $1,440 a year for a team of five, to a vendor that knows nothing
-about their quotes. The reasoning, and the numbers under it, are in
+Per mail, per Odoo instance, through the Pantalytics account. Every connected
+Odoo gets a free number of mails a month, counted on what reaches Odoo, sent
+and received alike. More than that is bought in paid packs on the account,
+which bills through Stripe. Over the free mails without a card, incoming sync
+waits until the next month or a card; sending never stops, because the module
+took over Odoo's own mail and holding that hostage would break more than mail.
+No seats: a new colleague is never the thing that hits the limit. The numbers
+and the plan are in odoo-mcp-pro-admin `docs/plans/mail-pro-billing.md`, and
+what the module does with the answer is in ARCHITECTURE.md (*Over the month's
+mails, incoming waits*).
+
+The store is a shop window: the download counts in that category are 1, 66
+and 137, and Odoo keeps 30% of a one-off sale. The people who actually have
+this problem pay Missive around $1,440 a year for a team of five, to a vendor
+that knows nothing about their quotes, so the price is set against that and
+not against the store. The reasoning is in
 [docs/research/competition.md](research/competition.md).
 
 Consulting is the third leg and the one that does not scale, but it is the

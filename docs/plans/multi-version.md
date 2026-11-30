@@ -393,7 +393,7 @@ Mark a box in the PR that does the work, with the version or the date.
 
 - [x] Branch cut from `main` (2026-11-03, 3b50391: main 9e34702 cut by `tools/cut_series.sh 20.0`, manifest `20.0.34.0.0`, `security/ir.access.csv`, drift check green byte for byte). Cut after #376 merged: the drift check compares a series branch with its merge base on `main` cut for the series
 - [x] Spike: `ir.access.csv` holds all 17 ACL rows and 7 rules (2026-11-03, 16 rows, `scripts/`-less: the file is written by hand on the branch); the permission tests that ran pass, the three Inbox access tests are the design question above
-- [ ] The mail.message visibility lesson re-measured against `res_access_read`; the "Linked to nothing" folder behaves as on 19; `_search` raising instead of filtering decided
+- [ ] The mail.message visibility lesson re-measured against `res_access_read`; the "Linked to nothing" filter is gone since 19.0.44.0.0 (#149); `_search` raising instead of filtering decided
 - [x] `static/src/compat/chatter.js`, the 20 path in `tools/series/20.0` (2026-11-03)
 - [x] `compat.py`: `get_param`/`set_param` and `config_bool`; `_notify_thread` positional; the two test helpers (2026-11-03)
 - [x] Tracking rows without `mail.tracking.value`, `user_writeable=True` on the `res.users` fields, `ir.attachment` without `datas` (`compat.attachment_bytes`, fixtures on `raw`), the Files tab's store payload, `odoo.http` moves in the tests (2026-11-03)
