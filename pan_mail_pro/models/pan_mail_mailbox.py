@@ -14,6 +14,7 @@ from .mail_provider_client import (
 )
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
+from .pan_mail_mailbox_cursor import SYNC_STATE_FIELDS
 
 _logger = logging.getLogger(__name__)
 
@@ -512,9 +513,15 @@ class PanMailMailbox(models.Model):
         default=fields.Datetime.now,
         help='Import emails starting from this date. Default is today.'
     )
+    # The three fields below live on `pan.mail.mailbox.cursor` (#473): the
+    # cron moves them every minute, and a write on this row races any upgrade
+    # that touches it. Read and edited here as before; the cron writes them
+    # with `_write_sync_state`, which never touches this row.
+    cursor_ids = fields.One2many('pan.mail.mailbox.cursor', 'mailbox_id')
     last_sync_date = fields.Datetime(
         string='Last synced',
         readonly=True,
+        compute='_compute_sync_state', inverse='_inverse_sync_state',
         help='Timestamp of last successful sync'
     )
     # One cursor per folder. A single cursor across both had to be the minimum
@@ -526,6 +533,7 @@ class PanMailMailbox(models.Model):
     last_sent_sync_date = fields.Datetime(
         string='Sent folder synced',
         readonly=True,
+        compute='_compute_sync_state', inverse='_inverse_sync_state',
         help="Timestamp of the last message read from the Sent folder. Kept "
              "apart from 'Last synced' so a quiet folder cannot hold the "
              "other one back."
@@ -541,6 +549,7 @@ class PanMailMailbox(models.Model):
         string='Last checked',
         readonly=True,
         copy=False,
+        compute='_compute_sync_state', inverse='_inverse_sync_state',
         help="When this mailbox last completed a sync run, whether or not "
              "there was anything to read. Kept apart from 'Last synced', "
              "which is the date of the newest message read."
@@ -837,6 +846,40 @@ class PanMailMailbox(models.Model):
     # -------------------------------------------------------------------------
     # What a failed sync run means
     # -------------------------------------------------------------------------
+    @api.depends('cursor_ids.last_sync_date', 'cursor_ids.last_sent_sync_date',
+                 'cursor_ids.last_check_date')
+    def _compute_sync_state(self):
+        for record in self:
+            cursor = record.sudo().cursor_ids[:1]
+            for name in SYNC_STATE_FIELDS:
+                record[name] = cursor[name] if cursor else False
+
+    def _inverse_sync_state(self):
+        """A person's edit, or a test's: onto the cursor row."""
+        for record in self:
+            record._write_sync_state(
+                {name: record[name] for name in SYNC_STATE_FIELDS}, only_changed=False)
+
+    def _write_sync_state(self, vals, only_changed=True):
+        """The cron's write: the cursor row, never this one (#473).
+
+        Writing `last_sync_date` through `write` would stamp this row's
+        `write_date` even though the field is not stored here, which is the
+        very write the separate table exists to avoid. Values that did not
+        change are dropped, so an idle run writes nothing at all.
+        """
+        self.ensure_one()
+        Cursor = self.env['pan.mail.mailbox.cursor'].sudo()
+        cursor = Cursor.search([('mailbox_id', '=', self.id)], limit=1)
+        if only_changed and cursor:
+            vals = {name: value for name, value in vals.items() if cursor[name] != value}
+        if not vals:
+            return
+        if cursor:
+            cursor.write(vals)
+        else:
+            Cursor.create(dict(vals, mailbox_id=self.id))
+
     def _record_sync_failure(self, reason):
         """One failed run is not a broken mailbox.
 
@@ -894,7 +937,8 @@ class PanMailMailbox(models.Model):
         # it is IDLE_WRITE_EVERY_MINUTES old (#471): an idle mailbox is
         # written once in five minutes rather than every minute.
         if vals or idle_write_due(self.last_check_date):
-            vals['last_check_date'] = fields.Datetime.now()
+            self._write_sync_state({'last_check_date': fields.Datetime.now()})
+        if vals:
             self.write(vals)
 
     # -------------------------------------------------------------------------
