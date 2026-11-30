@@ -229,14 +229,17 @@ class MailMessage(models.Model):
     # provider boundary (ARCHITECTURE.md section 3).
     # -------------------------------------------------------------------------
     x_email_to = fields.Char(
-        string='To',
+        # Not "To": mail.mail inherits this field beside its own email_to,
+        # and two fields called "To" on one model is a warning at every
+        # registry load and a guess in every export list (#167).
+        string='Mail To',
         readonly=True,
         help='To addresses as they stood on the mail. Written by the sync; '
              'display only.',
     )
 
     x_email_cc = fields.Char(
-        string='Cc',
+        string='Mail Cc',
         readonly=True,
         help='Cc addresses as they stood on the mail. Written by the sync; '
              'display only.',

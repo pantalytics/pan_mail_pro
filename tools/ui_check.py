@@ -3451,12 +3451,28 @@ class Checks:
             self.fail('no conversation to click away to')
             return
         rows[0].click()
+        # A dialog here (Odoo's "discard changes?" over a dirty composer, or
+        # an error) intercepts every click after it, and the step used to
+        # time out thirty seconds later on the draft bar, naming neither the
+        # dialog nor the click that opened it (#238). Ask right after the
+        # click that can raise it: the draft saves itself, so a reply that
+        # was kept has nothing to discard and no dialog is the answer.
+        page.wait_for_timeout(600)
+        in_the_way = self.dialog_in_the_way()
+        if in_the_way:
+            self.fail('clicking away from a written reply opened a dialog '
+                      f'over the Inbox: {in_the_way}')
+            return
         try:
             page.wait_for_selector('.o_mailpro_draft', timeout=15000)
         except Exception:
             self.fail('clicking away from a written reply lost it')
             return
         page.wait_for_timeout(600)
+        in_the_way = self.dialog_in_the_way()
+        if in_the_way:
+            self.fail(f'a dialog came up over the draft bar: {in_the_way}')
+            return
 
         delete = page.query_selector('.o_mailpro_draft_delete')
         if delete:
