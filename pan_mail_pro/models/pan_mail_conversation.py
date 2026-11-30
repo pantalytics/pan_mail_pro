@@ -36,9 +36,12 @@ came out of it read as one conversation, which is what people open this screen
 to find.
 """
 import base64
+import html
 import logging
 import re
 from datetime import datetime
+
+from lxml import etree, html as lxml_html
 
 from odoo import models, api, fields, _
 from odoo.exceptions import AccessError, UserError
@@ -89,6 +92,64 @@ INLINE_IMAGE_TYPES = {'image/png', 'image/jpeg', 'image/jpg', 'image/gif',
 # Per image. A larger one keeps its broken cid: rather than putting megabytes
 # of base64 into one RPC answer; "Add to Odoo" still files it whole.
 MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024
+
+# A remote image is fetched the moment a body is drawn, and a tracking pixel is
+# exactly that: the sender learns who opened the mail, when and from which
+# address. Every body this screen hands out has its remote images held back:
+# the URL moves to `data-pan-<attribute>` and the reading pane puts it back
+# only when the reader asks (#316). `cid:` and `data:` images come from the
+# mail itself and stay. `//host` is remote too: it inherits the page's scheme.
+REMOTE_URL = re.compile(r'^\s*(?:https?:)?//', re.IGNORECASE)
+REMOTE_SRCSET = re.compile(r'(?:^|,)\s*(?:https?:)?//', re.IGNORECASE)
+REMOTE_CSS_URL = re.compile(
+    r'''url\(\s*(["']?)\s*(?:https?:)?//[^)]*\)''', re.IGNORECASE)
+# The attributes a browser fetches an image from on its own.
+REMOTE_IMAGE_ATTRIBUTES = ('src', 'background', 'poster')
+HELD_PREFIX = 'data-pan-'
+
+
+def hold_remote_images(body):
+    """`body` with every remote image held back, and how many were.
+
+    An element counts once, however many of its attributes pointed out:
+    `src`, `background` and `poster` move to `data-pan-<name>`, a `srcset`
+    with any remote candidate moves whole, and a `style` that loads a remote
+    `url()` moves whole with `none` left in each place. A body with nothing to
+    hold comes back as it was, byte for byte.
+    """
+    if not body or '//' not in body:
+        return body, 0
+    try:
+        root = lxml_html.fragment_fromstring(str(body), create_parent='div')
+    except (etree.ParserError, ValueError):
+        return body, 0
+    held = 0
+    for element in root.iter(etree.Element):
+        moved = False
+        for attribute in REMOTE_IMAGE_ATTRIBUTES:
+            value = element.get(attribute)
+            if value and REMOTE_URL.match(value):
+                element.set(HELD_PREFIX + attribute, value)
+                del element.attrib[attribute]
+                moved = True
+        srcset = element.get('srcset')
+        if srcset and REMOTE_SRCSET.search(srcset):
+            element.set(HELD_PREFIX + 'srcset', srcset)
+            del element.attrib['srcset']
+            moved = True
+        style = element.get('style')
+        if style and REMOTE_CSS_URL.search(style):
+            element.set(HELD_PREFIX + 'style', style)
+            element.set('style', REMOTE_CSS_URL.sub('none', style))
+            moved = True
+        held += moved
+    if not held:
+        return body, 0
+    return ''.join(
+        [html.escape(root.text or '', quote=False)]
+        + [etree.tostring(child, encoding='unicode', method='html') for child in root]
+    ), held
+
 
 # Stop counting a folder here and say "99+". Nobody reads the exact number of
 # conversations in a busy mailbox, and counting it exactly means aggregating
@@ -1243,6 +1304,8 @@ class PanMailConversation(models.AbstractModel):
             row['body'] = self._embed_inline_images(
                 client, account, mailbox, message,
                 html_sanitize(body if message.get('body_is_html') else plaintext2html(body)))
+        # After the embedding: a cid: is a data: URI by now and stays.
+        row['body'], row['blocked_images'] = hold_remote_images(row['body'])
         row['linked_record'] = link or False
         # Whose mail this is, for the head start of the picker Add to Odoo
         # opens. One message, so one lookup; the list rows go without.
@@ -1669,7 +1732,6 @@ class PanMailConversation(models.AbstractModel):
             # contact's own when there is one; otherwise what the wire said.
             'author_email': (message.author_id.email
                              or self._first_address(message.email_from)),
-            'body': message.body or '',
             'direction': message.x_direction or '',
             'model': message.model or False,
             'res_id': message.res_id or 0,
@@ -1690,6 +1752,7 @@ class PanMailConversation(models.AbstractModel):
                   and message.x_mailbox_id.email or ''),
             'cc': message.x_email_cc or '',
         }
+        row['body'], row['blocked_images'] = hold_remote_images(message.body or '')
         if row['kind'] == 'event':
             # A record event usually has no body at all: what happened is in
             # the tracking values, and without them the row is a blank line.

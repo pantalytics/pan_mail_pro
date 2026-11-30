@@ -395,6 +395,23 @@ class TestLiveMailbox(TransactionCase):
         self.assertNotIn('cid:', row['body'])
         self.assertIn('src="data:image/png;base64,iVBORyBmYWtl"', row['body'])
 
+    def test_a_remote_image_is_held_and_an_embedded_one_shown(self):
+        """A tracking pixel fires the moment the pane draws it (#316). The
+        live body comes back with the remote one held and counted, and the
+        image the mail carries itself shown as before."""
+        message, part = self._with_inline_logo()
+        message['body_html'] += '<img src="https://track.notion.test/o.gif">'
+        search, get = self._serving([message])
+        parts = patch.object(type(self.env[CLIENT]), 'get_message_attachments',
+                             return_value=[part])
+        with search, get, parts:
+            row = self._as_owner().read_live_message(self.mailbox.id, 'AAA')
+
+        self.assertEqual(row['blocked_images'], 1)
+        self.assertIn('data-pan-src="https://track.notion.test/o.gif"', row['body'])
+        self.assertNotIn(' src="https://', row['body'])
+        self.assertIn('src="data:image/png;base64,iVBORyBmYWtl"', row['body'])
+
     def test_a_body_without_embedded_images_asks_for_no_parts(self):
         search, get = self._serving([self._message()])
         parts = patch.object(type(self.env[CLIENT]), 'get_message_attachments')
