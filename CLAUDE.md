@@ -272,7 +272,7 @@ exist yet.
 |---|---|---|
 | URL | https://mailpro-dev.cloudpepper.site | https://mailpro-dev-20.cloudpepper.site |
 | Server | `Pantalytics Demo` (Odoo 19.0 **community**), shared with the demo instances | `Pantalytics Demo v20` (Odoo 20.0 **community**), shared with the two 20 demo instances |
-| Tracks | branch `19.0`: a push pulls the code and restarts Odoo. It has never run `-u` (issue #134), so a version bump lands via Apps → Mail Pro → Upgrade | branch `20.0`: webhook and auto-upgrade on since 2026-11-03, and measured that day: a push to `20.0` pulled nothing in four minutes (no webhook arrived), the dashboard's Update (`update_module_branch`) pulls and restarts, and `-u` does not run on it either, so #134 holds here too. After a bump: Update, then Apps → Mail Pro → Upgrade (`20.0.34.1.1` landed that way) |
+| Tracks | branch `19.0`: a push pulls the code and restarts Odoo, and runs `-u` when `auto_upgrade` is really on and the manifest version is higher (below). Check `ir_module_module` after a bump; if it stayed behind, Apps → Mail Pro → Upgrade | branch `20.0`: webhook and auto-upgrade on since 2026-11-03. The dashboard's Update (`update_module_branch`) pulls and restarts; on 27-11 it ran `-u` on the first pull. Same check after a bump |
 | Login | `admin` / secret `CLOUDPEPPER_MAILPRO_DEV_ADMIN_PASSWORD`, project `prod` in Bitwarden Secrets Manager | `admin` / secret `CLOUDPEPPER_MAILPRO_DEV_20_ADMIN_PASSWORD`, same project |
 | OAuth redirect URIs | registered at Azure and Google | not registered yet |
 
@@ -295,12 +295,18 @@ screen is short.
   `helpdesk_community` addons are no substitute, because this code names
   `helpdesk.team` and `helpdesk.ticket` directly and those use their own models.
 
-**A push restarts; it does not upgrade.** Cloudpepper pulls the code and restarts
-Odoo on every push, and Python, view and asset changes land on that restart. New
-models, menus, fields and migrations need `-u pan_mail_pro`, which the instance
-has never run on its own even with `auto_upgrade` on (issue #134): after a merge
-that bumps the manifest version, open Apps → Mail Pro → Upgrade, then check
-`ir_module_module` says the new version. Odoo only executes migration scripts
+**A push restarts; `-u` follows only with `auto_upgrade` on, and not always.**
+Cloudpepper pulls the code and restarts Odoo on every push, and Python, view and
+asset changes land on that restart. New models, menus, fields and migrations need
+`-u pan_mail_pro`. Cloudpepper runs it when `auto_upgrade` is on and the manifest
+version is higher than the database's (confirmed by Cloudpepper on 30-11-2026; it
+ran on Juffermans prod on 26-11). It is not reliable yet (issue #134): a flag set
+right after another can be lost, and on 27-11 four of ten instances got no `-u`
+after three pulls, with nothing in the log. So after a merge that bumps the
+version, check `ir_module_module` says the new version, and if not, open
+Apps → Mail Pro → Upgrade. When it does run, it runs next to the live crons:
+see *Crons keep running during -u* in
+[docs/cloudpepper-deploy.md](docs/cloudpepper-deploy.md). Odoo only executes migration scripts
 when that version is *higher* than what it records, so the bump the Odoo 19
 checklist asks for is what makes the upgrade do anything.
 
@@ -482,6 +488,11 @@ merges the moment CI is green, so there is nothing to come back to.
 
 Agents squash-merge their own UI PRs to `main` once CI is green (Rutger, 2026-11-25).
 The release branches `18.0`, `19.0` and `20.0` are never touched without him.
+
+**CI runs once per change, not once per session.** CI is slow and costs money.
+Agents build and test locally on their own branch; one session merges those
+branches into one branch and opens one PR, so CI runs once. Separate sessions
+share work by pushing branches, not by opening PRs.
 
 **Running the suite before you push is the whole point in a cloud session.** A
 push-and-wait loop costs four minutes per round trip and burns a CI run per
@@ -870,6 +881,7 @@ After every `/compact`, update the **Lessons Learned** section below with new in
 - **`res.config.settings.get_values()` runs *after* `default_get()` read the config parameters**, and the base implementation returns `{}`. So `if not res.get(field)` is always true there and silently clobbers a stored value; check the `ir.config_parameter` itself before filling a gap.
 
 ### Migrations
+- **`-u` runs next to the live crons, and a new column's fill is an UPDATE of every row.** Cloudpepper cannot pause crons during an upgrade. On 26-11-2026 Odoo filled `pan_mail_mailbox.sync_enabled` (`default=True`) while the fetch cron wrote the same rows; PostgreSQL refused to serialize the upgrade, it rolled back, and Juffermans ran five hours on code whose column did not exist. A new stored field with a default, a stored compute or `required=True` on a table a cron writes is created in a pre-migrate with `migrations/hot_columns.py`'s `add_column`: metadata-only, and Odoo skips its own fill when the column is there. `tools/ci_hot_tables.py` fails the PR otherwise; its `HOT_MODELS` is the one list of cron-written tables.
 - **A migration folder below the installed version never runs.** Odoo only runs scripts whose version is *higher* than what is installed. A long-lived branch that pins `migrations/19.0.1.2.0/` while mainline moves to 19.0.2.0.1 ships a migration that is dead on arrival - and silently so, because nothing errors. When merging a branch forward, re-check the migration folder name against the new manifest version, not the old one.
 - **Copy Fernet ciphertext, never decrypt and re-encrypt.** Same key, same DB: moving the encrypted string is lossless and cannot fail halfway. A decrypt/re-encrypt cycle produces garbage you only discover at the next send.
 

@@ -48,6 +48,36 @@ The other two causes, in order of how often they hit:
   then restart. Odoo regenerates them.
 - **A core update with no module upgrade after it.** Same fix as step 4.
 
+## Crons keep running during -u
+
+Cloudpepper runs `odoo-bin -u pan_mail_pro --stop-after-init` next to the
+live service, and the crons keep running while it does. Cloudpepper
+confirmed on 30-11-2026 that there is no way to pause them. So the module
+has to upgrade safely with the fetch cron writing every mailbox each minute.
+
+What breaks: a new stored field with a `default=` (or a stored compute, a
+stored related, `required=True`). Odoo creates the column and fills it with
+an `UPDATE` of every row, inside the upgrade's REPEATABLE READ transaction.
+If the cron wrote one of those rows after the upgrade started, PostgreSQL
+raises `could not serialize access due to concurrent update`, the upgrade
+rolls back, and Cloudpepper restarts on the new code anyway. Juffermans prod
+was down five hours on 26-11-2026 this way (`pan_mail_mailbox.sync_enabled
+does not exist`).
+
+The rule, for every table a cron writes (`HOT_MODELS` in
+`tools/ci_hot_tables.py`, today `pan.mail.mailbox`):
+
+- **Create the column in a pre-migrate** of the new version with
+  `hot_columns.add_column(cr, table, column, field_type, default)`
+  (`pan_mail_pro/migrations/hot_columns.py`). `ADD COLUMN ... DEFAULT` with a
+  constant rewrites no row on PostgreSQL 11+, and Odoo finds the column in
+  place and skips its own fill. The cron waits on the lock until the upgrade
+  commits; it does not fail.
+- **A stored compute** gets the same treatment only when one constant is
+  right for every existing row. Otherwise keep it off the hot table.
+- CI fails a PR that adds such a field without the pre-migrate
+  (`tools/ci_hot_tables.py`, run by `tools/ci_lint.sh` with `BASE_REF`).
+
 ## Flags per instance
 
 `set_module_auto_deploy` carries two independent switches:

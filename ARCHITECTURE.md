@@ -3565,6 +3565,14 @@ Two consequences, and what the module does about each:
   `tests/test_cron_schema_behind.py` lists the ones that exist, and a new one
   fails the suite. Per-user state goes in a model of its own, like
   `pan.mail.account`.
+- *The upgrade runs next to the crons.* A host that upgrades in place
+  (Cloudpepper) runs `-u` while the fetch cron writes every mailbox, and
+  cannot pause it. Odoo filling a new defaulted column is an UPDATE of every
+  row in the upgrade's transaction, which a concurrent cron write turns into
+  a serialization failure and a rolled-back upgrade (Juffermans, 26-11-2026).
+  So a new column on a cron-written table is made in a pre-migrate by
+  `migrations/hot_columns.py` (metadata-only, Odoo skips its fill), and
+  `tools/ci_hot_tables.py` refuses the change without it.
 
 ## 10. Security and permissions
 
@@ -3781,7 +3789,7 @@ eight groups:
 | Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
 | The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_live_mailbox.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py` | What the Inbox may show and to whom, every public method over RPC, read state, drafts, correcting a match, the live mailbox, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
 | The outside | `test_oauth_routes.py`, `test_pantalytics_app.py`, `test_pantalytics_switch.py`, `test_connect_banner.py`, `test_license.py`, `test_inbox_gate.py`, `test_mail_limit.py`, `test_neutralized.py`, `test_copy.py`, `test_staging.py`, `test_hosting.py`, `test_errors.py`, `test_improve.py` | Every route this module opens and who may call it, signing in with Microsoft through the Pantalytics app and moving an own registration to it, the Pantalytics link and the Inbox's gate that connects it, the month's mails it counts and what it pauses over them, a copied database that must not talk to a provider and shows its outgoing mail in the host's catcher instead, and connects as staging of its production, where the Odoo runs and that an Odoo.sh staging branch is a copy, the error ledger, and what leaves for PostHog |
-| Migrations | `test_account_migration.py`, `test_rename_migration.py`, `test_provider_migration.py`, `test_sync_level_migration.py`, `test_session_schema_behind.py`, `test_cron_schema_behind.py` | The scripts in `migrations/`, run against real rows, and the page load between a pull and the `-u` |
+| Migrations | `test_account_migration.py`, `test_rename_migration.py`, `test_provider_migration.py`, `test_sync_level_migration.py`, `test_session_schema_behind.py`, `test_cron_schema_behind.py`, `test_hot_columns.py` | The scripts in `migrations/`, run against real rows, and the page load between a pull and the `-u` |
 
 `tests/common.py` provides the shared fixture -- a notification mailbox, a
 shared mailbox, a personal mailbox, connected users, an external partner, and a

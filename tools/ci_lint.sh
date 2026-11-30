@@ -202,6 +202,13 @@ sys.exit(1 if bad else 0)
 PY
 
 # ---------------------------------------------------------------------------
+# Cloudpepper runs -u while the crons keep running (docs/cloudpepper-deploy.md,
+# "Crons keep running during -u"). The check itself, against synthetic trees,
+# runs always; against the branch's diff below, with BASE_REF.
+step "Hot table check (self-test)"
+python3 tools/ci_hot_tables.py --self-test || fail "tools/ci_hot_tables.py no longer catches what it is for."
+
+# ---------------------------------------------------------------------------
 # Odoo.sh and the Apps store deploy the pan_mail_pro/ folder and nothing
 # around it, then run the suite there. A test that opens a file one folder up
 # (ARCHITECTURE.md, tools/) errors in that checkout and halts the build. The
@@ -395,6 +402,9 @@ if [ -n "${BASE_REF:-}" ]; then
         else
             echo "OK: model changes are accompanied by tests."
         fi
+
+        step "New columns on cron-written tables ship a pre-migrate (vs $BASE_REF)"
+        python3 tools/ci_hot_tables.py "$MERGE_BASE" || fail "A new column on a table a cron writes needs a pre-migrate; see pan_mail_pro/migrations/hot_columns.py."
 
         step "Manifest version bumped (vs $BASE_REF)"
         tools/ci_version_bump.sh "$BASE_REF" || fail "Module code changed without a version bump."
