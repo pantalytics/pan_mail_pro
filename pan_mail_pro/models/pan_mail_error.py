@@ -80,6 +80,7 @@ CODES = {
     'outgoing.throttled': 'The provider asked the send to wait',
     'outgoing.provider_unavailable': 'The provider was down before it accepted the mail; the send is tried again later',
     'outgoing.sent_copy_failed': 'The mail went out but its copy could not be filed in the Sent folder',
+    'outgoing.after_send_failed': 'The mail went out but recording it afterwards failed; it stays sent',
     'oauth.callback_failed': 'The consent round came back and could not be stored',
     'oauth.token_revoked': 'A refresh token was refused for good; the account must reconnect',
     'oauth.tenant_mismatch': 'A sign-in from a directory the registration cannot serve was refused',

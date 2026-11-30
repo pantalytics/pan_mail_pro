@@ -653,12 +653,8 @@ class MailMail(models.Model):
             return reason
 
         if result['success']:
-            self._record_sent(result, mailbox, account, reply_context, batch=batch)
-            # A delivered mail is the one proof of Send As on Microsoft and
-            # SMTP: the access row for this pair learns it here.
-            self.env['pan.mail.mailbox.access'].note_send(mailbox, account, True)
-            if post_send_callback:
-                post_send_callback(self)
+            self._after_acceptance(result, mailbox, account, reply_context,
+                                   batch=batch, post_send_callback=post_send_callback)
             return None
 
         if result.get('error_code') == ERROR_THROTTLED:
@@ -777,13 +773,59 @@ class MailMail(models.Model):
         self.env['pan.mail.error']._record(code, error, mailbox=mailbox, detail=reason)
         return reason
 
+    def _after_acceptance(self, result, mailbox, account, reply_context=None, batch=None,
+                          post_send_callback=None):
+        """Everything that follows a send the provider accepted (#279).
+
+        The mail is on the wire and no rollback calls it back, so nothing from
+        here on may make it look unsent: a mail still `outgoing` is one the
+        queue sends again a minute later, and the recipient gets it twice. At
+        Emovr the chatter write below raised an AccessError for the user who
+        pressed Send, the transaction rolled back, and that is what happened.
+
+        So `sent` is written first, on its own and as the system, and the
+        bookkeeping after it runs as the system too (the sender may not write
+        the message it posted, nor the notification rows of other partners)
+        inside a savepoint. Whatever still raises there is a lost index row or
+        a notification left pending: it is rolled back to the savepoint,
+        logged and recorded as `outgoing.after_send_failed`, and the mail
+        stays sent.
+        """
+        self.ensure_one()
+        self.sudo().write({'state': 'sent'})
+        try:
+            with self.env.cr.savepoint():
+                self.sudo()._record_sent(result, mailbox, account, reply_context, batch=batch)
+                # A delivered mail is the one proof of Send As on Microsoft and
+                # SMTP: the access row for this pair learns it here.
+                self.env['pan.mail.mailbox.access'].sudo().note_send(mailbox, account, True)
+        except Exception as e:  # noqa: BLE001 - the mail went out; this must not undo it
+            self._after_send_failed(e, mailbox, account)
+        if post_send_callback:
+            # Odoo's queue passes one that reports cron progress, which may
+            # commit: no savepoint around it, only the same guard.
+            try:
+                post_send_callback(self)
+            except Exception as e:  # noqa: BLE001
+                self._after_send_failed(e, mailbox, account)
+
+    def _after_send_failed(self, error, mailbox, account):
+        _logger.warning(
+            "[Outgoing Mail] Mail %s was sent, but recording it afterwards failed: %s",
+            self.id, error, exc_info=error)
+        self.env['pan.mail.error']._record(
+            'outgoing.after_send_failed', error, level='warning', mailbox=mailbox,
+            account=account)
+
     def _record_sent(self, result, mailbox, account, reply_context=None, batch=None):
-        """Store the provider's ids so replies thread onto this message."""
+        """Store the provider's ids so replies thread onto this message.
+
+        Runs after `_after_acceptance` wrote `sent`, as the system and inside
+        its savepoint: a failure here must never reach the mail's state.
+        """
         self.ensure_one()
         message_id = result.get('message_id')
         thread_id = result.get('thread_id')
-
-        self.write({'state': 'sent'})
 
         if mailbox != self.x_send_from_mailbox_id:
             # The mail left from a mailbox nobody wrote on the record — the
