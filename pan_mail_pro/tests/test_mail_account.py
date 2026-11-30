@@ -62,6 +62,21 @@ class TestMailAccount(TransactionCase):
         self.assertNotIn('secret-refresh', everything)
         self.assertNotIn('secret-access', everything)
 
+        # The IMAP/SMTP password is the same kind of key, and the same rule.
+        imap = self.Account.create({
+            'email': 'imap-leak@test.local', 'provider': 'imap',
+            'imap_host': 'imap.test.local', 'smtp_host': 'smtp.test.local',
+            'password': 'secret-password',
+        })
+        imap.invalidate_recordset()
+        as_admin_imap = imap.with_user(admin)
+        leaked = (repr(as_admin_imap.read(names))
+                  + repr(Accounts.search_read([('id', '=', imap.id)]))
+                  + repr(as_admin_imap.web_read({'password': {}}))
+                  + repr(as_admin_imap.export_data(['password'])['datas']))
+        self.assertNotIn('secret-password', leaked)
+        self.assertEqual(imap._get_password(), 'secret-password')
+
         # Writing through the field is still how a token is stored, and the
         # server side reads it back through the method RPC cannot call.
         as_admin.write({'refresh_token': 'rotated-refresh'})

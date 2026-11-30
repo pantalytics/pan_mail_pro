@@ -220,7 +220,8 @@ class PanMailAccount(models.Model):
         ('none', 'None'),
     ], string='SMTP Security', groups='base.group_system', default='ssl')
 
-    # Write-only doors onto the encrypted columns. Never stored, and they read
+    # Write-only doors onto the encrypted columns (the IMAP/SMTP `password`
+    # above is one too). Never stored, and they read
     # as empty for everyone, administrators included (#352): a field is
     # something `read`, `search_read`, an export and every RPC client can ask
     # for, and a refresh token is a long-lived key to somebody's mailbox. A
@@ -570,18 +571,26 @@ class PanMailAccount(models.Model):
         ciphertext = self.sudo().refresh_token_encrypted
         return encryption_utils.decrypt_value(self.env, ciphertext) if ciphertext else False
 
-    @api.depends('password_encrypted')
     def _compute_decrypted_password(self):
+        """Nothing: write-only, like the tokens above (#352). Read it with
+        `_get_password()`."""
         for account in self:
-            account.password = encryption_utils.decrypt_value(
-                self.env, account.password_encrypted
-            ) if account.password_encrypted else False
+            account.password = False
 
     def _inverse_password(self):
         for account in self:
             account.password_encrypted = encryption_utils.encrypt_value(
                 self.env, account.password
             ) if account.password else False
+        self.invalidate_recordset(['password'])
+
+    def _get_password(self):
+        """The decrypted IMAP/SMTP password, or False. Same rules as
+        `_get_access_token`: server side only, empty on a neutralized
+        database."""
+        self.ensure_one()
+        ciphertext = self.sudo().password_encrypted
+        return encryption_utils.decrypt_value(self.env, ciphertext) if ciphertext else False
 
     @api.depends('provider', 'refresh_token_encrypted', 'password_encrypted',
                  'imap_host', 'smtp_host', 'email', 'username')
