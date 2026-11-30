@@ -477,7 +477,8 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 
 | Model | Purpose |
 |-------|---------|
-| `pan.mail.routing.log` | One row per delivered mail: rule, confidence, rejected candidates |
+| `pan.mail.routing.log` | One row per delivered mail: rule, confidence, rejected candidates, and the run that read it |
+| `pan.mail.sync.run` | One pass of the sync over one mailbox (the fetch cron, Run Now, the access check): how much it read, linked, left out and failed. The mailbox's Sync page lists them as Runs; a run's mails are the routing log rows with its `run_id`. A day for an empty run, thirty for the rest |
 | `pan.mail.coverage` | Transient report: how much mail actually lands on a document |
 | `pan.mail.error` | One row per failure the module caught: a code from a fixed list, the flow, the mailbox, the exception and its traceback. Written on its own cursor so a rolled-back transaction keeps its row; thirty days. The codes of the last 24 hours ride the heartbeat (§7, §9.17) |
 
@@ -1963,15 +1964,20 @@ Stripe webhooks use:
    and it stops at the first one that raised — the rest of the batch is still
    read, but the cursor does not pass the failure
 4. If a folder came back empty, *its* cursor jumps to `now()` — caught up. Not
-   when it stalled: that jump is exactly the skip the stall prevents
+   when it stalled: that jump is exactly the skip the stall prevents. And
+   only once its cursor is `IDLE_WRITE_EVERY_MINUTES` (5) old: the jump is a
+   write on the mailbox row, and a write on every mailbox every minute
+   collided with Cloudpepper's `-u`, which runs next to the live Odoo, and
+   rolled the upgrade back (#471). A cursor that did not move is not written
 
 **A cursor is not a heartbeat.** Both cursors answer "when did mail last
 arrive", and on a quiet mailbox both stand still for as long as nobody writes
 in. Nothing on the model answered "when did we last look", so the form showed
 `last_sync_date` under the label *Last synced* and read half an hour behind on
 a mailbox syncing every minute. `last_check_date` is the run itself, written by
-`_record_sync_success()` on every completed pass including the great majority
-that read nothing. It is the only field that can tell a quiet mailbox from a
+`_record_sync_success()` on a completed pass: at once when anything else on the
+mailbox changes, and otherwise once in `IDLE_WRITE_EVERY_MINUTES` (#471), well
+inside the fifteen minutes after which it reads as stale. It is the only field that can tell a quiet mailbox from a
 stopped one, which is the failure the module could not see before: Odoo
 deactivates a cron that keeps hitting its time limit, and until then that
 showed up as mail not arriving, on a form whose every indicator still read OK.
@@ -2096,6 +2102,38 @@ Deliberately a record of what happened, **not** a queue that holds mail back.
 Delivery is unchanged. A log that is wrong costs a confusing row; a queue that
 is wrong costs a customer an answer. A daily cron drops rows past
 `pan_mail_pro.routing_log_retention_days` (default 90) unless still flagged.
+
+### `pan.mail.sync.run` and the Sync page — is this mailbox being read?
+
+The mailbox form (canvas 04, 05) is a title, one status and rows: Type,
+Notification Mailbox, Owner, Sync, Issues, with the chatter beside it as the
+mailbox's history (`mail.thread`, tracking on the settings a person
+changes). The status (`sync_status`) is said once, in the header: Not
+Checked until the access check or a run has spoken, then Syncing, Failing,
+Stopped or Off; never a green word before anything was read. No primary
+button and no line under a row: a row shows its value, and a problem is a
+short red word beside it (`sign_in_problem` on Owner, `sync_problem` on Sync,
+the count on Issues). The owner and this mailbox are verified together, so
+the Owner row carries Sign In while the sign-in is missing; `action_sign_in`
+picks whose (the address's own on Gmail, `signs_in_as_itself`, the owner's
+otherwise). The only run button is the Sync page's Run Now.
+
+The Sync row opens the Sync page (canvas 06, 07): the same record in its
+second form (`view_pan_mail_mailbox_sync_form`, opened by `action_open_sync`
+with `pan_mail_sync_page` in the context, which makes its breadcrumb read
+Sync). Settings (Sync Level, Routing, Import From), the switch
+(`sync_enabled`), and Runs: Last Run, Next Run with Run Now, Mail Log.
+Routing is always a row: below Known Contacts it says replies follow their
+conversation, from there on it is the team picked (`alias_id`;
+`route_to_team` follows it on write).
+
+Every pass writes a `pan.mail.sync.run` outside the savepoint it runs in, so
+a pass that raised still leaves its row, failed. The counts are written
+through the run on the context (`RUN_CTX`); linked is the routing log rows
+the pass wrote, left out is what was read and neither linked nor failed.
+`SYNC_FAILURE_LIMIT` failed runs in a row turn the switch off (Stopped) and
+post once in the chatter to the owner; Run Now that goes through, or the
+switch turned on again, resumes it.
 
 ### Correcting a match
 
@@ -3501,6 +3539,33 @@ What the move guarantees is that nothing stops in between.
   button and no count on any screen (#369); never before the last account
   has left.
 
+### 9.21 Code ahead of the database
+
+Cloudpepper and Odoo.sh restart on new code before `-u pan_mail_pro` has run,
+or without it (#134), and Cloudpepper runs that `-u` next to the live Odoo.
+Two consequences, and what the module does about each:
+
+- *A write the cron did not need breaks the upgrade.* The fetch cron wrote
+  every mailbox every minute; the upgrade's own UPDATE on `pan_mail_mailbox`
+  failed to serialize, rolled back, and Cloudpepper restarted on the new code
+  anyway (Juffermans, 26-11, #471). An idle mailbox is written once in
+  `IDLE_WRITE_EVERY_MINUTES` now (§5 step 4, the heartbeat above).
+- *A column the code has and the database has not.* Until `-u` runs, every
+  read of a model with a new stored field raises `UndefinedColumn`. Where the
+  module reads first, it asks first and waits: `ir_http.missing_columns()`
+  compares this module's stored fields with the database in one query, and
+  the fetch cron, the heartbeat cron (#280) and `mail.mail.send` (#247) log
+  one warning naming `-u pan_mail_pro` and do nothing else; mail stays queued.
+  The session flags catch the error in a savepoint instead (#256).
+- *Where Odoo reads first, nothing can wait.* Odoo reads every stored column
+  of the logged-in `res.users` before any module code runs, and every column
+  of `mail.message` and `res.partner` on every chatter. A new stored field
+  there is a 500 until `-u`, and no code of ours can catch it (#255). So it
+  is refused at the change: `PER_REQUEST_COLUMNS` in
+  `tests/test_cron_schema_behind.py` lists the ones that exist, and a new one
+  fails the suite. Per-user state goes in a model of its own, like
+  `pan.mail.account`.
+
 ## 10. Security and permissions
 
 All Microsoft permissions are **delegated** (user context, never application) —
@@ -3552,7 +3617,7 @@ and `base.group_system`. `security/ir.model.access.csv` and
 | Group | Read | Read and write |
 |-------|------|----------------|
 | Internal user (`base.group_user`) | `pan.mail.mailbox`, `pan.mail.account`, `pan.mail.domain` | `pan.mail.draft` (create, write, delete), `pan.mail.coverage` (transient; no delete) |
-| Mailbox Manager | everything above, plus `pan.mail.error` (read and delete) | `pan.mail.mailbox`, `pan.mail.account`, `pan.mail.domain`, `pan.mail.routing.log`, `pan.mail.thread.link`, `pan.mail.message.ref` |
+| Mailbox Manager | everything above, plus `pan.mail.error` (read and delete) | `pan.mail.mailbox`, `pan.mail.account`, `pan.mail.domain`, `pan.mail.routing.log`, `pan.mail.sync.run`, `pan.mail.thread.link`, `pan.mail.message.ref` |
 | Administrator (`base.group_system`) | everything above | `pan.mail.provider`, `pan.mail.license` |
 
 The routing log and the two indexes have no internal-user row at all: they
@@ -3716,7 +3781,7 @@ eight groups:
 | Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
 | The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_live_mailbox.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py` | What the Inbox may show and to whom, every public method over RPC, read state, drafts, correcting a match, the live mailbox, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
 | The outside | `test_oauth_routes.py`, `test_pantalytics_app.py`, `test_pantalytics_switch.py`, `test_connect_banner.py`, `test_license.py`, `test_inbox_gate.py`, `test_mail_limit.py`, `test_neutralized.py`, `test_copy.py`, `test_staging.py`, `test_hosting.py`, `test_errors.py`, `test_improve.py` | Every route this module opens and who may call it, signing in with Microsoft through the Pantalytics app and moving an own registration to it, the Pantalytics link and the Inbox's gate that connects it, the month's mails it counts and what it pauses over them, a copied database that must not talk to a provider and shows its outgoing mail in the host's catcher instead, and connects as staging of its production, where the Odoo runs and that an Odoo.sh staging branch is a copy, the error ledger, and what leaves for PostHog |
-| Migrations | `test_account_migration.py`, `test_rename_migration.py`, `test_provider_migration.py`, `test_sync_level_migration.py`, `test_session_schema_behind.py` | The scripts in `migrations/`, run against real rows, and the page load between a pull and the `-u` |
+| Migrations | `test_account_migration.py`, `test_rename_migration.py`, `test_provider_migration.py`, `test_sync_level_migration.py`, `test_session_schema_behind.py`, `test_cron_schema_behind.py`, `test_upgrade_columns.py` | The scripts in `migrations/`, run against real rows, and the page load between a pull and the `-u` |
 
 `tests/common.py` provides the shared fixture -- a notification mailbox, a
 shared mailbox, a personal mailbox, connected users, an external partner, and a

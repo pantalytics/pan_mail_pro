@@ -70,6 +70,7 @@ from . import test_user_sync_level
 from . import test_live_mailbox
 from . import test_live_verify
 from . import test_session_schema_behind
+from . import test_cron_schema_behind
 from . import test_dark_mode
 from . import test_setup_defaults
 from . import test_copy
@@ -77,6 +78,8 @@ from . import test_staging
 from . import test_hosting
 from . import test_personal_notification_mailbox
 from . import test_sync_level_slider
+from . import test_sync_run
 from . import test_inbox_tour
 from . import test_up_and_running
 from . import test_help_texts
+from . import test_upgrade_columns
