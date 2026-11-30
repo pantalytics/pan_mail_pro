@@ -195,6 +195,10 @@ const QUOTE_MARKERS = [
     ".OutlookMessageHeader",
 ].join(", ");
 
+// The attributes the server moved to `data-pan-<name>` so a remote image is
+// not fetched on open (`hold_remote_images`, #316). Show images moves them back.
+const HELD_ATTRIBUTES = ["src", "srcset", "background", "poster", "style"];
+
 /** The record pane, isolated so a form-view failure cannot take the page. */
 export class OdooRecordPane extends Component {
     static template = "pan_mail_pro.OdooRecordPane";
@@ -2605,6 +2609,30 @@ export class ConversationView extends Component {
      */
     safeBody(body) {
         return markup(body || "");
+    }
+
+    /**
+     * Load the remote images the server held back, for this message only.
+     *
+     * The body is parsed inertly (a DOMParser document fetches nothing), each
+     * held attribute is put back, and the split is redone on the new body.
+     * Nothing is remembered: the next read of this mail holds them again.
+     */
+    showImages(message) {
+        const doc = new DOMParser().parseFromString(message.body || "", "text/html");
+        const held = HELD_ATTRIBUTES.map((name) => `[data-pan-${name}]`).join(", ");
+        for (const element of doc.body.querySelectorAll(held)) {
+            for (const name of HELD_ATTRIBUTES) {
+                const key = `data-pan-${name}`;
+                if (element.hasAttribute(key)) {
+                    element.setAttribute(name, element.getAttribute(key));
+                    element.removeAttribute(key);
+                }
+            }
+        }
+        this.split.delete(message.id);
+        message.body = doc.body.innerHTML;
+        message.blocked_images = 0;
     }
 
     /** The one line a collapsed message shows, taken from what was written. */
