@@ -3372,6 +3372,16 @@ mailbox and written back to it. The selection comes from
 `pan.mail.mailbox._fields['sync_level']`, so a rung added to the ladder cannot
 be missing from the user's copy of it.
 
+Stored once, and the mailbox form is the second way to it, open to every
+mailbox manager on every row. So `pan.mail.mailbox.write` refuses a change of
+`sync_level` on a mailbox that is somebody's own address (the owner rule, not
+`mailbox_type`: a `notifications@` its owner merely owns stays the
+workspace's) unless the owner writes it, an administrator does, or it runs
+under `sudo()`, which is how My Preferences, the cron and the migrations write
+(#258). The Sync Level page shows the slider read-only to everybody else
+(`sync_level_editable`). A manager who wants a colleague's level lower
+disconnects the mailbox.
+
 Three decisions hold it up.
 
 **The mailbox is searched, not stored.** A personal mailbox is one whose owner
