@@ -1477,8 +1477,11 @@ upgrade. The host restarts on the new code anyway, over the old schema:
 - Bump `version` in `__manifest__.py` on every change to a module. Without a
   higher version no host runs `-u`.
 - New stored field with a default on a table a cron writes: create the column
-  in a pre-migrate, `ALTER TABLE t ADD COLUMN IF NOT EXISTS c <type> DEFAULT <value>`.
-  PostgreSQL does that without touching rows, and Odoo then skips its own fill.
+  in a pre-migrate with `migrations/hot_columns.py`'s `add_column`
+  (`ADD COLUMN IF NOT EXISTS c <type> DEFAULT <value>`). PostgreSQL does that
+  without touching rows, and Odoo then skips its own fill.
+  `tools/ci_hot_tables.py` fails the PR without it; the Migrations lesson
+  above has the details.
 - Rewriting rows of such a table (data migration, rename, new stored compute):
   deactivate the cron first, release, check the installed version, reactivate.
 - Keep per-run cron state (last run, cursors) in its own table, not on the
