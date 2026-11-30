@@ -190,8 +190,8 @@ class TestNeutralizedDatabase(MailProTestCase):
         })
         account.invalidate_recordset()
 
-        self.assertFalse(account.refresh_token)
-        self.assertFalse(account.access_token)
+        self.assertFalse(account._get_refresh_token())
+        self.assertFalse(account._get_access_token())
         # The ciphertext is untouched: neutralization refuses to read a
         # credential, it does not destroy one. Removing it is neutralize.sql's
         # job, and it runs once.

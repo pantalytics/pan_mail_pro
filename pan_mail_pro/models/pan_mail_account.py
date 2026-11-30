@@ -220,7 +220,15 @@ class PanMailAccount(models.Model):
         ('none', 'None'),
     ], string='SMTP Security', groups='base.group_system', default='ssl')
 
-    # Plain-text views onto the encrypted columns. Never stored.
+    # Write-only doors onto the encrypted columns. Never stored, and they read
+    # as empty for everyone, administrators included (#352): a field is
+    # something `read`, `search_read`, an export and every RPC client can ask
+    # for, and a refresh token is a long-lived key to somebody's mailbox. A
+    # write still encrypts through the inverse, so the consent callback and a
+    # refresh keep writing `{'refresh_token': ...}`. The plaintext leaves the
+    # ciphertext only through `_get_access_token()` / `_get_refresh_token()`,
+    # which RPC cannot call (a leading underscore) and only the provider
+    # clients do, server side.
     access_token = fields.Char(
         string='Access Token',
         compute='_compute_decrypted_tokens',
@@ -524,27 +532,43 @@ class PanMailAccount(models.Model):
             return self.sudo().browse()
         return self._for_users(user, provider).get(user.id, self.sudo().browse())
 
-    @api.depends('access_token_encrypted', 'refresh_token_encrypted')
     def _compute_decrypted_tokens(self):
+        """Nothing: the fields are write-only (#352). Read a token with
+        `_get_access_token()` / `_get_refresh_token()`."""
         for account in self:
-            account.access_token = encryption_utils.decrypt_value(
-                self.env, account.access_token_encrypted
-            ) if account.access_token_encrypted else False
-            account.refresh_token = encryption_utils.decrypt_value(
-                self.env, account.refresh_token_encrypted
-            ) if account.refresh_token_encrypted else False
+            account.access_token = False
+            account.refresh_token = False
 
     def _inverse_access_token(self):
         for account in self:
             account.access_token_encrypted = encryption_utils.encrypt_value(
                 self.env, account.access_token
             ) if account.access_token else False
+        # The ORM keeps the written value in the cache, so a `web_save` that
+        # reads the record back in the same call would echo the plaintext.
+        self.invalidate_recordset(['access_token'])
 
     def _inverse_refresh_token(self):
         for account in self:
             account.refresh_token_encrypted = encryption_utils.encrypt_value(
                 self.env, account.refresh_token
             ) if account.refresh_token else False
+        self.invalidate_recordset(['refresh_token'])
+
+    def _get_access_token(self):
+        """The decrypted access token, or False. Server side only: the
+        leading underscore keeps it off RPC, and the provider clients are
+        its callers. Empty on a neutralized database, as `decrypt_value` is."""
+        self.ensure_one()
+        ciphertext = self.sudo().access_token_encrypted
+        return encryption_utils.decrypt_value(self.env, ciphertext) if ciphertext else False
+
+    def _get_refresh_token(self):
+        """The decrypted refresh token, or False. Same rules as
+        `_get_access_token`."""
+        self.ensure_one()
+        ciphertext = self.sudo().refresh_token_encrypted
+        return encryption_utils.decrypt_value(self.env, ciphertext) if ciphertext else False
 
     @api.depends('password_encrypted')
     def _compute_decrypted_password(self):

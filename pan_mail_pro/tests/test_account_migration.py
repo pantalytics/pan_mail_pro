@@ -153,8 +153,8 @@ class TestAccountMigration(TransactionCase):
         account = self._account_of(user)
         self.assertEqual(account.refresh_token_encrypted, original_refresh)
         self.assertEqual(account.access_token_encrypted, original_access)
-        self.assertEqual(account.refresh_token, 'refresh-for-cipher@test.local')
-        self.assertEqual(account.access_token, 'access-for-cipher@test.local')
+        self.assertEqual(account._get_refresh_token(), 'refresh-for-cipher@test.local')
+        self.assertEqual(account._get_access_token(), 'access-for-cipher@test.local')
 
     def test_user_columns_are_copied_not_moved(self):
         """This script must leave the source rows intact.

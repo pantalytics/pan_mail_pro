@@ -317,7 +317,7 @@ class TestPublicClientTokens(TransactionCase):
         self.assertNotIn('client_secret', post['data'])
         self.assertEqual(post['data']['client_id'], APP_ID)
         self.assertEqual(post['data']['grant_type'], 'refresh_token')
-        self.assertEqual(account.sudo().refresh_token, 'rt-new')
+        self.assertEqual(account.sudo()._get_refresh_token(), 'rt-new')
 
     def test_an_own_app_still_sends_its_secret_and_no_verifier(self):
         self.env['pan.mail.provider'].create({
@@ -419,7 +419,7 @@ class TestMicrosoftReturn(HttpCase):
                                        code_verifier='verifier-1', registration='pantalytics')
         account = self._accounts()
         self.assertEqual(account.email, 'nora@company.test')
-        self.assertEqual(account.sudo().refresh_token, 'rt')
+        self.assertEqual(account.sudo()._get_refresh_token(), 'rt')
         self.assertNotIn(MS_APP_SESSION_KEY, self._stored(), 'the state is spent')
 
     def test_a_state_this_session_did_not_start_is_refused(self):

@@ -29,8 +29,55 @@ class TestMailAccount(TransactionCase):
         })
         account.invalidate_recordset()
 
-        self.assertEqual(account.refresh_token, 'secret-refresh')
-        self.assertEqual(account.access_token, 'secret-access')
+        self.assertEqual(account._get_refresh_token(), 'secret-refresh')
+        self.assertEqual(account._get_access_token(), 'secret-access')
+
+    def test_an_administrator_reads_no_token(self):
+        """No read an RPC client can make returns a decrypted token (#352).
+
+        An administrator over XML-RPC, JSON-RPC or an MCP server with an admin
+        key gets what `read`, `search_read`, `web_read` and an export give, so
+        those are what is asked here, as the administrator and not as the
+        superuser. A write through the same field still lands encrypted, and
+        the private accessor the provider clients use still decrypts it.
+        """
+        account = self.Account.create({
+            'email': 'leak@test.local', 'provider': 'outlook', 'user_id': self.user.id,
+            'refresh_token': 'secret-refresh', 'access_token': 'secret-access',
+        })
+        account.invalidate_recordset()
+        admin = self.env.ref('base.user_admin')
+        self.assertTrue(admin.has_group('base.group_system'))
+        as_admin = account.with_user(admin)
+        Accounts = self.Account.with_user(admin)
+
+        names = list(Accounts.fields_get())
+        rows = (as_admin.read(names)
+                + Accounts.search_read([('id', '=', account.id)])
+                + as_admin.web_read({name: {} for name in names
+                                     if Accounts._fields[name].type not in
+                                     ('one2many', 'many2many')}))
+        exported = as_admin.export_data(['access_token', 'refresh_token'])['datas']
+        everything = repr(rows) + repr(exported)
+        self.assertNotIn('secret-refresh', everything)
+        self.assertNotIn('secret-access', everything)
+
+        # Writing through the field is still how a token is stored, and the
+        # server side reads it back through the method RPC cannot call.
+        as_admin.write({'refresh_token': 'rotated-refresh'})
+        self.assertNotIn('rotated-refresh', repr(as_admin.read(['refresh_token'])))
+        self.assertEqual(account._get_refresh_token(), 'rotated-refresh')
+        self.assertEqual(account._get_access_token(), 'secret-access')
+
+    def test_the_send_path_still_gets_the_token(self):
+        """The provider client is the reader the fields used to serve."""
+        account = self.Account.create({
+            'email': 'send@test.local', 'provider': 'outlook', 'user_id': self.user.id,
+            'refresh_token': 'secret-refresh', 'access_token': 'secret-access',
+        })
+        account.invalidate_recordset()
+        client = self.env['microsoft.graph.client']
+        self.assertEqual(client.get_valid_token(account), 'secret-access')
 
     def test_tokens_are_not_stored_in_plain_text(self):
         account = self.Account.create({
@@ -89,7 +136,7 @@ class TestMailAccount(TransactionCase):
         account = self.Account.search([('user_id', '=', user.id), ('provider', '=', 'outlook')])
         self.assertEqual(len(account), 1)
         self.assertEqual(account.email, 'fresh@test.local')
-        self.assertEqual(account.refresh_token, 'new-refresh')
+        self.assertEqual(account._get_refresh_token(), 'new-refresh')
 
     def test_a_reauthorization_keeps_a_refresh_token_it_was_not_given(self):
         """Google issues a refresh token once and never again.
@@ -106,8 +153,8 @@ class TestMailAccount(TransactionCase):
             'gmail', self.user, 'again@test.local', 'fresh-access', None, False)
         account.invalidate_recordset()
 
-        self.assertEqual(account.refresh_token, 'the-only-one')
-        self.assertEqual(account.access_token, 'fresh-access')
+        self.assertEqual(account._get_refresh_token(), 'the-only-one')
+        self.assertEqual(account._get_access_token(), 'fresh-access')
 
     def test_consenting_as_another_address_is_refused_not_merged(self):
         """Tokens for B on a row that says A would send from A with B's token
@@ -121,12 +168,12 @@ class TestMailAccount(TransactionCase):
                 'outlook', self.user, 'second@test.local', 'second-access', 'second-refresh', False)
         account.invalidate_recordset()
         self.assertEqual(account.email, 'first@test.local')
-        self.assertEqual(account.refresh_token, 'first-refresh')
+        self.assertEqual(account._get_refresh_token(), 'first-refresh')
         # The same address in another case is the same address.
         self.Account._store_tokens(
             'outlook', self.user, 'First@Test.local', 'again', None, False)
         account.invalidate_recordset()
-        self.assertEqual(account.access_token, 'again')
+        self.assertEqual(account._get_access_token(), 'again')
 
     def test_after_disconnect_another_address_is_accepted_and_the_old_mailbox_retires(self):
         """The remedy the refusal names must work: Disconnect, then consent as
@@ -150,7 +197,7 @@ class TestMailAccount(TransactionCase):
             'outlook', self.user, 'second@test.local', 'second-access', 'second-refresh', False)
         account.invalidate_recordset()
         self.assertEqual(account.email, 'second@test.local')
-        self.assertEqual(account.refresh_token, 'second-refresh')
+        self.assertEqual(account._get_refresh_token(), 'second-refresh')
         self.assertFalse(old_mailbox.active)
         self.assertFalse(self.user.x_default_mailbox_id)
 

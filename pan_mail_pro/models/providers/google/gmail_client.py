@@ -293,14 +293,15 @@ class GoogleGmailClient(models.AbstractModel):
         one is preserved — dropping it would disconnect the account on the next
         cycle. Same fallback the Microsoft client uses.
         """
-        if not account.refresh_token:
+        refresh_token = account._get_refresh_token()
+        if not refresh_token:
             raise UserError(_('No refresh token available. Please reconnect your Google account.'))
 
         config = self._get_config_params()
         data = {
             'client_id': config['client_id'],
             'client_secret': config['client_secret'],
-            'refresh_token': account.refresh_token,
+            'refresh_token': refresh_token,
             'grant_type': 'refresh_token',
         }
         try:
@@ -310,7 +311,7 @@ class GoogleGmailClient(models.AbstractModel):
             expires_in = token_data.get('expires_in', 3600)
             account.sudo().write({
                 'access_token': token_data.get('access_token'),
-                'refresh_token': token_data.get('refresh_token') or account.refresh_token,
+                'refresh_token': token_data.get('refresh_token') or refresh_token,
                 'token_expiry': fields.Datetime.now() + timedelta(seconds=expires_in),
             })
             return token_data.get('access_token')
@@ -338,9 +339,10 @@ class GoogleGmailClient(models.AbstractModel):
                 _logger.info('[Gmail API] Token expired for %s, refreshing...', account.email)
                 return self.refresh_access_token(account)
 
-        if not account.access_token:
+        access_token = account._get_access_token()
+        if not access_token:
             raise UserError(_('No access token available. Please connect your Google account.'))
-        return account.access_token
+        return access_token
 
     # -------------------------------------------------------------------------
     # Sending

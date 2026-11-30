@@ -2416,6 +2416,14 @@ key and ciphertext share the dump. `PAN_MAIL_ENCRYPTION_KEY` in the
 environment is the way out for hosts that offer one. `docs/security.md` says
 the same to customers; all encryption goes through `models/encryption_utils.py`.
 
+A decrypted token never leaves the server (#352). `pan.mail.account`'s
+`access_token` and `refresh_token` are write-only: a write encrypts through
+the inverse, a read returns nothing, for an administrator over RPC as for
+anyone. The provider clients read a token through `_get_access_token()` /
+`_get_refresh_token()`, which RPC cannot call. A field is what `read`,
+`search_read`, an export and every MCP server with an admin key can ask for,
+and a refresh token is a long-lived key to somebody's mailbox.
+
 ### 9.2 Polling over webhooks
 
 Works out of the box on Odoo.sh with no public endpoint, reuses the existing
@@ -3721,7 +3729,7 @@ and no hint why.
 
 Fields added to *Odoo's own* models take the `x_` prefix per Odoo.sh guidelines
 (`x_pan_mail_connected`, `x_send_from_mailbox_id`). Fields on the module's own
-models do not — `pan.mail.account.refresh_token` and `pan.mail.mailbox.provider`
+models do not — `pan.mail.account.connected` and `pan.mail.mailbox.provider`
 are plain, because the model is ours. See the vocabulary in §1 for the rest of
 the naming rules.
 

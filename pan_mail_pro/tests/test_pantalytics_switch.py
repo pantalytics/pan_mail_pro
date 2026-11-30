@@ -98,7 +98,7 @@ class TestTheAccountKeepsItsApp(TransactionCase):
                          f'https://login.microsoftonline.com/{OWN_TENANT}/oauth2/v2.0/token')
         self.assertEqual(post['data']['client_id'], 'own-id')
         self.assertEqual(post['data']['client_secret'], 'own-secret')
-        self.assertEqual(account.sudo().refresh_token, 'rt-new')
+        self.assertEqual(account.sudo()._get_refresh_token(), 'rt-new')
         self.assertEqual(account.registration, 'own', 'a refresh is not a reconnect')
 
     def test_after_the_switch_an_app_account_refreshes_without_a_secret(self):
@@ -577,7 +577,7 @@ class TestReconnectThroughTheApp(HttpCase):
         account.invalidate_recordset()
         self.assertEqual(self._account(), account, 'the same row, not a second one')
         self.assertEqual(account.registration, 'pantalytics')
-        self.assertEqual(account.sudo().refresh_token, 'rt-new')
+        self.assertEqual(account.sudo()._get_refresh_token(), 'rt-new')
         self.assertFalse(self.nora._pan_mail_should_prompt_reconnect())
         info = self.make_jsonrpc_request('/web/session/get_session_info', {})
         self.assertFalse(info['pan_mail_reconnect_prompt'])
@@ -594,7 +594,7 @@ class TestReconnectThroughTheApp(HttpCase):
         self.assertIn('Connection Failed', response.text)
         account.invalidate_recordset()
         self.assertEqual(account.registration, 'own')
-        self.assertEqual(account.sudo().refresh_token, 'rt-old')
+        self.assertEqual(account.sudo()._get_refresh_token(), 'rt-old')
 
     def test_a_round_started_before_the_switch_finishes_on_the_own_app(self):
         account = connected_account(self.env, self.nora, refresh_token=False)
