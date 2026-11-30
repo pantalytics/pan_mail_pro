@@ -18,3 +18,5 @@ access_pan_mail_mailbox_access_manager,pan.mail.mailbox.access,pan.mail.mailbox.
 access_pan_mail_sync_run_manager,pan.mail.sync.run,pan.mail.sync.run,pan_mail_pro.group_mail_mailbox_manager,crud,
 access_pan_mail_mailbox_cursor_user,pan.mail.mailbox.cursor,pan.mail.mailbox.cursor,base.group_user,r,
 access_pan_mail_mailbox_cursor_manager,pan.mail.mailbox.cursor,pan.mail.mailbox.cursor,pan_mail_pro.group_mail_mailbox_manager,crud,
+access_pan_mail_message_private_system,pan.mail.message.private,pan.mail.message.private,base.group_system,r,
+rule_message_private_owner,Message: private mail is visible to its mailbox owner and recipients only,mail.message,,rud,"['|', '|', ('x_is_private', '=', False), ('x_mailbox_id.owner_user_id', '=', user.id), ('partner_ids', 'in', user.partner_id.ids)]"

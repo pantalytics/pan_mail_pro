@@ -75,9 +75,17 @@ class TestPrivateMail(MailProTestCase):
         with self.assertRaises(AccessError):
             message.with_user(self.other_user).read(['body'])
         partner = self.env['res.partner'].browse(message.res_id)
-        self.assertNotIn(
-            message, partner.with_user(self.other_user).message_ids,
-            "the contact's chatter leaves it out")
+        # What the chatter calls for a record's messages, on every series.
+        shown = self.env['mail.message'].with_user(self.other_user)._message_fetch(
+            [('model', '=', 'res.partner'), ('res_id', '=', partner.id)])['messages']
+        self.assertNotIn(message, shown, "the contact's chatter leaves it out")
+        # 20 declares `message_ids` with `bypass_search_access`: the field
+        # lists every message of the record for anyone and the chatter no
+        # longer reads it, so it says nothing about access there.
+        if not getattr(partner._fields['message_ids'], 'bypass_search_access', False):
+            self.assertNotIn(
+                message, partner.with_user(self.other_user).message_ids,
+                "the contact's message list leaves it out")
 
     def test_the_owner_reads_it(self):
         message = self._import(self.personal_mailbox, '<private-002@example.com>')
