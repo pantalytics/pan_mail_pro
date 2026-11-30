@@ -80,6 +80,11 @@ class TestSyncCursor(MailProTestCase):
         self.assertEqual(self.mailbox.cursor_ids.last_sync_date, datetime(2025, 6, 1),
                          'rewinding the start date did not rewind the cursor')
 
+    def test_a_new_mailbox_has_its_cursor_row(self):
+        mailbox = self.env['pan.mail.mailbox'].create({'email': 'cursor-probe@company.test'})
+        self.assertEqual(len(mailbox.cursor_ids), 1)
+        self.assertFalse(mailbox.last_sync_date)
+
     def test_an_unchanged_value_writes_nothing(self):
         self.mailbox._write_sync_state({'last_sync_date': datetime(2026, 2, 2)})
         Cursor = type(self.env['pan.mail.mailbox.cursor'])

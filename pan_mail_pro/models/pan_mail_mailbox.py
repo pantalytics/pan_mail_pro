@@ -849,8 +849,12 @@ class PanMailMailbox(models.Model):
     @api.depends('cursor_ids.last_sync_date', 'cursor_ids.last_sent_sync_date',
                  'cursor_ids.last_check_date')
     def _compute_sync_state(self):
+        # Code pulled, `-u` not run yet: no cursor table. The crons wait for
+        # the upgrade (#280); the screens show no dates rather than an error.
+        self.env.cr.execute("SELECT to_regclass('pan_mail_mailbox_cursor')")
+        ready = bool(self.env.cr.fetchone()[0])
         for record in self:
-            cursor = record.sudo().cursor_ids[:1]
+            cursor = record.sudo().cursor_ids[:1] if ready else None
             for name in SYNC_STATE_FIELDS:
                 record[name] = cursor[name] if cursor else False
 
@@ -1454,6 +1458,14 @@ class PanMailMailbox(models.Model):
         if any(vals.get('is_notification_mailbox') for vals in vals_list):
             self._hand_over_notifications()
         records = super().create(vals_list)
+        # Its cursor row from the start, so the sync only ever writes a row
+        # that exists: two first runs at once (the cron and Sync Now) would
+        # otherwise both create one, and the second fail on the unique
+        # constraint. A date given in `vals` already made its row.
+        Cursor = self.env['pan.mail.mailbox.cursor'].sudo()
+        has_row = set(Cursor.search([('mailbox_id', 'in', records.ids)]).mailbox_id.ids)
+        Cursor.create([{'mailbox_id': record.id} for record in records
+                       if record.id not in has_row])
         if is_first:
             self._activate_smtp_takeover()
         return records
