@@ -57,8 +57,10 @@ def _model_of(cls):
         return name
     if isinstance(inherit, str):
         return inherit
-    if isinstance(inherit, (list, tuple)) and len(inherit) == 1:
-        return inherit[0]
+    if isinstance(inherit, (list, tuple)):
+        # Extending several models at once: the hot one is the one that counts.
+        hot = [m for m in inherit if m in HOT_MODELS]
+        return hot[0] if hot else (inherit[0] if inherit else None)
     return None
 
 
@@ -101,8 +103,10 @@ def _fields(source):
 def collect(files):
     """`files` is {path: source} of the module's models."""
     found = {}
-    for path, source in files.items():
-        found.update(_fields(source))
+    for path, source in sorted(files.items()):
+        for key, fills in _fields(source).items():
+            # Two classes declaring one field: the one that fills rows wins.
+            found[key] = found.get(key) or fills
     return found
 
 
@@ -118,9 +122,11 @@ def offending(base_files, head_files, version, migrations):
         if model not in HOT_MODELS or not fills or (model, field) in base:
             continue
         table = model.replace('.', '_')
-        call = re.compile(r"add_column\(\s*cr\s*,\s*['\"]%s['\"]\s*,\s*['\"]%s['\"]"
-                          % (re.escape(table), re.escape(field)))
-        if not call.search(pre):
+        # Any first argument (cr, env.cr), the names positional or by keyword.
+        calls = re.findall(r'add_column\((.*?)\)', pre, re.S)
+        named = re.compile(r"['\"]%s['\"]" % re.escape(table)), \
+            re.compile(r"['\"]%s['\"]" % re.escape(field))
+        if not any(named[0].search(c) and named[1].search(c) for c in calls):
             problems.append(
                 f'{model}.{field} is a new column with {fills} on {table}, and '
                 f'{HOT_MODELS[model]}. Odoo would fill it with an UPDATE of every row '
@@ -178,6 +184,14 @@ def self_test():
         "class I(models.Model):\n    _inherit = 'pan.mail.mailbox'\n"
         "    x = fields.Selection([], required=True)\n")}
     assert offending(base, inherit, version, {}), 'an _inherit adds columns too'
+    mixed = {'m.py': base['m.py'], 'i.py': (
+        "class I(models.Model):\n    _inherit = ['pan.mail.mailbox', 'mail.activity.mixin']\n"
+        "    y = fields.Boolean(default=True)\n")}
+    assert offending(base, mixed, version, {}), 'a list _inherit adds columns too'
+    keywords = {f'{MODULE}/migrations/{version}/pre-migrate.py':
+                "hot_columns.add_column(env.cr, table='pan_mail_mailbox',\n"
+                "    column='sync_enabled', field_type='boolean', default=True)"}
+    assert offending(base, head, version, keywords) == [], 'keywords and env.cr count'
     print('OK: self-test of the hot table check.')
 
     # The same against real files, as the git path reads them.

@@ -71,8 +71,10 @@ The rule, for every table a cron writes (`HOT_MODELS` in
   `hot_columns.add_column(cr, table, column, field_type, default)`
   (`pan_mail_pro/migrations/hot_columns.py`). `ADD COLUMN ... DEFAULT` with a
   constant rewrites no row on PostgreSQL 11+, and Odoo finds the column in
-  place and skips its own fill. The cron waits on the lock until the upgrade
-  commits; it does not fail.
+  place and skips its own fill. The ALTER holds the table's lock until the
+  upgrade commits: the cron, and every read of the mailbox in the live
+  service, waits for the rest of `-u` (about a second in the repro), and
+  nothing fails.
 - **A stored compute** gets the same treatment only when one constant is
   right for every existing row. Otherwise keep it off the hot table.
 - CI fails a PR that adds such a field without the pre-migrate

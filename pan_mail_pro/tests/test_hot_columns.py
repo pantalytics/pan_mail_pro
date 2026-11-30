@@ -87,13 +87,16 @@ class TestHotColumns(TransactionCase):
                     self.assertEqual(field.column_type[0], hot_columns.COLUMN_TYPES[field.type])
 
     def test_an_existing_column_is_untouched(self):
+        def column_default():
+            self.env.cr.execute("""
+                SELECT column_default FROM information_schema.columns
+                 WHERE table_name = 'pan_mail_mailbox' AND column_name = 'sync_enabled'
+            """)
+            return self.env.cr.fetchone()[0]
+        before = column_default()
         self.assertFalse(hot_columns.add_column(
             self.env.cr, 'pan_mail_mailbox', 'sync_enabled', 'boolean', False))
-        self.env.cr.execute("""
-            SELECT column_default FROM information_schema.columns
-             WHERE table_name = 'pan_mail_mailbox' AND column_name = 'sync_enabled'
-        """)
-        self.assertIsNone(self.env.cr.fetchone()[0])
+        self.assertEqual(column_default(), before)
 
     def test_no_sql_from_a_name(self):
         for table, column in (('pan_mail_mailbox; DROP', 'x'), ('pan_mail_mailbox', 'X"')):
