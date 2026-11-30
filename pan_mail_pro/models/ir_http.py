@@ -4,7 +4,8 @@ mailbox, or reconnect it through the Pantalytics app, is this Odoo connected
 to a Pantalytics account, and may the Inbox report how it is used. And once,
 after a sign-in, the line that says who signed in (`pan_mail_notice`). And
 whether this database is a copy (`pan_mail_copy`), which the Inbox says in
-one line.
+one line. And whether this user may link mail to a record
+(`pan_mail_can_link`), so the Inbox only offers the buttons that work.
 
 The webclient asks nothing extra for it. `session_info` is already fetched once
 per page load, so the banner knows whether to draw itself before the first
@@ -113,6 +114,9 @@ class IrHttp(models.AbstractModel):
             # (`neutralization.entitlement_says_staging`), so it can neither
             # be behind the code nor fail; outside the savepoint.
             result['pan_mail_copy'] = database_is_copy(self.env)
+            # Whether the Inbox draws its linking buttons: the rule `link_to`
+            # enforces, asked once per page load rather than once per button.
+            result['pan_mail_can_link'] = self.env['pan.mail.routing.log']._may_link()
             # Good once: the callback leaves it, the first page load after
             # it takes it (connect_banner.js shows it).
             result['pan_mail_notice'] = request.session.pop(SIGN_IN_NOTICE_KEY, False) \

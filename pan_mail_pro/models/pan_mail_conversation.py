@@ -186,6 +186,10 @@ ROUTING_RULES = {
 # an `auto_comment` when a template wrote it. Nothing else a chatter produces
 # is a mail somebody typed.
 SENT_TYPES = ('comment', 'auto_comment')
+# A notification in one of these did not reach its recipient: Odoo's own
+# `mail.message.has_error`, spelled out so the domain reads the same on every
+# series.
+FAILED_STATUSES = ('bounce', 'exception')
 
 
 class PanMailConversation(models.AbstractModel):
@@ -218,14 +222,23 @@ class PanMailConversation(models.AbstractModel):
         posted to followers is mailed to them, so it is outgoing too, and it
         is not correspondence.
 
+        A reply whose send failed never got `x_direction`, because nothing
+        accepted it, and it is still the last thing its author did on this
+        conversation. So a public post with a failed notification behind it
+        (`bounce` or `exception`, Odoo's own `has_error`) counts too: it shows
+        in the Mail tab as a mail that was not sent (#189), instead of once in
+        an error dialog and then nowhere on this screen.
+
         The second half is whose: `_whose_domain` says what a colleague's
         personal mailbox shows, and it rides on every query this file makes
         because this is the one domain they all start from.
         """
         return ['|', ('message_type', '=', 'email'),
-                '&', '&', ('x_direction', '=', 'outgoing'),
-                ('message_type', 'in', SENT_TYPES),
-                ('is_internal', '=', False)] + self._whose_domain()
+                '&', '&', ('message_type', 'in', SENT_TYPES),
+                ('is_internal', '=', False),
+                '|', ('x_direction', '=', 'outgoing'),
+                ('notification_ids.notification_status', 'in', FAILED_STATUSES),
+                ] + self._whose_domain()
 
     def _whose_domain(self):
         """A colleague's personal mailbox shows its linked mail, nothing else.
@@ -1689,12 +1702,32 @@ class PanMailConversation(models.AbstractModel):
             ) or (message.x_direction == 'incoming'
                   and message.x_mailbox_id.email or ''),
             'cc': message.x_email_cc or '',
+            # Why this one did not go out, or '' for every mail that did.
+            'failure': self._failure_of(message),
         }
         if row['kind'] == 'event':
             # A record event usually has no body at all: what happened is in
             # the tracking values, and without them the row is a blank line.
             row['tracking'] = self._tracking_rows(message)
         return row
+
+    def _failure_of(self, message):
+        """The sentence a failed send left behind, or ''.
+
+        Read off the failed `mail.notification` rows, where `mail.mail._fail`
+        and Odoo's own send both write it; sudo because those rows are the
+        recipients' and the rule on them reads only your own. The message is
+        one the reader may already read, and the sentence names the mailbox,
+        never the mail. A failed send with no sentence still says so.
+        """
+        if message.message_type not in SENT_TYPES:
+            return ''
+        failed = message.sudo().notification_ids.filtered(
+            lambda notification: notification.notification_status in FAILED_STATUSES)
+        if not failed:
+            return ''
+        return next((n.failure_reason for n in failed if n.failure_reason),
+                    '') or _('The mail was not sent.')
 
     @staticmethod
     def _first_address(value):
@@ -1711,6 +1744,10 @@ class PanMailConversation(models.AbstractModel):
         one mistake on this screen a customer eventually reads about.
         """
         if message.x_direction or message.message_type == 'email':
+            return 'mail'
+        if not message.is_internal and self._failure_of(message):
+            # A reply that failed never left, so it has no direction, and it
+            # is still the mail its author meant to send, not a note.
             return 'mail'
         if message.message_type == 'notification':
             return 'event'

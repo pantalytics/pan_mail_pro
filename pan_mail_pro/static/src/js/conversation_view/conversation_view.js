@@ -396,9 +396,11 @@ export class ConversationView extends Component {
             // Whether the database has any mailbox. Without one the screen
             // is the way to step 4, not chatter mail (`inbox_has_mailbox`).
             hasMailbox: true,
-            // A mailbox manager, the one who may link (`link_to`). Read by
-            // the tour, which only teaches linking to somebody who can.
-            canLink: false,
+            // Whether this person may link mail to a record: `link_to`'s own
+            // rule, off the session (`pan_mail_can_link`). Every button that
+            // links reads it, and so does the tour, which only teaches
+            // linking to somebody who can (#401).
+            canLink: Boolean(session.pan_mail_can_link),
             // Whether the gate's Connect starts a pairing (`inbox_gate`), and
             // whether one is being asked for, so a second press does not
             // start a second.
@@ -513,8 +515,6 @@ export class ConversationView extends Component {
                 this.orm.call("pan.mail.conversation", "inbox_has_mailbox", [])
                     .then((has) => (this.state.hasMailbox = has)),
                 this.loadMailboxes(),
-                user.hasGroup("pan_mail_pro.group_mail_mailbox_manager")
-                    .then((yes) => (this.state.canLink = yes)),
                 this.orm.call("pan.mail.conversation", "inbox_search_view_id", [])
                     .then((searchViewId) => this.searchModel.load({
                         resModel: "mail.message",
@@ -1261,22 +1261,25 @@ export class ConversationView extends Component {
         if (conversation.live) {
             return this.liveRowMenuItems(conversation);
         }
-        return [
+        const items = [
             { id: "open", label: _t("Open conversation"), onSelected: () => this.pick(conversation) },
             {
                 id: "read",
                 label: conversation.unread ? _t("Mark read") : _t("Mark unread"),
                 onSelected: () => this.setRead(conversation, conversation.unread),
             },
-            {
+        ];
+        if (this.state.canLink) {
+            items.push({
                 id: "link",
                 label: _t("Link to…"),
                 onSelected: async () => {
                     await this.pick(conversation);
                     this.openLinkDialog();
                 },
-            },
-        ];
+            });
+        }
+        return items;
     }
 
     openRowMenu(ev, conversation) {
