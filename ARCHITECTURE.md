@@ -3451,6 +3451,12 @@ under `sudo()`, which is how My Preferences, the cron and the migrations write
 (`sync_level_editable`). A manager who wants a colleague's level lower
 disconnects the mailbox.
 
+The owner and the address decide whose level it is, so they carry the same
+guard (`_check_ownership_is_mine`, 19.0.44.3.1): a manager may not change
+`owner_user_id` or `email` of a colleague's own mailbox, nor make a mailbox a
+colleague's own address, by write or by create. Otherwise the mailbox could be
+shared for one write and its level set in between.
+
 Three decisions hold it up.
 
 **The mailbox is searched, not stored.** A personal mailbox is one whose owner
