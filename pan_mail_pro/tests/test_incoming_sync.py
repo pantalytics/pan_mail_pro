@@ -16,7 +16,6 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from odoo import fields
-from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from odoo.addons.pan_mail_pro.models import pan_mail_fetcher as fetcher_mod
@@ -639,83 +638,3 @@ class TestIncomingSync(MailProTestCase):
         self.assertEqual(str(self.mailbox.last_sync_date), '2026-02-01 10:30:00',
                          "the cursor moves past the message")
 
-
-    # ------------------------------------------------------------------ #
-    # Test run: the real ladder, rolled back (#496)
-    # ------------------------------------------------------------------ #
-    def _test_run(self, **mock_kwargs):
-        """One test run of the mailbox, as the button starts it."""
-        run = self.env['pan.mail.sync.run']._start(self.mailbox, kind='test')
-        with patch.object(
-            type(self.env['microsoft.graph.client']), 'get_valid_token',
-            autospec=True, return_value='fake-bearer-token',
-        ), self._mock_graph_get(**mock_kwargs):
-            self.env['pan.mail.fetcher']._test_mailbox(self.mailbox, run)
-        run._finish()
-        return run
-
-    def test_a_test_run_says_where_mail_lands_and_writes_nothing(self):
-        Partner = self.env['res.partner'].with_context(active_test=False)
-        partners = Partner.search_count([])
-        logs = self.env['pan.mail.routing.log'].search_count([])
-        cursor = self.mailbox.last_sync_date
-
-        run = self._test_run()
-
-        self.assertEqual(run.kind, 'test')
-        self.assertEqual(run.read_count, 1)
-        self.assertEqual(len(run.test_line_ids), 1)
-        line = run.test_line_ids
-        self.assertEqual(line.result, 'contact')
-        self.assertEqual(line.subject, 'Question about my order')
-        self.assertEqual(line.email_from, 'customer@example.com')
-        self.assertIn(self.external_partner.name, line.target)
-        self.assertEqual(run.would_link_count, 1)
-
-        self.assertFalse(self._messages_on(self.external_partner), "nothing posted")
-        self.assertEqual(self.env['pan.mail.routing.log'].search_count([]), logs)
-        self.assertEqual(Partner.search_count([]), partners)
-        self.assertEqual(self.mailbox.last_sync_date, cursor, "the cursor stays")
-        self.assertFalse(self.env['pan.mail.message.ref'].search(
-            [('message_id', '=', INTERNET_ID)]), "nothing indexed")
-
-    def test_a_test_run_names_the_record_an_alias_would_create(self):
-        alias = self._lead_alias(repr({'user_id': self.salesperson.id}))
-        self.mailbox.write({'route_to_team': True, 'alias_id': alias.id})
-
-        run = self._test_run()
-
-        self.assertEqual(run.test_line_ids.result, 'create')
-        self.assertTrue(run.test_line_ids.target.startswith('New '))
-        self.assertEqual(run.would_create_count, 1)
-        self.assertFalse(self._lead_for(self.external_partner), "no lead is left behind")
-
-    def test_a_test_run_says_why_a_mail_is_left_out(self):
-        self.external_partner.write({'x_email_sync_blocked': True})
-
-        run = self._test_run()
-
-        self.assertEqual(run.test_line_ids.result, 'out')
-        self.assertTrue(run.test_line_ids.reason)
-        self.assertEqual(run.would_leave_count, 1)
-
-    def test_a_test_run_reads_its_own_week_not_the_cursor(self):
-        """A test reads from Import From, at most a week back, whatever the
-        cursor says: the cursor is the real run's, and an import that has not
-        started yet has none."""
-        self._test_run()
-        since = [p for p in self._inbox_listings() if p.get('$filter')]
-        self.assertTrue(since)
-        self.assertNotIn('2026-01-01', since[0]['$filter'])
-
-    def test_no_mail_leaves_during_a_test_run(self):
-        mail = self.env['mail.mail'].sudo().create({
-            'subject': 'x', 'body_html': '<p>x</p>', 'email_to': 'someone@example.com',
-        })
-        mail.with_context(pan_mail_test_run=True).send()
-        self.assertEqual(mail.state, 'outgoing')
-
-    def test_a_copy_refuses_a_test_run(self):
-        with patch('odoo.addons.pan_mail_pro.models.pan_mail_mailbox.database_is_copy',
-                   return_value=True), self.assertRaises(UserError):
-            self.mailbox.action_test_run()

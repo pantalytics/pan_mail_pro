@@ -236,12 +236,6 @@ class MailMail(models.Model):
         # `mail.mail` carries columns of this module too.
         if warn_if_schema_behind(self.env, _logger, 'Outgoing Mail'):
             return True
-        # A test run takes a mail through the incoming ladder and rolls it
-        # back; a record it creates on the way (a ticket that acknowledges)
-        # must not mail anyone. Left queued, and the rollback takes it.
-        if self.env.context.get('pan_mail_test_run'):
-            _logger.info("[Outgoing Mail] Test run - %s mail(s) left unsent", len(self))
-            return True
         # `mailing_id` only exists when the mass_mailing module is installed.
         mass_mails = self.filtered(lambda m: hasattr(m, 'mailing_id') and m.mailing_id)
         delivered = 0

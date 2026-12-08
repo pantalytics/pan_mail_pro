@@ -1131,48 +1131,6 @@ class PanMailMailbox(models.Model):
             'context': {'pan_mail_sync_page': 'level'},
         }
 
-    def action_test_run(self):
-        """Where the mail since Import From would land, writing nothing.
-
-        Allowed while sync is off: that is what it is for. Refused where a
-        real run is refused for a reason that is not the switch -- setup, the
-        Pantalytics link, the credentials, a copy -- so a test that passes
-        means the same settings would run."""
-        self.ensure_one()
-        self._check_manager()
-        if database_is_copy(self.env):
-            raise UserError(_(
-                'This Odoo instance is neutralized (a staging or test copy). A '
-                'test run reads live mail, so it is refused here.'))
-        setup = self.env['pan.mail.setup']
-        if not setup.is_ready():
-            raise UserError(setup.not_ready_error())
-        License = self.env['pan.mail.license']
-        if not License.sync_allowed():
-            raise UserError(License.not_allowed_error())
-        if not self._has_working_credentials():
-            raise UserError(self._no_credentials_error())
-        run = self.env['pan.mail.sync.run']._start(self, kind='test')
-        try:
-            self.env['pan.mail.fetcher']._test_mailbox(self, run)
-        except Exception as error:
-            run._finish(error=error)
-            raise
-        run._finish()
-        self.message_post(body=_(
-            'Test run by %(who)s: %(read)s read, %(link)s would link, %(create)s '
-            'would create, %(out)s left out. Nothing written.',
-            who=self.env.user.name, read=run.read_count, link=run.would_link_count,
-            create=run.would_create_count, out=run.would_leave_count))
-        return {
-            'type': 'ir.actions.act_window',
-            'name': _('Test Run'),
-            'res_model': 'pan.mail.sync.run',
-            'res_id': run.id,
-            'view_mode': 'form',
-            'target': 'current',
-        }
-
     def action_open_runs(self):
         """This mailbox's runs, newest first."""
         self.ensure_one()

@@ -42,7 +42,6 @@ class PanMailSyncRun(models.Model):
     kind = fields.Selection([
         ('incoming', 'Read Mail'),
         ('access_check', 'Access Check'),
-        ('test', 'Test Run'),
     ], string='Run', required=True, default='incoming')
     started = fields.Datetime(string='Started', required=True,
                               default=fields.Datetime.now, index=True)
@@ -60,22 +59,6 @@ class PanMailSyncRun(models.Model):
     ], string='Status', required=True, default='running')
     message = fields.Char(string='Problem', help='Why the run failed, first line.')
     log_ids = fields.One2many('pan.mail.routing.log', 'run_id', string='Mails')
-    # A test run's mails: where each would have landed. A test run writes no
-    # routing log (that is what a real run leaves), so its answers are rows
-    # of their own, kept as long as the run.
-    test_line_ids = fields.One2many('pan.mail.sync.run.line', 'run_id', string='Would Land')
-    would_link_count = fields.Integer(string='Would Link', compute='_compute_test_counts')
-    would_create_count = fields.Integer(string='Would Create', compute='_compute_test_counts')
-    would_leave_count = fields.Integer(string='Would Leave Out', compute='_compute_test_counts',
-                                       help='Refused by a gate, or failed to process.')
-
-    @api.depends('test_line_ids.result')
-    def _compute_test_counts(self):
-        for run in self:
-            results = run.test_line_ids.mapped('result')
-            run.would_link_count = results.count('link') + results.count('contact')
-            run.would_create_count = results.count('create')
-            run.would_leave_count = results.count('out') + results.count('error')
 
     @api.model
     def _start(self, mailbox, kind='incoming'):
@@ -102,8 +85,7 @@ class PanMailSyncRun(models.Model):
         """Close the run: how long it took, how much it linked, and whether
         it failed. `error` is the reason, as the mailbox records it."""
         for run in self.sudo():
-            linked = len(run.log_ids) if run.kind != 'test' else \
-                run.would_link_count + run.would_create_count
+            linked = len(run.log_ids)
             took = (fields.Datetime.now() - run.started).total_seconds()
             vals = {
                 'took': max(took, 0.0),
@@ -145,31 +127,3 @@ class PanMailSyncRun(models.Model):
             run.display_name = '%s, %s' % (
                 kinds.get(run.kind, ''),
                 when.strftime('%d %b %H:%M') if when else _('not started'))
-
-
-class PanMailSyncRunLine(models.Model):
-    """One mail of a test run, and where it would have landed.
-
-    A test run takes each mail through the real gates and matcher inside a
-    savepoint it then rolls back (`pan.mail.fetcher._test_mailbox`), so the
-    only thing it keeps is this row: the subject and sender to recognise the
-    mail by, and what the run would have done with it.
-    """
-    _name = 'pan.mail.sync.run.line'
-    _description = 'Mail Pro Test Run Mail'
-    _order = 'date desc, id desc'
-
-    run_id = fields.Many2one('pan.mail.sync.run', string='Run', required=True,
-                             ondelete='cascade', index=True)
-    date = fields.Datetime(string='Date')
-    subject = fields.Char(string='Mail')
-    email_from = fields.Char(string='From')
-    result = fields.Selection([
-        ('link', 'Would Link'),
-        ('create', 'Would Create'),
-        ('contact', 'Would Go to Contact'),
-        ('out', 'Left Out'),
-        ('error', 'Would Fail'),
-    ], string='Result', required=True)
-    target = fields.Char(string='Would Land On')
-    reason = fields.Char(string='Why')

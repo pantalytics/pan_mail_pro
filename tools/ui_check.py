@@ -4688,11 +4688,9 @@ class Checks:
             self.shot('mailbox-sync-page.png')
             sync_text = self.page.inner_text('.o_form_view')
             for word in ('Sync Level', 'Import From', 'Last Run', 'Next Run',
-                         'Run Now', 'Test Run', 'Mail Log'):
+                         'Run Now', 'Mail Log'):
                 if word not in sync_text:
                     self.fail(f'the Sync page has no "{word}"')
-            if self.visible('.o_form_view button[name="action_test_run"]') is False:
-                self.fail('the Sync page has no Test Run button')
             crumbs = self.page.inner_text('.o_breadcrumb') if self.page.query_selector('.o_breadcrumb') else ''
             if 'Sync' not in crumbs:
                 self.fail(f'the Sync page is not a level of its own in the breadcrumb: {crumbs!r}')

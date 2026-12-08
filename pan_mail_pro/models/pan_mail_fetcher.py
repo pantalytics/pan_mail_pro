@@ -49,17 +49,6 @@ FETCH_BATCH_SIZE = 200
 # search. See `_internal_domains()`.
 INTERNAL_DOMAINS_CTX = 'pan_mail_internal_domains'
 
-# A test run (`_test_mailbox`): set on the context while a mail goes through
-# the ladder inside a savepoint that is rolled back. `mail.mail.send` reads it
-# and sends nothing.
-TEST_RUN_CTX = 'pan_mail_test_run'
-# How far back a test run reads, at most.
-TEST_RUN_DAYS = 7
-
-
-class _TestRollback(Exception):
-    """Raised inside a test run's savepoint to roll back what it did."""
-
 # The database marker (`DB_MARKER_HEADER`, `odoo_db_marker`) is defined next
 # to the header allowlist in `mail_provider_client`, which is where the
 # header's name is spelled for writing and for reading alike. It is imported
@@ -291,106 +280,6 @@ class PanMailFetcher(models.AbstractModel):
                 cron._commit_progress(processed=1, remaining=len(mailboxes) - index - 1)
 
         _logger.info("[Incoming Mail] Sync completed")
-
-    # ------------------------------------------------------------------ #
-    # Test run -- the real ladder, rolled back
-    # ------------------------------------------------------------------ #
-
-    def _test_mailbox(self, mailbox, run):
-        """Where the mail since Import From would land, and nothing written.
-
-        Each mail goes through `_process_message`, the gates and the matcher a
-        real run uses, inside a savepoint that is rolled back whatever it did.
-        What it would have done is read off before the rollback and kept as a
-        `pan.mail.sync.run.line`. No cursor moves and the routing log, the
-        index, contacts and records are as they were. The provider is only
-        read: every client fetches without marking read (IMAP with PEEK).
-
-        At most TEST_RUN_DAYS back, and one batch per folder: a test is a
-        sample to judge the settings by, not an import.
-        """
-        gate = self.env['pan.mail.domain'].configuration_error()
-        if gate:
-            raise UserError(gate)
-        self = self.with_context(**{
-            INTERNAL_DOMAINS_CTX: tuple(self.env['pan.mail.domain'].get_domains()),
-            TEST_RUN_CTX: True,
-            RUN_CTX: False,
-        })
-        floor = fields.Datetime.subtract(fields.Datetime.now(), days=TEST_RUN_DAYS)
-        since = max(mailbox.sync_start_date or floor, floor)
-        client = mailbox._get_client()
-        account = client.resolve_receiving_account(mailbox)
-        lines = []
-        with client.receiving_session(account):
-            for folder in self._folders_to_sync(mailbox):
-                messages = client.fetch_messages(
-                    account=account, mailbox=mailbox, folder=folder,
-                    since_datetime=since, limit=FETCH_BATCH_SIZE,
-                )
-                run._note_read(len(messages))
-                for message in messages:
-                    lines.append(dict(self._test_message(mailbox, message, folder),
-                                      run_id=run.id))
-        self.env['pan.mail.sync.run.line'].sudo().create(lines)
-        return lines
-
-    def _test_message(self, mailbox, message, folder):
-        """One mail through the real ladder, rolled back: the line it leaves."""
-        line = {
-            'date': message.get('date') or False,
-            'subject': (message.get('subject') or '')[:256],
-            'email_from': ((message.get('from') or {}).get('email') or '')[:256],
-        }
-        Log = self.env['pan.mail.routing.log'].sudo()
-        report = {}
-        try:
-            with self.env.cr.savepoint():
-                before = Log.search([], order='id desc', limit=1).id or 0
-                if self._process_message(mailbox, message, folder, report=report):
-                    log = Log.search([('id', '>', before), ('mailbox_id', '=', mailbox.id)],
-                                     order='id desc', limit=1)
-                    line.update(self._test_outcome(log))
-                else:
-                    skip = report.get('skip')
-                    line.update(result='out', target=False,
-                                reason=(skip.detail or skip.reason) if skip else False)
-                raise _TestRollback()
-        except _TestRollback:
-            pass
-        except ThrottledError:
-            raise
-        except Exception as error:
-            _logger.info("[Incoming Mail] Test run: message %s would fail: %s",
-                         message.get('provider_message_id'), error)
-            line.update(result='error', target=False,
-                        reason=(str(error).splitlines() or [type(error).__name__])[0][:256])
-        return line
-
-    def _test_outcome(self, log):
-        """The routing log row a mail left inside the savepoint, as a line.
-
-        Read before the rollback: the record it names may be one the test
-        created, which is gone a moment later."""
-        if not log:
-            return {'result': 'link', 'target': False, 'reason': False}
-        target = log.target_name or ''
-        if log.model and log.model in self.env:
-            target = '%s: %s' % (self.env['ir.model']._get(log.model).name, target)
-        result = {
-            'threaded': 'link',
-            'created': 'create',
-            'fallback': 'contact',
-            'sent_item': 'contact',
-        }.get(log.outcome, 'link')
-        if result == 'create':
-            target = _('New %s', target)
-        reason = log.reason or False
-        if log.suggested_name:
-            reason = _('%(why)s Suggested: %(record)s', why=reason or '',
-                       record=log.suggested_name).strip()
-        return {'result': result, 'target': target[:256] or False,
-                'reason': reason and reason[:256]}
 
     def _note_throttle(self, mailbox, error):
         """The provider asked for a pause longer than a run may sleep.
@@ -1154,7 +1043,7 @@ class PanMailFetcher(models.AbstractModel):
                 return True
         return False
 
-    def _process_message(self, mailbox, message, folder, report=None):
+    def _process_message(self, mailbox, message, folder):
         """
         Process a single message using Odoo's native routing.
 
@@ -1162,8 +1051,6 @@ class PanMailFetcher(models.AbstractModel):
             mailbox: mailbox record
             message: normalized message dict from the provider client (preview)
             folder: FOLDER_INBOX or FOLDER_SENT
-            report: optional dict; a refusal leaves its `Skip` under 'skip',
-                so a test run can say why a mail stays out
 
         Returns:
             bool: True if message was processed, False if skipped
@@ -1193,10 +1080,7 @@ class PanMailFetcher(models.AbstractModel):
             'internal_domains': self._internal_domains(),
         }
 
-        skip = self._refuse(ctx)
-        if skip:
-            if report is not None:
-                report['skip'] = skip
+        if self._refuse(ctx):
             return False
 
         # Sender, recipient and subject are personal data. They are logged at

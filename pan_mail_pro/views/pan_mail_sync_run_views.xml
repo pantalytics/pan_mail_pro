@@ -6,8 +6,7 @@
         <field name="model">pan.mail.sync.run</field>
         <field name="arch" type="xml">
             <list string="Runs" create="false" edit="false"
-                  decoration-danger="state == 'failed'"
-                  decoration-muted="kind == 'test'">
+                  decoration-danger="state == 'failed'">
                 <field name="started"/>
                 <field name="kind"/>
                 <field name="mailbox_id" optional="hide" context="{'pan_mail_sync_page': False}"/>
@@ -42,12 +41,6 @@
                     <div class="text-danger mb-3" invisible="not message">
                         <field name="message" readonly="1" nolabel="1"/>
                     </div>
-                    <field name="kind" invisible="1"/>
-                    <div class="alert alert-info" role="status" invisible="kind != 'test'">
-                        A test run writes nothing: no contacts, no records, no messages.
-                        Change the sync level or the routing on the mailbox and test again.
-                        Turn Sync on when this list is what you want.
-                    </div>
                     <group>
                         <group>
                             <field name="mailbox_id" readonly="1" context="{'pan_mail_sync_page': False}"/>
@@ -56,28 +49,11 @@
                         </group>
                         <group>
                             <field name="read_count" readonly="1"/>
-                            <field name="linked_count" readonly="1" invisible="kind == 'test'"/>
-                            <field name="skipped_count" readonly="1" invisible="kind == 'test'"/>
-                            <field name="error_count" readonly="1" invisible="kind == 'test'"/>
-                            <field name="would_link_count" invisible="kind != 'test'"/>
-                            <field name="would_create_count" invisible="kind != 'test'"/>
-                            <field name="would_leave_count" invisible="kind != 'test'"/>
+                            <field name="linked_count" readonly="1"/>
+                            <field name="skipped_count" readonly="1"/>
+                            <field name="error_count" readonly="1"/>
                         </group>
                     </group>
-                    <field name="test_line_ids" readonly="1" invisible="kind != 'test'">
-                        <list>
-                            <field name="subject"/>
-                            <field name="email_from"/>
-                            <field name="target"/>
-                            <field name="reason" optional="show"/>
-                            <field name="result" widget="badge"
-                                   decoration-success="result == 'link'"
-                                   decoration-info="result == 'create'"
-                                   decoration-warning="result == 'contact'"
-                                   decoration-danger="result == 'error'"
-                                   decoration-muted="result == 'out'"/>
-                        </list>
-                    </field>
                     <field name="log_ids" readonly="1" invisible="not log_ids">
                         <list>
                             <field name="subject"/>
@@ -104,7 +80,6 @@
                 <separator/>
                 <filter name="filter_incoming" string="Read Mail" domain="[('kind', '=', 'incoming')]"/>
                 <filter name="filter_access" string="Access Check" domain="[('kind', '=', 'access_check')]"/>
-                <filter name="filter_test" string="Test Run" domain="[('kind', '=', 'test')]"/>
                 <group>
                     <filter name="group_mailbox" string="Mailbox" context="{'group_by': 'mailbox_id'}"/>
                     <filter name="group_kind" string="Run" context="{'group_by': 'kind'}"/>

@@ -493,7 +493,6 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 |-------|---------|
 | `pan.mail.routing.log` | One row per delivered mail: rule, confidence, rejected candidates, and the run that read it |
 | `pan.mail.sync.run` | One pass of the sync over one mailbox (the fetch cron, Run Now, the access check): how much it read, linked, left out and failed. The mailbox's Sync page lists them as Runs; a run's mails are the routing log rows with its `run_id`. A day for an empty run, thirty for the rest |
-| `pan.mail.sync.run.line` | One mail of a test run and where it would have landed: subject, sender, result, target, why. A test run writes no routing log, so these are its only rows; they go with the run |
 | `pan.mail.coverage` | Transient report: how much mail actually lands on a document |
 | `pan.mail.error` | One row per failure the module caught: a code from a fixed list, the flow, the mailbox, the exception and its traceback. Written on its own cursor so a rolled-back transaction keeps its row; thirty days. The codes of the last 24 hours ride the heartbeat (§7, §9.17) |
 
@@ -2159,23 +2158,6 @@ to a team" found it. Below Known Contacts no new conversation comes in, so a
 picked alias would route nothing: the row says so in red
 (`routing_problem`) with a button to the Sync Level page, rather than
 refusing the pick.
-
-**Test Run** (#496, after Connector Pro's check: read everything, write
-nothing) is a row of the Sync page and works while Sync is off, which is what
-it is for. `action_test_run` refuses where a real run would be refused for a
-reason other than the switch (copy, setup, the Pantalytics link, credentials),
-then `pan.mail.fetcher._test_mailbox` reads each folder from Import From, at
-most `TEST_RUN_DAYS` back and one batch per folder, and takes every mail
-through `_process_message`, the same gates and matcher, inside a savepoint it
-always rolls back (`_TestRollback`). Before the rollback it reads what the
-mail left: the gate's `Skip` (handed back through `report`), or the routing
-log row it wrote, and keeps that as a `pan.mail.sync.run.line`. No cursor
-moves; contacts, records, messages, the index and the routing log are as they
-were. Odoo's flushing savepoint clears the ORM cache on rollback, so nothing
-rolled back is flushed later. `mail.mail.send` sends nothing under
-`pan_mail_test_run`, for a record that acknowledges on create. The provider
-is only read: every client fetches without marking read (IMAP with PEEK).
-The run is kind `test`, muted in Runs, and its page lists the mails.
 
 Every pass writes a `pan.mail.sync.run` outside the savepoint it runs in, so
 a pass that raised still leaves its row, failed. The counts are written
