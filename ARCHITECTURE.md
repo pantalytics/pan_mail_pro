@@ -1078,7 +1078,7 @@ pan_mail_pro/
 │   ├── mail_message.py            # Threading keys + communication lens
 │   ├── mail_thread.py             # A message the sync imported notifies nobody
 │   ├── mail_compose_message.py    # Send From dropdown + setup warning
-│   ├── mail_alias.py              # Alias display: name only
+│   ├── mail_alias.py              # Alias display: name only, or name → target on the Routing row
 │   ├── ir_http.py                 # The session flags the browser reads
 │   ├── res_users.py / res_partner.py / res_config_settings.py
 │   └── encryption_utils.py        # Fernet encryption
@@ -1703,7 +1703,7 @@ Rules run strongest first; the first one at or above `AUTO_ROUTE_CONFIDENCE`
 | 2 | `references` | 1.0 | `In-Reply-To` + the full `References` chain |
 | 3 | `thread_link` | 0.9 | (provider, **mailbox**, thread key) — every key from `thread_keys()` |
 |   | `thread_link_legacy` | 0.85 | unscoped `mail.message.x_provider_thread_id`, read-only since 19.0.6.0.0 |
-| 4 | `record_reference` | 0.85 | a document number quoted in the subject, resolving to exactly one record. Ambiguous: 0.5, proposal |
+| 4 | `record_reference` | 0.85 | a document number quoted in the subject, resolving to exactly one record. Ambiguous: 0.5, proposal. On a mailbox routed through an alias, a record of another kind than the alias creates is a 0.5 proposal too (#494): the alias decides a new conversation |
 | 5 | `only_open_record` | 0.6 | the sender's single open record in the mailbox's routing target — proposal only |
 | 6 | `subject_participants` | 0.5 | normalised subject + same partner — proposal only |
 
@@ -2145,11 +2145,19 @@ otherwise). The only run button is the Sync page's Run Now.
 The Sync row opens the Sync page (canvas 06, 07): the same record in its
 second form (`view_pan_mail_mailbox_sync_form`, opened by `action_open_sync`
 with `pan_mail_sync_page` in the context, which makes its breadcrumb read
-Sync). Settings (Sync Level, Routing, Import From), the switch
+Sync). Settings (Sync Level, Import From), the switch
 (`sync_enabled`), and Runs: Last Run, Next Run with Run Now, Mail Log.
-Routing is always a row: below Known Contacts it says replies follow their
-conversation, from there on it is the team picked (`alias_id`;
-`route_to_team` follows it on write).
+
+Routing is a row of the mailbox page itself (19.0.44.1.0), under Sync: the
+alias a new conversation goes through (`alias_id`; `route_to_team` follows it
+on write), shown with where it leads ("facturen → Document (Facturen)",
+`pan_mail_alias_target` on `mail.alias`'s display name), or empty for the
+sender's contact. It used to sit on the Sync page and appear only from Known
+Contacts on, which is where nobody looking for "connect this shared mailbox
+to a team" found it. Below Known Contacts no new conversation comes in, so a
+picked alias would route nothing: the row says so in red
+(`routing_problem`) with a button to the Sync Level page, rather than
+refusing the pick.
 
 Every pass writes a `pan.mail.sync.run` outside the savepoint it runs in, so
 a pass that raised still leaves its row, failed. The counts are written

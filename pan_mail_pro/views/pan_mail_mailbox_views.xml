@@ -115,6 +115,24 @@
                             <button name="action_open_sync" type="object" string="Open"
                                     class="btn-link btn-sm"/>
                         </div>
+                        <!-- Routing: where a new conversation lands, a
+                             team, a Documents folder or a journal, through
+                             the alias Odoo's own gateway would use. On the
+                             mailbox itself, not a page down: connecting a
+                             shared mailbox to a team is the setting people
+                             come to this form for. -->
+                        <label for="alias_id" string="Routing" invisible="not id"/>
+                        <div class="o_mailpro_row_routing d-flex align-items-center gap-2" invisible="not id">
+                            <field class="w-auto" name="alias_id" nolabel="1"
+                                   context="{'pan_mail_alias_target': True}"
+                                   options="{'no_create': True, 'no_create_edit': True, 'no_open': True}"
+                                   placeholder="Sender's Contact"/>
+                            <field name="routing_problem" readonly="1" nolabel="1"
+                                   class="w-auto text-danger small o_mailpro_row_problem"
+                                   invisible="not routing_problem"/>
+                            <button name="action_open_sync_level" type="object" string="Sync Level"
+                                    class="btn-link btn-sm" invisible="not routing_problem"/>
+                        </div>
                         <label for="issue_text" string="Issues" invisible="not id"/>
                         <div class="o_mailpro_row_issues d-flex align-items-center gap-2" invisible="not id">
                             <field name="issue_count" invisible="1"/>
@@ -177,19 +195,7 @@
                             <button name="action_open_sync_level" type="object" string="Open"
                                     class="btn-link btn-sm"/>
                         </div>
-                        <!-- Routing is always a row. Replies follow their
-                             conversation whatever is set here; from Known
-                             Contacts on, a new conversation goes to the team
-                             picked, or to the sender's contact. -->
-                        <label for="alias_id" string="Routing"/>
-                        <div class="d-flex align-items-center gap-2">
-                            <span class="text-muted"
-                                  invisible="sync_level in ('contacts', 'everyone')">Replies follow their conversation</span>
-                            <field class="w-auto" name="alias_id" nolabel="1"
-                                   invisible="sync_level not in ('contacts', 'everyone')"
-                                   options="{'no_create': True, 'no_create_edit': True}"
-                                   placeholder="Sender's Contact"/>
-                        </div>
+                        <!-- Routing is a row of the mailbox itself now. -->
                         <field name="sync_start_date" string="Import From"/>
                     </group>
                     <group string="Sync">

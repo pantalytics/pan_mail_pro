@@ -130,6 +130,43 @@ class TestSyncRun(TransactionCase):
         self.mailbox.alias_id = False
         self.assertFalse(self.mailbox.route_to_team)
 
+    def test_routing_is_a_row_of_the_mailbox_page(self):
+        """Connecting a shared mailbox to a team is done on the mailbox
+        itself, not a page down, and the Sync page no longer carries it."""
+        main = self.env.ref('pan_mail_pro.view_pan_mail_mailbox_form')
+        arch = etree.fromstring(self.mailbox.get_view(main.id)['arch'])
+        field = arch.xpath('//field[@name="alias_id"]')
+        self.assertTrue(field)
+        self.assertNotIn('sync_level', field[0].get('invisible') or '')
+        self.assertIn('pan_mail_alias_target', field[0].get('context') or '')
+        sync = self.env.ref('pan_mail_pro.view_pan_mail_mailbox_sync_form')
+        arch = etree.fromstring(self.mailbox.get_view(sync.id)['arch'])
+        self.assertFalse(arch.xpath('//field[@name="alias_id"]'))
+
+    def test_routing_below_known_contacts_says_it_routes_nothing(self):
+        alias = self._alias()
+        Mailbox = self.env['pan.mail.mailbox']
+        for level in ('replies', 'both'):
+            self.assertTrue(Mailbox.new({'alias_id': alias.id, 'sync_level': level})
+                            .routing_problem, level)
+        for level in ('contacts', 'everyone'):
+            self.assertFalse(Mailbox.new({'alias_id': alias.id, 'sync_level': level})
+                             .routing_problem, level)
+        self.assertFalse(Mailbox.new({'sync_level': 'replies'}).routing_problem)
+
+    def test_the_routing_row_names_where_the_alias_leads(self):
+        alias = self._alias()
+        self.assertEqual(alias.display_name, 'mailpro-route-test')
+        shown = alias.with_context(pan_mail_alias_target=True).display_name
+        self.assertTrue(shown.startswith('mailpro-route-test \u2192 '), shown)
+        self.assertIn(alias.alias_model_id.name, shown)
+
+    def _alias(self):
+        return self.env['mail.alias'].create({
+            'alias_name': 'mailpro-route-test',
+            'alias_model_id': self.env['ir.model']._get_id('res.partner'),
+        })
+
     def test_the_chatter_keeps_the_settings_history(self):
         """The settings a person changes are tracked in the chatter."""
         tracked = self.mailbox._track_get_fields()
@@ -146,7 +183,7 @@ class TestSyncRun(TransactionCase):
         self.assertEqual(page.display_name, 'Sync')
         self.assertEqual(self.mailbox.display_name, 'runs@company.test')
         arch = etree.fromstring(self.mailbox.get_view(view.id)['arch'])
-        for name in ('sync_level', 'alias_id', 'sync_start_date', 'sync_enabled',
+        for name in ('sync_level', 'sync_start_date', 'sync_enabled',
                      'last_run_text', 'next_run'):
             self.assertTrue(arch.xpath(f'//field[@name="{name}"]'), name)
         self.assertTrue(arch.xpath('//chatter'))
