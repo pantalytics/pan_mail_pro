@@ -145,15 +145,14 @@ class TestSyncRun(TransactionCase):
 
     def test_routing_below_known_contacts_says_it_routes_nothing(self):
         alias = self._alias()
-        self.mailbox.write({'alias_id': alias.id, 'sync_level': 'replies'})
-        self.assertTrue(self.mailbox.routing_problem)
-        self.mailbox.sync_level = 'both'
-        self.assertTrue(self.mailbox.routing_problem)
+        Mailbox = self.env['pan.mail.mailbox']
+        for level in ('replies', 'both'):
+            self.assertTrue(Mailbox.new({'alias_id': alias.id, 'sync_level': level})
+                            .routing_problem, level)
         for level in ('contacts', 'everyone'):
-            self.mailbox.sync_level = level
-            self.assertFalse(self.mailbox.routing_problem, level)
-        self.mailbox.write({'alias_id': False, 'sync_level': 'replies'})
-        self.assertFalse(self.mailbox.routing_problem)
+            self.assertFalse(Mailbox.new({'alias_id': alias.id, 'sync_level': level})
+                             .routing_problem, level)
+        self.assertFalse(Mailbox.new({'sync_level': 'replies'}).routing_problem)
 
     def test_the_routing_row_names_where_the_alias_leads(self):
         alias = self._alias()
