@@ -222,6 +222,14 @@
                             <button name="action_sync_now" type="object" string="Run Now"
                                     class="btn-secondary btn-sm text-nowrap"/>
                         </div>
+                        <!-- Test Run: the real ladder, rolled back. Also
+                             while Sync is off, which is when it is for. -->
+                        <label for="sync_start_date" string="Test Run"/>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="text-muted">Where the mail since Import From would land. Writes nothing.</span>
+                            <button name="action_test_run" type="object" string="Test Run"
+                                    class="btn-secondary btn-sm text-nowrap"/>
+                        </div>
                         <label for="routing_log_count" string="Mail Log"/>
                         <div class="d-flex align-items-center gap-2">
                             <field class="w-auto" name="routing_log_count" readonly="1" nolabel="1"/>
