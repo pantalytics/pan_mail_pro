@@ -593,6 +593,10 @@ class MailProviderClient(models.AbstractModel):
     # Can the application registration be checked on its own, before anybody
     # has signed in? See `test_credentials()`.
     supports_credential_test = False
+    # Where an administrator creates a mailbox or grants rights on one, for
+    # the sentence that says a mailbox is missing or may not be read. False
+    # where there is no such console (a plain IMAP server).
+    admin_console_url = False
 
     @api.model
     def provider_code(self):

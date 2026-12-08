@@ -776,7 +776,11 @@ class PanMailMailbox(models.Model):
         says what went wrong. Phrased for whoever runs the mail system, since
         the right is granted there and never in Odoo."""
         rows = self.access_ids.sudo()
-        if self.address_kind in ('none', 'resource', 'alias'):
+        if self.address_kind == 'none':
+            # The usual case while adding a team mailbox: the address is
+            # planned in Odoo before it exists at the provider.
+            return _('Create it in your mail admin first, then Check Again.')
+        if self.address_kind in ('resource', 'alias'):
             return _('Use the address of a real mailbox.')
         if any(row.can_read == 'no' for row in rows):
             return _('Give that sign-in access to the mailbox in your mail admin.')
@@ -926,9 +930,17 @@ class PanMailMailbox(models.Model):
             self.sudo().message_post(
                 body=_('Sync stopped after %(count)s failed runs in a row: %(reason)s',
                        count=count, reason=reason),
-                partner_ids=self.owner_user_id.partner_id.ids,
+                partner_ids=(self.owner_user_id.partner_id
+                             | self._mailbox_managers().partner_id).ids,
                 subtype_xmlid='mail.mt_comment',
             )
+
+    def _mailbox_managers(self):
+        """The people who can fix a stopped mailbox: every internal user in
+        the Mailbox Manager group. Searched rather than read off the group,
+        whose user field is named differently across 18, 19 and 20."""
+        users = self.env['res.users'].sudo().search([('share', '=', False)])
+        return users.filtered(lambda u: u.has_group('pan_mail_pro.group_mail_mailbox_manager'))
 
     def _record_sync_success(self):
         """Back to active, counter cleared, and the heartbeat moved.
@@ -963,6 +975,7 @@ class PanMailMailbox(models.Model):
     # -------------------------------------------------------------------------
     sync_status = fields.Selection([
         ('not_checked', 'Not Checked'),
+        ('catching_up', 'Catching Up'),
         ('syncing', 'Syncing'),
         ('failing', 'Failing'),
         ('stopped', 'Stopped'),
@@ -982,6 +995,17 @@ class PanMailMailbox(models.Model):
     sync_value = fields.Char(string='Sync Summary', compute='_compute_runs_rows')
     sync_problem = fields.Char(compute='_compute_runs_rows')
     next_run = fields.Datetime(string='Next Run', compute='_compute_runs_rows')
+    # One line under the switch: where the sync stands, in words (canvas 06).
+    sync_phase_text = fields.Char(string='Sync Phase', compute='_compute_sync_phase')
+    # Stopped or off with a cursor: the way back offers Catch Up and Only New Mail.
+    can_resume = fields.Boolean(compute='_compute_sync_phase')
+    # The answer to "does this mailbox exist, and may its owner use it", said
+    # on the mailbox page the moment it is saved: a check, or the sentence
+    # that names the fix and where to make it.
+    access_verified = fields.Boolean(compute='_compute_access_feedback')
+    access_message = fields.Char(compute='_compute_access_feedback')
+    access_message_level = fields.Char(compute='_compute_access_feedback')
+    admin_console_url = fields.Char(compute='_compute_access_feedback')
 
     @api.depends('sync_enabled', 'sync_failure_count', 'health_status',
                  'last_check_date', 'access_checked_date')
@@ -998,8 +1022,28 @@ class PanMailMailbox(models.Model):
                 record.sync_status = 'not_checked'
             elif record.sync_failure_count or record._sync_is_stale():
                 record.sync_status = 'failing'
+            elif record._is_catching_up():
+                record.sync_status = 'catching_up'
             else:
                 record.sync_status = 'syncing'
+
+    def _last_incoming_run(self):
+        """The newest finished run that read this mailbox, or an empty one."""
+        self.ensure_one()
+        if not self.id:
+            return self.env['pan.mail.sync.run']
+        return self.env['pan.mail.sync.run'].sudo().search([
+            ('mailbox_id', '=', self.id), ('kind', '=', 'incoming'),
+            ('state', '!=', 'running')], limit=1)
+
+    def _is_catching_up(self):
+        """More mail is waiting than one run reads: the first sync from
+        Import From, or the way back after a stop. A run reads at most one
+        batch per folder, oldest first, so a full batch means the next run
+        has more of the same. Nothing is asked of the provider for it."""
+        from .pan_mail_fetcher import FETCH_BATCH_SIZE
+        run = self._last_incoming_run()
+        return bool(run) and run.state != 'failed' and run.read_count >= FETCH_BATCH_SIZE
 
     @api.depends('owner_user_id', 'provider', 'email', 'address_kind',
                  'access_ids.can_read', 'access_ids.account_id')
@@ -1068,6 +1112,113 @@ class PanMailMailbox(models.Model):
                 if record.sync_status in ('failing', 'stopped') else False
             record.next_run = cron.sudo().nextcall if cron and cron.sudo().active \
                 and record.sync_enabled else False
+
+    @api.depends('sync_status', 'sync_start_date', 'last_sync_date', 'sync_enabled')
+    def _compute_sync_phase(self):
+        cron = self.env.ref('pan_mail_pro.ir_cron_pan_mail_fetch_incoming_mail',
+                            raise_if_not_found=False)
+        for record in self:
+            status = record.sync_status
+            record.can_resume = status in ('stopped', 'off') and bool(record.last_sync_date)
+            if status == 'catching_up':
+                record.sync_phase_text = _(
+                    'Catching up: read up to %(upto)s, from %(start)s. Newer mail follows '
+                    'once this is done.',
+                    upto=record._short_date(record.last_sync_date),
+                    start=record._short_date(record.sync_start_date))
+            elif status in ('syncing', 'not_checked') and cron:
+                record.sync_phase_text = _('Live: checks for new mail %s.',
+                                           record._cadence(cron.sudo()))
+            elif status == 'off' and record.last_sync_date:
+                record.sync_phase_text = _('Off since mail of %s.',
+                                           record._short_date(record.last_sync_date))
+            else:
+                record.sync_phase_text = False
+
+    def _short_date(self, value):
+        if not value:
+            return ''
+        return fields.Datetime.context_timestamp(self, value).strftime('%d %b %Y')
+
+    @api.model
+    def _cadence(self, cron):
+        """How often the fetch cron runs, said the way people say it. Read
+        off the cron, so the sentence stays true if somebody changes it."""
+        number, unit = cron.interval_number, cron.interval_type
+        if number == 1:
+            return {'minutes': _('every minute'), 'hours': _('every hour'),
+                    'days': _('every day')}.get(unit, _('on a schedule'))
+        return {'minutes': _('every %s minutes'), 'hours': _('every %s hours'),
+                'days': _('every %s days')}.get(unit, _('on a schedule %s')) % number
+
+    @api.depends('state', 'provider', 'owner_user_id', 'address_kind', 'access_checked_date',
+                 'access_ids.can_read', 'access_ids.can_send', 'access_ids.error')
+    def _compute_access_feedback(self):
+        for record in self:
+            record.access_verified = False
+            record.access_message = False
+            record.access_message_level = False
+            record.admin_console_url = False
+            if not record.id or not record.provider or not record.email:
+                continue
+            client = record._get_client()
+            record.admin_console_url = client.admin_console_url or False
+            problem = record._access_problem()
+            if problem:
+                record.access_message_level = problem[0]
+                record.access_message = record._access_sentence()
+                continue
+            receiving = client.resolve_receiving_account(record)
+            own = self.env['pan.mail.mailbox.access'].for_pair(record, receiving)
+            record.access_verified = bool(own and own.can_read == 'yes')
+
+    def action_check_access(self):
+        """Check Again: ask the provider now, after a fix in its admin center."""
+        self.ensure_one()
+        self._check_manager()
+        self._verify_access()
+        return True
+
+    def action_resume_catch_up(self):
+        """Turn the sync back on where it stopped: everything since then comes in."""
+        self.ensure_one()
+        self.write({'sync_enabled': True})
+        self.message_post(body=_('Sync resumed by %s: catching up from where it stopped.',
+                                 self.env.user.name))
+        return True
+
+    def action_resume_from_now(self):
+        """Turn the sync back on from now: mail that arrived meanwhile stays in
+        the mailbox and out of Odoo."""
+        self.ensure_one()
+        now = fields.Datetime.now()
+        vals = {'last_sync_date': now}
+        if self.last_sent_sync_date:
+            vals['last_sent_sync_date'] = now
+        self._write_sync_state(vals)
+        self.write({'sync_enabled': True})
+        self.message_post(body=_('Sync resumed by %s: only mail from now on; mail that '
+                                 'arrived while it was off stays out of Odoo.',
+                                 self.env.user.name))
+        return True
+
+    @api.onchange('email', 'owner_user_id')
+    def _onchange_default_sync_level(self):
+        """A new team mailbox starts at Everyone, a personal one at Replies.
+
+        A team address exists for new conversations, and below Everyone its
+        routing would receive none (`routing_problem`). A person's own mailbox
+        starts where their privacy is safest. Proposed on the form only, and
+        only while nothing was saved: a level somebody chose is never moved.
+        Not before a notification mailbox exists, which every level above
+        Replies needs (`_check_notification_mailbox_for_sync`)."""
+        if self._origin.id:
+            return
+        team = self.mailbox_type == 'shared' and not self.is_notification_mailbox
+        if team and self.search_count([('is_notification_mailbox', '=', True)], limit=1):
+            self.sync_level = 'everyone'
+        elif not team:
+            self.sync_level = 'replies'
 
     @api.depends('alias_id', 'sync_level')
     def _compute_routing_problem(self):
@@ -1487,7 +1638,20 @@ class PanMailMailbox(models.Model):
                        if record.id not in has_row])
         if is_first:
             self._activate_smtp_takeover()
+        records._verify_on_save()
         return records
+
+    def _verify_on_save(self):
+        """Ask the provider about a mailbox the moment the form saves it, so
+        the page shows a check or the fix at once rather than an hour later.
+        Only from the mailbox form (its action sets the key): the cron, the
+        consent callback and the tests each decide when to ask for
+        themselves. `_verify_access` never raises."""
+        if not self.env.context.get('pan_mail_verify_on_save'):
+            return
+        for record in self:
+            if record.active and record.provider and record.email:
+                record._verify_access()
 
     @api.model
     def _activate_smtp_takeover(self):
@@ -1673,6 +1837,8 @@ class PanMailMailbox(models.Model):
                 if mailbox[name] and new_start < mailbox[name]
             }
             mailbox.write(moved)
+        if 'email' in vals or 'owner_user_id' in vals:
+            self._verify_on_save()
         return result
 
     @api.onchange('sync_level')

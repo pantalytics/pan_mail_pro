@@ -91,7 +91,8 @@ class TestSyncLevelSlider(MailProTestCase):
     def test_the_sync_level_page_draws_the_slider(self):
         """The Sync page has one Sync Level row; the slider and its grid are
         a page of their own (Rutger, 2026-11-26), the same widget as My
-        Preferences. The mailbox form has no level."""
+        Preferences. The mailbox form shows no level: it carries one hidden,
+        only so a new team mailbox can start at Everyone."""
         rows = self._field(
             self.env.ref('pan_mail_pro.view_pan_mail_mailbox_sync_form'), 'sync_level')
         self.assertTrue(rows)
@@ -100,8 +101,8 @@ class TestSyncLevelSlider(MailProTestCase):
         page = self._field(
             self.env.ref('pan_mail_pro.view_pan_mail_mailbox_sync_level_form'), 'sync_level')
         self.assertEqual({f.get('widget') for f in page}, {'mailpro_sync_level'})
-        self.assertFalse(self._field(
-            self.env.ref('pan_mail_pro.view_pan_mail_mailbox_form'), 'sync_level'))
+        self.assertEqual({f.get('invisible') for f in self._field(
+            self.env.ref('pan_mail_pro.view_pan_mail_mailbox_form'), 'sync_level')}, {'1'})
 
     def test_the_sync_level_row_opens_its_page(self):
         mailbox = self.env['pan.mail.mailbox'].create({

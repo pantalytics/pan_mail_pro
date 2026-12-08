@@ -86,3 +86,4 @@ from . import test_help_texts
 from . import test_upgrade_columns
 from . import test_sync_cursor
 from . import test_failed_reply
+from . import test_team_mailbox
