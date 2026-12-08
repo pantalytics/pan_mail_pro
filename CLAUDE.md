@@ -645,6 +645,25 @@ After every `/compact`, update the **Lessons Learned** section below with new in
 
 ## Lessons Learned
 
+### A trust question is not a feature (19.0.44.2.0)
+
+- **"How do we trust the sync before it goes on" got a Test Run**: a button,
+  a run kind, a model and a page, 354 lines, built and closed unmerged (#497).
+  The question was "what happens to a mail that comes in, and one I send".
+  A sentence per step on the page that already exists answers that; the ramp
+  of sync levels and the Mail Log are the proof. Before proposing a mechanism,
+  write down the user's question in their words and try the smallest screen
+  change first; state a proposal's size (files, lines, models) so a yes is
+  informed. Vault: `_meta/AI agents design the step before they build a feature`.
+- **Copy a reference product's principle, not its biggest part.** Connector
+  Pro has no Check button: its check runs by itself and a preview sits in the
+  row you configure.
+- **Check at Save, behind the form's context.** `_verify_access` asked the
+  provider only at sign-in, at Run Now and hourly, so a new team mailbox read
+  "nothing wrong" until the hour came round. The Mailboxes action now carries
+  `pan_mail_verify_on_save`; a create without it (the cron, the callback, the
+  suite's fixtures) asks nothing, which keeps every test off the network.
+
 ### A component green in the suite and blank on 20 (19.0.34.1.1)
 
 - **The seam has to be a check, or the next component steps off it.** The

@@ -2164,8 +2164,34 @@ a pass that raised still leaves its row, failed. The counts are written
 through the run on the context (`RUN_CTX`); linked is the routing log rows
 the pass wrote, left out is what was read and neither linked nor failed.
 `SYNC_FAILURE_LIMIT` failed runs in a row turn the switch off (Stopped) and
-post once in the chatter to the owner; Run Now that goes through, or the
+post once in the chatter to the owner and every Mailbox Manager, which mails
+them through the notification mailbox; Run Now that goes through, or the
 switch turned on again, resumes it.
+
+A mailbox has a life, said on the Sync page in one line under the switch
+(`sync_phase_text`, 19.0.44.2.0). **Catching Up** while more mail waits than
+one run reads: the last run read a full batch (`FETCH_BATCH_SIZE`), oldest
+first, so the first sync from Import From and the way back after a stop both
+show how far they got. **Live** otherwise, with how often it looks, read off
+the fetch cron ("every minute"): the sync polls, there are no webhooks, and
+the screen says so rather than implying live. Stopped or Off with a cursor
+offers the way back (`can_resume`): **Catch Up** turns the switch on where it
+stopped; **Only New Mail** moves the cursors to now first, so what arrived
+meanwhile stays in the mailbox. Both say in the chatter who chose which.
+
+A mailbox saved on its form is checked with the provider at once
+(`_verify_on_save`, set by the Mailboxes action's context, so the cron, the
+consent callback and every other create keep deciding when to ask). The page
+answers with a check on the Owner row (`access_verified`: the mailbox exists
+and its owner's sign-in reads it), or an alert with `_access_sentence`, a link
+to where the fix is made (`admin_console_url`, a constant on each provider's
+client: Exchange admin center, Google Admin, none for IMAP) and Check Again
+(`action_check_access`). That is the team mailbox flow: the address is named
+in Odoo first, created at the provider when the alert says so, and checked
+again. A new team mailbox starts at Everyone on the form (a team address
+exists for new conversations, and its routing receives nothing below that);
+a personal one at Replies. Proposed by an onchange, so a saved level is never
+moved.
 
 ### Correcting a match
 

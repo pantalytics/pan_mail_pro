@@ -175,6 +175,9 @@ class MicrosoftGraphClient(models.AbstractModel):
     # Azure answers "are these three fields the ones I issued?" on its own
     # token endpoint, with no user and no consent — see `test_credentials`.
     supports_credential_test = True
+    # Exchange admin center, Recipients > Mailboxes: where a shared mailbox is
+    # created and where Full Access and Send As are granted.
+    admin_console_url = 'https://admin.exchange.microsoft.com/#/mailboxes'
 
     # Odoo's folder roles -> Graph's well-known folder names. Graph accepts one
     # of these wherever it accepts a folder id, which is why a role needs no

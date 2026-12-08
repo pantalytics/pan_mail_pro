@@ -13,7 +13,7 @@
                 <field name="provider_type" string="Type" optional="show"/>
                 <!-- The same one word as the mailbox page's header. -->
                 <field name="sync_status" string="Status" widget="badge"
-                       decoration-success="sync_status == 'syncing'"
+                       decoration-success="sync_status in ('syncing', 'catching_up')"
                        decoration-danger="sync_status in ('failing', 'stopped')"
                        decoration-muted="sync_status in ('not_checked', 'off')"/>
                 <!-- Editable straight from the list: exactly one mailbox
@@ -51,7 +51,7 @@
             <form string="Mailbox" class="o_mailpro_mailbox_form">
                 <header>
                     <field name="sync_status" widget="badge" class="ms-auto o_mailpro_mailbox_status"
-                           decoration-success="sync_status == 'syncing'"
+                           decoration-success="sync_status in ('syncing', 'catching_up')"
                            decoration-danger="sync_status in ('failing', 'stopped')"
                            decoration-muted="sync_status in ('not_checked', 'off')"/>
                 </header>
@@ -74,6 +74,29 @@
                             <field name="email" placeholder="support@company.com"/>
                         </h1>
                     </div>
+                    <!-- Checked at Save (`_verify_on_save`): the mailbox
+                         exists and its owner may read it, or the sentence
+                         that names the fix and where to make it. -->
+                    <field name="sync_level" invisible="1"/>
+                    <field name="access_message_level" invisible="1"/>
+                    <div class="alert alert-danger o_mailpro_access_alert d-flex flex-wrap align-items-center gap-2"
+                         role="alert" invisible="not access_message or access_message_level != 'error'">
+                        <field name="access_message" readonly="1" nolabel="1" class="flex-grow-1"/>
+                        <field name="admin_console_url" widget="url" readonly="1" nolabel="1"
+                               text="Open admin center" class="w-auto"
+                               invisible="not admin_console_url"/>
+                        <button name="action_check_access" type="object" string="Check Again"
+                                class="btn-secondary btn-sm text-nowrap"/>
+                    </div>
+                    <div class="alert alert-warning o_mailpro_access_alert d-flex flex-wrap align-items-center gap-2"
+                         role="alert" invisible="not access_message or access_message_level == 'error'">
+                        <field name="access_message" readonly="1" nolabel="1" class="flex-grow-1"/>
+                        <field name="admin_console_url" widget="url" readonly="1" nolabel="1"
+                               text="Open admin center" class="w-auto"
+                               invisible="not admin_console_url"/>
+                        <button name="action_check_access" type="object" string="Check Again"
+                                class="btn-secondary btn-sm text-nowrap"/>
+                    </div>
 
                     <group class="o_mailpro_mailbox_rows">
                         <!-- Read, not asked: see _compute_provider_type. -->
@@ -94,6 +117,12 @@
                             <field name="sign_in_problem" readonly="1" nolabel="1"
                                    class="w-auto text-danger small o_mailpro_row_problem"
                                    invisible="not sign_in_problem"/>
+                            <field name="access_verified" invisible="1"/>
+                            <span class="text-success small text-nowrap o_mailpro_row_verified"
+                                  invisible="not access_verified or sign_in_problem"
+                                  title="The mailbox exists and its owner can read it">
+                                <i class="fa fa-check" aria-hidden="true"/> Verified
+                            </span>
                             <field name="can_sign_in" invisible="1"/>
                             <button name="action_sign_in" type="object"
                                     string="Sign In" class="btn-secondary btn-sm text-nowrap"
@@ -204,9 +233,25 @@
                             <field class="w-auto" name="sync_enabled" widget="boolean_toggle" nolabel="1"
                                   />
                             <field class="w-auto" name="sync_status" widget="badge" nolabel="1" 
-                                   decoration-success="sync_status == 'syncing'"
+                                   decoration-success="sync_status in ('syncing', 'catching_up')"
                                    decoration-danger="sync_status in ('failing', 'stopped')"
                                    decoration-muted="sync_status in ('not_checked', 'off')"/>
+                        </div>
+                        <!-- Where it stands, in words: catching up from
+                             Import From, or live and how often it looks. -->
+                        <div class="text-muted small o_mailpro_sync_phase" colspan="2"
+                             invisible="not sync_phase_text">
+                            <field name="sync_phase_text" readonly="1" nolabel="1"/>
+                        </div>
+                        <!-- The way back after a stop or a pause: everything
+                             since then, or only what arrives from now. -->
+                        <field name="can_resume" invisible="1"/>
+                        <div class="d-flex flex-wrap gap-2 o_mailpro_sync_resume" colspan="2"
+                             invisible="not can_resume">
+                            <button name="action_resume_catch_up" type="object" string="Catch Up"
+                                    class="btn-primary btn-sm"/>
+                            <button name="action_resume_from_now" type="object" string="Only New Mail"
+                                    class="btn-secondary btn-sm"/>
                         </div>
                     </group>
                     <group string="Runs">
@@ -240,6 +285,8 @@
         <field name="name">Mailboxes</field>
         <field name="res_model">pan.mail.mailbox</field>
         <field name="view_mode">list,form</field>
+        <!-- A mailbox saved on its form is checked with the provider at once. -->
+        <field name="context">{'pan_mail_verify_on_save': True}</field>
         <field name="help" type="html">
             <p>No mailboxes yet</p>
             <p>Add one with New.</p>
