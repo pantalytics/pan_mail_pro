@@ -4676,18 +4676,21 @@ class Checks:
             if 'Last synced' in text:
                 self.fail('the form still labels the fetch cursor "Last synced"')
 
+            # Routing is a row of the mailbox page, whatever the level.
+            if 'Routing' not in text or self.visible(
+                    '.o_form_view .o_mailpro_row_routing .o_field_widget[name="alias_id"]') is False:
+                self.fail('the mailbox page has no Routing row to pick a team')
+
             # The Sync page: the same record, settings, the switch and runs.
             self.page.click('.o_form_view button[name="action_open_sync"]')
             self.page.wait_for_selector('.o_form_view.o_mailpro_mailbox_sync', timeout=30000)
             self.page.wait_for_timeout(1000)
             self.shot('mailbox-sync-page.png')
             sync_text = self.page.inner_text('.o_form_view')
-            for word in ('Sync Level', 'Routing', 'Import From', 'Last Run', 'Next Run',
+            for word in ('Sync Level', 'Import From', 'Last Run', 'Next Run',
                          'Run Now', 'Mail Log'):
                 if word not in sync_text:
                     self.fail(f'the Sync page has no "{word}"')
-            if 'Replies follow their conversation' not in sync_text:
-                self.fail('the Sync page does not say where replies go')
             crumbs = self.page.inner_text('.o_breadcrumb') if self.page.query_selector('.o_breadcrumb') else ''
             if 'Sync' not in crumbs:
                 self.fail(f'the Sync page is not a level of its own in the breadcrumb: {crumbs!r}')
@@ -5681,13 +5684,13 @@ class Checks:
             page.click('.o_form_button_save')
             page.wait_for_timeout(1500)
             self.error_free('saving the sync level')
-            # Back on the Sync page, the widest level offers a team.
+            # Back on the mailbox page, Routing picks a team at any level.
             page.click('.o_breadcrumb .breadcrumb-item:has-text("Sync") a, '
                        '.o_breadcrumb a:text-is("Sync")')
             page.wait_for_selector('.o_form_view button[name="action_open_sync_level"]',
                                    timeout=30000)
-            if self.visible('.o_form_view .o_field_widget[name="alias_id"]') is False:
-                self.fail('the widest level offers no team to route to')
+            if self.visible('.o_form_view .o_field_widget[name="alias_id"]') is not False:
+                self.fail('the Sync page still carries Routing; it is a row of the mailbox')
             self.shot('mailbox-sync-routing.png')
             level = self.call('pan.mail.mailbox', 'read', [mailbox],
                               fields=['sync_level'])[0]['sync_level']

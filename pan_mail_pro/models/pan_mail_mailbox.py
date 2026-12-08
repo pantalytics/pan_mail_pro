@@ -564,8 +564,16 @@ class PanMailMailbox(models.Model):
         string='Routing',
         tracking=True,
         domain="[('alias_name', '!=', False)]",
-        help='Select the team where emails should be routed. Teams configure their alias in their own settings (e.g., Sales Team → Alias).'
+        help="Where a new conversation in this mailbox lands: the alias of a "
+             "team, a Documents folder or a journal, as Odoo's own mail "
+             "gateway would route it. Empty: the sender's contact. Replies "
+             "always follow their conversation."
     )
+    # The Routing row's red word: an alias only routes a *new*
+    # conversation, and below `contacts` none comes in. Said on the row
+    # rather than refused, so picking the alias first and the level second
+    # stays possible.
+    routing_problem = fields.Char(compute='_compute_routing_problem')
     state = fields.Selection([
         ('draft', 'Not Configured'),
         ('active', 'Active'),
@@ -1060,6 +1068,12 @@ class PanMailMailbox(models.Model):
                 if record.sync_status in ('failing', 'stopped') else False
             record.next_run = cron.sudo().nextcall if cron and cron.sudo().active \
                 and record.sync_enabled else False
+
+    @api.depends('alias_id', 'sync_level')
+    def _compute_routing_problem(self):
+        for record in self:
+            record.routing_problem = _('Only replies come in at this sync level') \
+                if record.alias_id and not record._syncs_new_conversations() else False
 
     @api.depends('email')
     @api.depends_context('pan_mail_sync_page')
