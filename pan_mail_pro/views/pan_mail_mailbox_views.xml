@@ -79,23 +79,23 @@
                          that names the fix and where to make it. -->
                     <field name="sync_level" invisible="1"/>
                     <field name="access_message_level" invisible="1"/>
-                    <div class="alert alert-danger o_mailpro_access_alert d-flex flex-wrap align-items-center gap-2"
-                         role="alert" invisible="not access_message or access_message_level != 'error'">
-                        <field name="access_message" readonly="1" nolabel="1" class="flex-grow-1"/>
+                    <div class="alert alert-danger o_mailpro_access_alert" role="alert"
+                         invisible="not access_message or access_message_level != 'error'">
+                        <field name="access_message" readonly="1" nolabel="1"/>
                         <field name="admin_console_url" widget="url" readonly="1" nolabel="1"
-                               text="Open admin center" class="w-auto"
+                               text="Open Admin Center" class="d-block"
                                invisible="not admin_console_url"/>
                         <button name="action_check_access" type="object" string="Check Again"
-                                class="btn-secondary btn-sm text-nowrap"/>
+                                class="btn-secondary btn-sm mt-2"/>
                     </div>
-                    <div class="alert alert-warning o_mailpro_access_alert d-flex flex-wrap align-items-center gap-2"
-                         role="alert" invisible="not access_message or access_message_level == 'error'">
-                        <field name="access_message" readonly="1" nolabel="1" class="flex-grow-1"/>
+                    <div class="alert alert-warning o_mailpro_access_alert" role="alert"
+                         invisible="not access_message or access_message_level == 'error'">
+                        <field name="access_message" readonly="1" nolabel="1"/>
                         <field name="admin_console_url" widget="url" readonly="1" nolabel="1"
-                               text="Open admin center" class="w-auto"
+                               text="Open Admin Center" class="d-block"
                                invisible="not admin_console_url"/>
                         <button name="action_check_access" type="object" string="Check Again"
-                                class="btn-secondary btn-sm text-nowrap"/>
+                                class="btn-secondary btn-sm mt-2"/>
                     </div>
 
                     <group class="o_mailpro_mailbox_rows">
@@ -117,12 +117,9 @@
                             <field name="sign_in_problem" readonly="1" nolabel="1"
                                    class="w-auto text-danger small o_mailpro_row_problem"
                                    invisible="not sign_in_problem"/>
-                            <field name="access_verified" invisible="1"/>
-                            <span class="text-success small text-nowrap o_mailpro_row_verified"
-                                  invisible="not access_verified or sign_in_problem"
-                                  title="The mailbox exists and its owner can read it">
-                                <i class="fa fa-check" aria-hidden="true"/> Verified
-                            </span>
+                            <field name="access_state" widget="badge" nolabel="1" class="w-auto"
+                                   decoration-success="access_state == 'verified'"
+                                   invisible="not access_state or sign_in_problem"/>
                             <field name="can_sign_in" invisible="1"/>
                             <button name="action_sign_in" type="object"
                                     string="Sign In" class="btn-secondary btn-sm text-nowrap"
@@ -214,6 +211,15 @@
         <field name="priority">100</field>
         <field name="arch" type="xml">
             <form string="Sync" class="o_mailpro_mailbox_sync" create="false" delete="false">
+                <header>
+                    <!-- The way back after a stop or a pause: everything
+                         since then, or only what arrives from now. -->
+                    <field name="can_resume" invisible="1"/>
+                    <button name="action_resume_catch_up" type="object" string="Catch Up"
+                            class="btn-primary" invisible="not can_resume"/>
+                    <button name="action_resume_from_now" type="object" string="Skip Missed Mail"
+                            class="btn-secondary" invisible="not can_resume"/>
+                </header>
                 <sheet>
                     <group string="Settings" class="o_mailpro_sync_settings">
                         <!-- One row with the level; the slider and its grid
@@ -242,16 +248,6 @@
                         <div class="text-muted small o_mailpro_sync_phase" colspan="2"
                              invisible="not sync_phase_text">
                             <field name="sync_phase_text" readonly="1" nolabel="1"/>
-                        </div>
-                        <!-- The way back after a stop or a pause: everything
-                             since then, or only what arrives from now. -->
-                        <field name="can_resume" invisible="1"/>
-                        <div class="d-flex flex-wrap gap-2 o_mailpro_sync_resume" colspan="2"
-                             invisible="not can_resume">
-                            <button name="action_resume_catch_up" type="object" string="Catch Up"
-                                    class="btn-primary btn-sm"/>
-                            <button name="action_resume_from_now" type="object" string="Only New Mail"
-                                    class="btn-secondary btn-sm"/>
                         </div>
                     </group>
                     <group string="Runs">

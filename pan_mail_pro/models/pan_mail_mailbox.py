@@ -727,8 +727,8 @@ class PanMailMailbox(models.Model):
 
         if self.address_kind in ('none', 'resource', 'alias'):
             fallback = {
-                'none': _('There is no mailbox at %s: the address is a group, a '
-                          'distribution list, or does not exist.'),
+                'none': _('There is no mailbox at %s. It is a group or a list, or '
+                          'it does not exist.'),
                 'resource': _('%s is a room or equipment mailbox, not an address '
                               'mail is sent from.'),
                 'alias': _('%s is an alias on another mailbox, not a mailbox of its own.'),
@@ -779,7 +779,7 @@ class PanMailMailbox(models.Model):
         if self.address_kind == 'none':
             # The usual case while adding a team mailbox: the address is
             # planned in Odoo before it exists at the provider.
-            return _('Create it in your mail admin first, then Check Again.')
+            return _('Create it in your mail admin, then Check Again.')
         if self.address_kind in ('resource', 'alias'):
             return _('Use the address of a real mailbox.')
         if any(row.can_read == 'no' for row in rows):
@@ -997,12 +997,16 @@ class PanMailMailbox(models.Model):
     next_run = fields.Datetime(string='Next Run', compute='_compute_runs_rows')
     # One line under the switch: where the sync stands, in words (canvas 06).
     sync_phase_text = fields.Char(string='Sync Phase', compute='_compute_sync_phase')
-    # Stopped or off with a cursor: the way back offers Catch Up and Only New Mail.
+    # Stopped or off with a cursor: the way back offers Catch Up and Skip Missed Mail.
     can_resume = fields.Boolean(compute='_compute_sync_phase')
     # The answer to "does this mailbox exist, and may its owner use it", said
     # on the mailbox page the moment it is saved: a check, or the sentence
     # that names the fix and where to make it.
     access_verified = fields.Boolean(compute='_compute_access_feedback')
+    # The same answer as a status word, so the Owner row shows Odoo's own
+    # badge rather than a hand-made check.
+    access_state = fields.Selection([('verified', 'Verified')], string='Access',
+                                    compute='_compute_access_feedback')
     access_message = fields.Char(compute='_compute_access_feedback')
     access_message_level = fields.Char(compute='_compute_access_feedback')
     admin_console_url = fields.Char(compute='_compute_access_feedback')
@@ -1122,15 +1126,14 @@ class PanMailMailbox(models.Model):
             record.can_resume = status in ('stopped', 'off') and bool(record.last_sync_date)
             if status == 'catching_up':
                 record.sync_phase_text = _(
-                    'Catching up: read up to %(upto)s, from %(start)s. Newer mail follows '
-                    'once this is done.',
+                    'Catching up from %(start)s, read up to %(upto)s. New mail follows.',
                     upto=record._short_date(record.last_sync_date),
                     start=record._short_date(record.sync_start_date))
             elif status in ('syncing', 'not_checked') and cron:
-                record.sync_phase_text = _('Live: checks for new mail %s.',
+                record.sync_phase_text = _('Checks for new mail %s.',
                                            record._cadence(cron.sudo()))
             elif status == 'off' and record.last_sync_date:
-                record.sync_phase_text = _('Off since mail of %s.',
+                record.sync_phase_text = _('Read up to %s.',
                                            record._short_date(record.last_sync_date))
             else:
                 record.sync_phase_text = False
@@ -1138,7 +1141,9 @@ class PanMailMailbox(models.Model):
     def _short_date(self, value):
         if not value:
             return ''
-        return fields.Datetime.context_timestamp(self, value).strftime('%d %b %Y')
+        # "2 Oct 2026", the way people read a date (brand: Product UI).
+        local = fields.Datetime.context_timestamp(self, value)
+        return '%s %s' % (local.day, local.strftime('%b %Y'))
 
     @api.model
     def _cadence(self, cron):
@@ -1156,6 +1161,7 @@ class PanMailMailbox(models.Model):
     def _compute_access_feedback(self):
         for record in self:
             record.access_verified = False
+            record.access_state = False
             record.access_message = False
             record.access_message_level = False
             record.admin_console_url = False
@@ -1171,6 +1177,7 @@ class PanMailMailbox(models.Model):
             receiving = client.resolve_receiving_account(record)
             own = self.env['pan.mail.mailbox.access'].for_pair(record, receiving)
             record.access_verified = bool(own and own.can_read == 'yes')
+            record.access_state = 'verified' if record.access_verified else False
 
     def action_check_access(self):
         """Check Again: ask the provider now, after a fix in its admin center."""

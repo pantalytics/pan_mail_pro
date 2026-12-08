@@ -5,7 +5,7 @@ The mailbox is checked with the provider when its form saves it: a check
 when it exists and its owner may read it, the fix and where to make it when
 not. The sync says where it stands (catching up, or live and how often it
 looks), a stop reaches the people who can fix it, and the way back is
-Catch Up or Only New Mail. docs/plans/onboarding-flow.md, "A mailbox per
+Catch Up or Skip Missed Mail. docs/plans/onboarding-flow.md, "A mailbox per
 team".
 """
 from datetime import timedelta
@@ -46,6 +46,7 @@ class TestTeamMailbox(MailProTestCase):
         mailbox, probe = self._add(self._answer())
         probe.assert_called_once()
         self.assertTrue(mailbox.access_verified)
+        self.assertEqual(mailbox.access_state, 'verified')
         self.assertFalse(mailbox.access_message)
 
     def test_a_missing_mailbox_says_where_to_create_it(self):
@@ -53,7 +54,7 @@ class TestTeamMailbox(MailProTestCase):
         self.assertFalse(mailbox.access_verified)
         self.assertEqual(mailbox.access_message_level, 'error')
         self.assertIn('no mailbox at facturen@company.test', mailbox.access_message)
-        self.assertIn('Create it in your mail admin first, then Check Again.',
+        self.assertIn('Create it in your mail admin, then Check Again.',
                       mailbox.access_message)
         self.assertEqual(mailbox.admin_console_url,
                          'https://admin.exchange.microsoft.com/#/mailboxes')
@@ -142,14 +143,14 @@ class TestTeamMailbox(MailProTestCase):
         self._run(FETCH_BATCH_SIZE)
         status, text = self._status(mailbox)
         self.assertEqual(status, 'catching_up')
-        self.assertTrue(text.startswith('Catching up: read up to '))
+        self.assertTrue(text.startswith('Catching up from '))
 
     def test_a_short_batch_is_live_and_says_how_often(self):
         mailbox = self._healthy()
         self._run(3)
         status, text = self._status(mailbox)
         self.assertEqual(status, 'syncing')
-        self.assertEqual(text, 'Live: checks for new mail every minute.')
+        self.assertEqual(text, 'Checks for new mail every minute.')
 
     # ------------------------------------------------- the stop, the way back
 

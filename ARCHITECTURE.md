@@ -2176,17 +2176,20 @@ show how far they got. **Live** otherwise, with how often it looks, read off
 the fetch cron ("every minute"): the sync polls, there are no webhooks, and
 the screen says so rather than implying live. Stopped or Off with a cursor
 offers the way back (`can_resume`): **Catch Up** turns the switch on where it
-stopped; **Only New Mail** moves the cursors to now first, so what arrived
+stopped; **Skip Missed Mail** moves the cursors to now first, so what arrived
 meanwhile stays in the mailbox. Both say in the chatter who chose which.
 
 A mailbox saved on its form is checked with the provider at once
 (`_verify_on_save`, set by the Mailboxes action's context, so the cron, the
 consent callback and every other create keep deciding when to ask). The page
-answers with a check on the Owner row (`access_verified`: the mailbox exists
-and its owner's sign-in reads it), or an alert with `_access_sentence`, a link
-to where the fix is made (`admin_console_url`, a constant on each provider's
-client: Exchange admin center, Google Admin, none for IMAP) and Check Again
-(`action_check_access`). That is the team mailbox flow: the address is named
+answers with a Verified badge on the Owner row (`access_state`: the mailbox
+exists and its owner's sign-in reads it), or an alert with `_access_sentence`
+and a link to where the fix is made (`admin_console_url`, a constant on each
+provider's client: Exchange admin center, Google Admin, none for IMAP). The
+alert carries Check Again (`action_check_access`); the mailbox form keeps no
+header buttons. Catch Up (filled) and Skip Missed Mail sit in the Sync page's
+header after a stop. Brand rule:
+Odoo's own badge, alert and header, Title Case labels, no hand-made controls. That is the team mailbox flow: the address is named
 in Odoo first, created at the provider when the alert says so, and checked
 again. A new team mailbox starts at Everyone on the form (a team address
 exists for new conversations, and its routing receives nothing below that);
