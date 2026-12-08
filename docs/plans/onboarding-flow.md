@@ -124,7 +124,7 @@ at Save with a check or the fix, and the Sync page says where the sync stands.
    no webhooks: a public endpoint, Graph subscriptions that expire every few
    days and Google Pub/Sub buy about a minute); Stopped after repeated
    failures, mailed to the owner and the Mailbox Managers; back with Catch Up
-   or Only New Mail.
+   or Skip Missed Mail.
 
 Trust comes from the ramp, not a simulation: the alert at Save, the Mail Log
 on the first day, the level raised when it reads right. A dry run was built
