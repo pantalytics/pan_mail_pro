@@ -1453,6 +1453,38 @@ ever waiting for Odoo: every sent item is either mail Odoo itself sent (dropped
 by the loop guard) or a copy of correspondence Odoo was never part of. The Inbox
 holds replies, which are.
 
+### What each level needs from the provider (#512)
+
+The ladder reads at most two folders, and only two rungs change what is read:
+`both` adds the Sent folder (`_folders_to_sync`), and `contacts` / `everyone`
+change what `_gate_wanted` lets in from an Inbox that is read at every level.
+So the provider's side of the ladder has two steps, not four. The sync is
+read-only on every provider: Graph and Gmail list and GET, IMAP selects
+read-only and fetches `BODY.PEEK`; the read state is mirrored into Odoo, never
+written back by the sync. The calls and their answers are in
+`docs/research/provider-probes.md` (*What each sync level reads*).
+
+| `sync_level` | Mail Pro reads | Microsoft 365 | Google Workspace | IMAP/SMTP |
+|---|---|---|---|---|
+| `replies` | Inbox since the cursor: list, then headers, body and attachments of each mail the ladder has not refused | the default grant (`Mail.ReadWrite`, `Mail.ReadWrite.Shared` for a mailbox not the sign-in's own). On a shared mailbox, **Full Access** for the owner's sign-in; without it rung 2 says 403 and nothing is read, so replies never arrive | `gmail.modify`, signed in **as the address**: a token reads `users/me` only, so a shared address is its own account (`_service_account`); Gmail delegation does not help | the login may `SELECT INBOX` |
+| `both` | + the Sent folder, same calls, its own cursor | the same grant on the same mailbox's Sent Items. A person replying in Outlook *as* a shared mailbox leaves the copy in the shared mailbox's Sent Items only when Exchange is told to (`MessageCopyForSentAsEnabled`); otherwise it sits in the person's own Sent Items and the rung reads nothing | the same: the `SENT` label of that account | the login may `SELECT` the folder flagged `\Sent` (RFC 6154), else the admin's override, else `Sent` |
+| `contacts` | nothing more from the provider; `_gate_wanted` also lets in a new conversation from a contact Odoo has | as `both` | as `both` | as `both` |
+| `everyone` | nothing more from the provider; the sender becomes a contact in Odoo | as `both` | as `both` | as `both` |
+
+Three requirements sit beside the table, not in it. Every level above `replies`
+needs a notification mailbox (`_check_notification_mailbox_for_sync`) and, on a
+Microsoft shared mailbox, an owner whose sign-in reads it
+(`_check_owner_required`). **Send As** is never a sync requirement: the sync
+sends nothing, and a reply from Odoo needs Send As at every level alike. And
+none of the four needs a scope the sending grant lacks; `MailboxSettings.Read`
+and `User.ReadBasic.All` only explain a refusal (rungs 3 and 4).
+
+What `pan.mail.mailbox.access` can check today: `can_read` is rung 2 on the
+Inbox, which covers `replies`, `contacts` and `everyone`. `both` also needs the
+Sent folder, and no probe reads it yet: a Full Access grant covers both folders
+on Microsoft and the account's own labels on Gmail, so the gap is real only on
+IMAP, where a server may refuse one folder and not the other.
+
 `mailbox._syncs_more_than_replies()` is the question the health status, the
 credentials check and the constraints ask: did somebody climb above the bottom
 rung? A Microsoft shared mailbox that only sends has no credentials of its own,

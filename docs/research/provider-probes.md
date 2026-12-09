@@ -172,6 +172,120 @@ mailbox sends only with the account whose address it is
 | can read | `SELECT INBOX` read-only | `OK`, or an `IMAP4.error` | observed (GreenMail in CI, `test_connection`) |
 | can send | `MAIL FROM:<address>` then `RSET` | `250` proves nothing; `5xx` is a refusal with the server's own line | GreenMail: `250` to any address (observed in CI). Exchange Online SMTP AUTH: `550 5.7.60 SMTP; Client does not have permissions to send as this sender` on a `MAIL FROM` the login may not use -- documented in Exchange's NDR codes, unverified from this module |
 
+## Listing the mailboxes that exist (#510)
+
+The question: can the notification mailbox, and any team mailbox, be picked
+from a list of what exists at the provider instead of typed? Qubic CNC typed
+`notifications@qubiccnc.com`, which did not exist. Researched 9 Dec 2026
+against learn.microsoft.com and developers.google.com.
+
+### Microsoft 365
+
+Verbatim, from Graph's shared-mailbox page (quoted under *Sending* above):
+"It's not currently possible to use Microsoft Graph to query which mailboxes
+the authenticated user has permissions for." So no call lists "the mailboxes I
+have Full Access to", with any scope. Automapping (the shared mailboxes
+Outlook shows by itself) is an Exchange setting on the user's mailbox and has
+no Graph surface.
+
+| Call | Scope | What it lists | Status |
+|------|-------|---------------|--------|
+| (the sending grant: `Mail.ReadWrite`, `Mail.ReadWrite.Shared`, `Mail.Send`, `Mail.Send.Shared`, `User.Read`) | none new | nothing: no endpoint in it enumerates other mailboxes. It can only *test* an address, which rung 2 already does | documented (user-list permissions; the quote above) |
+| `GET /users?$select=displayName,mail,userPrincipalName` | `User.ReadBasic.All` (least), no admin consent | every user object in the tenant, and a shared mailbox **is** a user object (sign-in blocked). Basic profile only: `displayName`, `givenName`, `id`, `mail`, `photo`, `securityIdentifier`, `surname`, `userPrincipalName`. Groups and distribution lists are not users, so they are not in it | documented (user-list; permissions-reference: "This basic profile includes only the following properties"; create-a-shared-mailbox: "every new shared mailbox has sign-in blocked") |
+| the same, telling a shared mailbox from a person | `accountEnabled` needs `User.Read.All` (admin consent) plus `User.EnableDisableAccount.All` | not available under the basic scope | documented (user-list, *Permissions for specific scenarios*) |
+| `GET /users/{address}/mailboxSettings/userPurpose` per candidate | `MailboxSettings.Read` | `shared` / `user` / room; on another person's mailbox only where the sign-in has Full Access, which is the set that matters for the notification mailbox | the scope: documented. The 403 without Full Access: **unverified** (rung 3's last row) |
+| `GET /me/people` | `People.Read`, no admin consent | the people (and groups) the sign-in corresponds with, ranked by relevance; a shared address appears only if mail went to or from it. The People API "is in maintenance mode" | documented (user-list-people). A new scope for a list that is a guess: not worth it |
+| `GET /beta/me/findRooms` | `User.Read` | rooms only (up to 100), beta | documented (user-findrooms). Not mailboxes we want |
+| recipients of the sign-in's own recent mail (`/me/messages?$select=toRecipients,ccRecipients,from`) at an internal domain, each then tested with rung 2 | the sending grant | candidates from the admin's own correspondence, filtered to what the sign-in can read | the calls are documented; as a picker it is the module's idea, **unverified** on a tenant, and it reads the admin's own mail to build a list |
+
+**The scope is already asked for on the default app.** `graph_client.py`
+requests `INSPECT_SCOPES` (`MailboxSettings.Read`, `User.ReadBasic.All`)
+whenever the registration is the Pantalytics app (`public_client`), and on an
+own registration only behind `pan_mail_pro.graph_inspect_scopes`. So the
+picker costs no new scope where the database signs in through the Pantalytics
+app, and a sign-in whose `granted_scopes` lacks `User.ReadBasic.All` (an own
+registration, or a grant from before the scope was asked) falls back to the
+typed address.
+
+**Recommendation.** One list, in three layers, the first two with no call:
+
+1. addresses Odoo already knows: the connected accounts' addresses and the
+   internal users' emails at the internal domains;
+2. where `account.has_scope('User.ReadBasic.All')`: `GET /users` with
+   `$select=displayName,mail,userPrincipalName`, `$top=999`, paged, kept to
+   `mail` at an internal domain (filtered in Python: `endswith` on `mail`
+   needs the advanced-query header, and whether the basic scope accepts that
+   is **unverified**);
+3. always: a typed address, as today.
+
+Whichever row is picked, the save runs the existing access check
+(`pan_mail_verify_on_save`): rung 2 says whether the owner's sign-in can read
+it, rung 3 whether it is shared. Probing every candidate up front is one call
+per user per open; probing the picked one is one. The list shows people and
+shared mailboxes together, and says so, rather than guessing which is which.
+
+### Google Workspace
+
+| Call | Scope | What it lists | Status |
+|------|-------|---------------|--------|
+| `users/me/settings/sendAs` | `gmail.modify` (held) | the sign-in's primary, its aliases and any "send mail as" address. Each entry is an address *this* account may send as; it is not a mailbox Mail Pro can read, because a token reads `users/me` only | documented (sendAs.list scopes, see above) |
+| Admin SDK `users.list`, `customer=my_customer`, `viewType=domain_public` | `admin.directory.user.readonly`: **new** (Google: sensitive) | every user of the domain, for a non-admin too, "Contact sharing must be enabled for the domain". No field says shared inbox | documented (manage-users, *Retrieve users as a non-administrator*; users.list) |
+| `groups.list` (a Google Group as a collaborative inbox) | `admin.directory.group.readonly`: new | groups; a group has no Gmail mailbox, the API cannot read or send from it | the scope: documented; non-admin access: **unverified** |
+| `users.settings.delegates` | service account with domain-wide delegation only | delegates | documented (quoted above) |
+
+**Recommendation.** No directory call. A Gmail mailbox reads and sends with
+the account whose address it is (`resolve_receiving_account`), so the only
+addresses that can serve are accounts somebody signed in as. The picker lists
+the connected Google accounts in Odoo, plus the signing-in user's `sendAs`
+entries marked "needs its own sign-in" when they are not a primary: choosing
+one starts the consent round for that address. No new scope.
+
+### IMAP/SMTP
+
+Nothing to list: the protocol knows the login and its folders, not other
+mailboxes. The picker is the typed address; the access check (SELECT, the
+SMTP envelope) is what verifies it.
+
+### Create new
+
+Creating a mailbox through an API is out of scope (Graph cannot; Exchange
+needs `Exchange.ManageAsApp` and an admin role), so "Create new" is a link.
+
+| Provider | Link | Who | Status |
+|----------|------|-----|--------|
+| Microsoft 365, shared mailbox | `https://go.microsoft.com/fwlink/p/?linkid=2066847` (Teams & groups > Shared mailboxes > + Add a shared mailbox), which redirected to `https://admin.cloud.microsoft/?#/SharedMailbox` on 9 Dec 2026. Link the fwlink, not the target: Microsoft moved the admin center from admin.microsoft.com once already | Exchange admin role. No licence needed below 50 GB. Then grant the owner **Full Access** and each sender **Send As** (EAC, Recipients > Mailboxes > Manage mailbox delegation): "Both permissions are required for successful shared mailbox operation" | documented (create-a-shared-mailbox); the redirect target observed |
+| Microsoft 365, a user mailbox | `https://go.microsoft.com/fwlink/p/?linkid=834822` (Users > Active users), redirected to `https://admin.cloud.microsoft/?#/users` | user administrator; a licence | documented; redirect observed |
+| Google Workspace, an account for the address | `https://admin.google.com/ac/users` (Directory > Users > Add new user) | super admin or user management admin; a licence. Someone then signs in to Mail Pro as that address | the path: documented in Google's admin help; the URL: **unverified** (needs a signed-in admin) |
+| IMAP/SMTP | none: the hoster's own panel | | by construction |
+
+## What each sync level reads (#512)
+
+The code, not the labels: `_folders_to_sync` and `_gate_wanted` in
+`pan_mail_fetcher.py`, the three rung questions on `pan.mail.mailbox`. The
+table per level is in ARCHITECTURE §3 (*What each level needs from the
+provider*); this is the evidence per call.
+
+| Level | Folders read | Calls | Status |
+|-------|--------------|-------|--------|
+| every level | Inbox | Graph `GET /users/{address}/mailFolders/inbox/messages` (`$select` incl. `isRead`), then `GET /users/{address}/messages/{id}` and its `/attachments`; Gmail `users/me/messages` list and `get` (`format=full`); IMAP `SELECT INBOX` read-only, `UID FETCH ... BODY.PEEK[]` | observed (the sync, every customer); read-only by construction: no PATCH, `modify` or `STORE` on the sync path |
+| `both`, `contacts`, `everyone` | + Sent | the same calls on Graph's `sentitems`, Gmail's `SENT` label, the IMAP folder flagged `\Sent` (else the override, else `Sent`) | observed (Graph, Gmail); IMAP's fallback observed on GreenMail |
+| `contacts`, `everyone` | no change | `_gate_wanted` admits a new conversation; `everyone` also from a sender with no contact | by construction |
+
+What the provider has to allow, per case:
+
+| Case | Needs | Status |
+|------|-------|--------|
+| Microsoft, the sign-in's own mailbox | the sending grant | observed |
+| Microsoft, shared mailbox | the owner's sign-in has **Full Access** (rung 2 is the probe); `Mail.ReadWrite.Shared` in the grant | documented (outlook-share-messages-folders), observed (Juffermans `facturen@`) |
+| Microsoft, shared mailbox at `both` | Full Access covers Sent Items. What lands there is Exchange's choice: a reply a person sends *as* the shared mailbox from Outlook is copied to its Sent Items only with `MessageCopyForSentAsEnabled` (Send on Behalf: `MessageCopyForSendOnBehalfEnabled`); otherwise it stays in the person's own Sent Items and the rung finds nothing | the setting: documented (sent-mail-is-not-saved). Its default on a new shared mailbox: **unverified** |
+| Gmail, any address | a sign-in *as* that address with `gmail.modify`; delegation and send-as give a token nothing to read | documented (`users/me`), see *Can read* above |
+| IMAP | the login may SELECT INBOX and, from `both`, the Sent folder | observed (GreenMail) |
+| Send As / Send on Behalf | no level: the sync sends nothing. Replies from Odoo need it at every level alike | by construction |
+
+The access table answers `can_read` from rung 2, the Inbox. No probe reads
+Sent: on Microsoft and Gmail one grant covers both folders, so that is a gap
+only on an IMAP server that refuses one folder and not the other.
+
 ## The step-0 matrix still to run
 
 On the Pantalytics tenant, one sign-in with and one without Full Access,
