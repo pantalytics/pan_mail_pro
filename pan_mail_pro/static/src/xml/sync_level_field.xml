@@ -63,8 +63,13 @@
                                 <td class="o_mailpro_sync_cell o_mailpro_sync_odoo">
                                     <span t-if="this.inOdoo(row)" class="o_mailpro_sync_mark o_mailpro_sync_on"
                                           role="img" aria-label="Yes"><i class="fa fa-check" aria-hidden="true"/></span>
-                                    <span t-else="" class="o_mailpro_sync_mark o_mailpro_sync_off"
+                                    <!-- An empty mark is a row a higher stop
+                                         brings in, so the top stop leaves none
+                                         empty (#513). The row no stop brings
+                                         in says so in words. -->
+                                    <span t-elif="row.from !== null" class="o_mailpro_sync_mark o_mailpro_sync_off"
                                           role="img" aria-label="No"/>
+                                    <span t-else="" class="o_mailpro_sync_no">Never</span>
                                 </td>
                             </tr>
                         </t>

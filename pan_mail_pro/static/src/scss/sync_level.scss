@@ -231,6 +231,13 @@ $mailpro-sync-flash: 0.4s;
         border: 1.5px dashed rgba($mailpro-ink, 0.35);
     }
 
+    // The row no stop brings in: a word, not an empty mark waiting for a
+    // stop that never comes (#513).
+    .o_mailpro_sync_no {
+        font-size: 0.82rem;
+        color: $mailpro-sync-muted;
+    }
+
     // A row whose Odoo mark just changed: a bar at its start and the mark
     // swelling once, as long as the field keeps the class.
     .o_mailpro_sync_flash {

@@ -5568,6 +5568,16 @@ class Checks:
                         (r) => r.dataset.row),
                     odoo: [...el.querySelectorAll('.o_mailpro_sync_row')].map(
                         (r) => !!r.querySelector('.o_mailpro_sync_odoo .o_mailpro_sync_on')),
+                    // What each In Odoo cell draws: a check, an empty mark
+                    // (a later stop brings the row in) or Never (#513).
+                    marks: [...el.querySelectorAll('.o_mailpro_sync_row')].map((r) => {
+                        const cell = r.querySelector('.o_mailpro_sync_odoo');
+                        if (cell.querySelector('.o_mailpro_sync_on')) return 'on';
+                        if (cell.querySelector('.o_mailpro_sync_off')) return 'off';
+                        if (cell.querySelector('.o_mailpro_sync_no')
+                            && cell.textContent.trim() === 'Never') return 'never';
+                        return cell.innerHTML;
+                    }),
                     flash: [...el.querySelectorAll('.o_mailpro_sync_row')].map(
                         (r) => r.classList.contains('o_mailpro_sync_flash')),
                 };
@@ -5594,6 +5604,14 @@ class Checks:
             if state['odoo'] != wanted:
                 self.fail(f'{where}: {why}, the In Odoo column reads {state["odoo"]}, '
                           f'expected {wanted}')
+            # Every row up to this stop is checked and every empty mark is a
+            # row a later stop brings in, so the top stop leaves none empty
+            # (#513). The row no stop brings in says Never, not an empty mark.
+            marks = ['never' if first is None else 'on' if stop >= first else 'off'
+                     for first in self.SYNC_ROWS]
+            if state['marks'] != marks:
+                self.fail(f'{where}: {why}, the In Odoo marks read {state["marks"]}, '
+                          f'expected {marks}')
             return state
 
         page.click(f'{root} .o_mailpro_sync_stop[data-stop="0"]')
