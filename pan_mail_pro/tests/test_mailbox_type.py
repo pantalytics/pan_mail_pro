@@ -13,6 +13,8 @@ first check and the notification flag never counting (#371).
 Notification is exactly one mailbox: ticking one moves it, unticking the
 last is refused.
 """
+from unittest.mock import patch
+
 from odoo import fields
 from odoo.exceptions import UserError
 from odoo.tests import tagged
@@ -20,6 +22,8 @@ from odoo.tests import tagged
 from odoo.addons.pan_mail_pro.models.mail_provider_client import (
     ADDRESS_KIND_TYPES,
     ADDRESS_KINDS,
+    access_shape,
+    get_provider_client,
 )
 
 from .common import MailProTestCase
@@ -96,6 +100,92 @@ class TestMailboxTypeIsDerived(MailProTestCase):
             'owner_user_id': user.id,
         })
         self.assertEqual(mailbox.mailbox_type, 'personal')
+
+
+@tagged('post_install', '-at_install', 'pan_mail_pro')
+class TestAnAliasIsTheOwnersOwn(MailProTestCase):
+    """#506, Qubic CNC: Fabio signs in as fabio@qubiccnc.com and his mailbox
+    is fabio@qubiccnc.nl, a second domain of the same Exchange mailbox. The
+    string match called it shared; the provider's list of the sign-in's
+    addresses calls it his."""
+
+    GRAPH = ('odoo.addons.pan_mail_pro.models.providers.microsoft.graph_client.'
+             'MicrosoftGraphClient')
+
+    def _fabio(self, own_addresses=None):
+        user = self._silent('res.users').create({
+            'name': 'Fabio', 'login': 'fabio@qubic.test', 'email': 'fabio@qubic.test',
+        })
+        account = self.connect(user, email='fabio@qubic.test')
+        if own_addresses:
+            account.own_addresses = own_addresses
+        return user, account
+
+    def test_an_alias_the_provider_listed_is_personal(self):
+        user, _account = self._fabio('fabio@qubic.test fabio@qubic.nl')
+        mailbox = self.env['pan.mail.mailbox'].create({
+            'email': 'Fabio@Qubic.NL', 'provider': 'outlook', 'owner_user_id': user.id,
+        })
+        self.assertEqual(mailbox.mailbox_type, 'personal')
+        self.assertTrue(mailbox.owner_is_address)
+        self.assertFalse(mailbox._is_sendable_by(self.other_user))
+
+    def test_without_the_list_the_string_match_stands(self):
+        """A grant that never named its aliases: the address alone, as before."""
+        user, account = self._fabio()
+        mailbox = self.env['pan.mail.mailbox'].create({
+            'email': 'fabio@qubic.nl', 'provider': 'outlook', 'owner_user_id': user.id,
+        })
+        self.assertEqual(mailbox.mailbox_type, 'shared')
+        account.own_addresses = 'fabio@qubic.test fabio@qubic.nl'
+        self.assertEqual(mailbox.mailbox_type, 'personal', 'recomputed on the answer')
+
+    def test_another_persons_alias_is_still_shared(self):
+        """Somebody else's list does not make an address yours."""
+        _fabio, _account = self._fabio('fabio@qubic.test fabio@qubic.nl')
+        mailbox = self.env['pan.mail.mailbox'].create({
+            'email': 'fabio@qubic.nl', 'provider': 'outlook',
+            'owner_user_id': self.other_user.id,
+        })
+        self.assertEqual(mailbox.mailbox_type, 'shared')
+
+    def test_the_access_check_asks_an_older_grant_once(self):
+        """A grant stored before consent asked: the hourly check asks the
+        provider for the addresses on the shape that needs it, and the
+        mailbox turns personal on the answer."""
+        user, account = self._fabio()
+        mailbox = self.env['pan.mail.mailbox'].create({
+            'email': 'fabio@qubic.nl', 'provider': 'outlook', 'owner_user_id': user.id,
+        })
+        self.assertEqual(mailbox.mailbox_type, 'shared')
+        with patch(f'{self.GRAPH}.account_addresses',
+                   return_value=['fabio@qubic.test', 'fabio@qubic.nl']) as asked, \
+                patch(f'{self.GRAPH}.inspect_mailbox',
+                      return_value=access_shape(kind='mailbox', can_read='yes')):
+            mailbox._verify_access()
+            mailbox._verify_access()
+        self.assertEqual(asked.call_count, 1, 'asked once, not every hour')
+        self.assertEqual(account.own_addresses, 'fabio@qubic.test fabio@qubic.nl')
+        self.assertEqual(mailbox.mailbox_type, 'personal')
+
+    def test_a_provider_that_cannot_say_leaves_it_alone(self):
+        user, account = self._fabio()
+        mailbox = self.env['pan.mail.mailbox'].create({
+            'email': 'fabio@qubic.nl', 'provider': 'outlook', 'owner_user_id': user.id,
+        })
+        with patch(f'{self.GRAPH}.account_addresses', return_value=None), \
+                patch(f'{self.GRAPH}.inspect_mailbox',
+                      return_value=access_shape(kind='mailbox', can_read='yes')):
+            mailbox._verify_access()
+        self.assertFalse(account.own_addresses)
+        self.assertEqual(mailbox.mailbox_type, 'shared')
+
+    def test_gmail_and_imap_know_no_aliases(self):
+        for code in ('gmail', 'imap'):
+            with self.subTest(provider=code):
+                client = get_provider_client(self.env, code)
+                self.assertIsNone(client.account_addresses(
+                    self.other_user.x_pan_mail_account_ids[:1]))
 
 
 @tagged('post_install', '-at_install', 'pan_mail_pro')

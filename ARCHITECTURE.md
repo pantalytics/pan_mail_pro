@@ -1222,8 +1222,17 @@ the mailbox being created and a scope the module does not request; Gmail has no
 shared mailboxes, only accounts and delegation; IMAP has a login. What the
 module means by the word is a policy, who may send from here and with whose
 credentials, and that follows from the owner. An owner on their own address
-(one their grant or their user record carries) is personal. No owner, or an
-owner on some other address, is shared. The notification mailbox is personal
+(one their grant or their user record carries, or one the provider listed as
+the same mailbox: an alias or a second domain, `pan.mail.account.own_addresses`
+from Graph's `/me` `proxyAddresses`, #506) is personal. No owner, or an owner
+on some other address, is shared. The list is asked at consent and, for a
+grant stored before that, once by the access check on the one shape it
+changes (the owner's own sign-in on an address that reads as shared); the
+string match is the fallback wherever the provider cannot say. The consent
+callback claims a mailbox at another of the sign-in's addresses instead of
+creating a second one for the same mail: the person's own row, or an unowned
+one, as sudo, so a plain user connecting their own alias meets no manager
+check (#507). The notification mailbox is personal
 whatever its address. 19.0.7.18.0 removed the radio button and recomputed the
 rows that predate the rule.
 

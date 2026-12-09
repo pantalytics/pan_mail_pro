@@ -130,6 +130,18 @@ class PanMailAccount(models.Model):
         string='Tenant', readonly=True, copy=False,
         help='The directory this sign-in belongs to: the Entra tenant id, or '
              'the Google Workspace domain.')
+    # The addresses that are this sign-in's own mailbox, as the provider
+    # listed them: an alias or a second domain (fabio@x.nl on the mailbox of
+    # fabio@x.com) is the person's own address, not a shared one, and only
+    # the provider knows that (#506). Read by the owner rule
+    # (`pan.mail.mailbox._owner_rule_type_of`). Empty until the provider was
+    # asked; a provider that cannot say (Gmail, IMAP) never fills it, and
+    # the address alone stands in.
+    own_addresses = fields.Char(
+        string='Own addresses', readonly=True, copy=False,
+        help='Every address mail to this sign-in\'s own mailbox arrives at, '
+             'as the provider listed them: aliases and second domains '
+             'included.')
     granted_scopes = fields.Char(
         string='Granted scopes', readonly=True, copy=False,
         help='The permissions this grant carries, as the provider reported '
@@ -343,6 +355,8 @@ class PanMailAccount(models.Model):
                 # address retires, so nothing sends from A with B's token.
                 self._retire_personal_mailbox(user, account.email)
                 vals['email'] = email
+                # The old address's aliases are not the new one's.
+                vals.setdefault('own_addresses', False)
             if email and not account.email:
                 vals['email'] = email
             account.write(vals)
@@ -399,7 +413,38 @@ class PanMailAccount(models.Model):
                                 ('tenant_id', 'tenant_id')):
             if identity and identity.get(key) is not None:
                 vals[field_name] = identity[key]
+        if identity and identity.get('addresses'):
+            vals['own_addresses'] = ' '.join(identity['addresses'])
         return vals
+
+    def _own_address_set(self):
+        """Every address these sign-ins are, lower case: the address on the
+        row and every one the provider listed as the same mailbox."""
+        addresses = set()
+        for account in self:
+            addresses.update((account.own_addresses or '').split())
+            if account.email:
+                addresses.add(account.email.strip().lower())
+        return addresses
+
+    def _refresh_own_addresses(self):
+        """Ask the provider which addresses this sign-in's mailbox has, for a
+        grant stored before the question was asked at consent. Never raises;
+        an unanswered question leaves the row as it was, and the access
+        check asks again next hour."""
+        self.ensure_one()
+        try:
+            addresses = get_provider_client(self.env, self.provider).account_addresses(self)
+        except Exception:  # noqa: BLE001 - the string match stands in
+            _logger.info('[Mail Pro] Could not ask for the addresses of %s', self.email,
+                         exc_info=True)
+            return False
+        if not addresses:
+            return False
+        value = ' '.join(addresses)
+        if value != self.own_addresses:
+            self.sudo().write({'own_addresses': value})
+        return True
 
     @api.model
     def _retire_personal_mailbox(self, user, email):

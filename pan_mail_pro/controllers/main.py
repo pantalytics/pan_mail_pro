@@ -604,6 +604,8 @@ class MailProOAuthController(http.Controller):
         # archived mailbox would make the create below fail on its constraint.
         existing = Mailbox.with_context(active_test=False).search(
             [('email', '=ilike', email)], limit=1)
+        if not existing and self._claim_alias_mailbox(user, provider, email):
+            return
         if not existing:
             # Personal by construction: the account created a moment ago
             # carries this very address, which is what the type is derived from.
@@ -619,6 +621,46 @@ class MailProOAuthController(http.Controller):
             # the reason it exists, so it comes back.
             existing.write({'owner_user_id': user.id, 'active': True})
             _logger.info('[OAuth] Assigned existing mailbox %s to %s', email, user.login)
+
+
+    @staticmethod
+    def _claim_alias_mailbox(user, provider, email):
+        """A mailbox at another address of the same sign-in: True when there
+        is one, and nothing more may be created for this sign-in.
+
+        The provider listed its addresses at consent
+        (`pan.mail.account.own_addresses`, #506): fabio@x.nl on the mailbox
+        of fabio@x.com is Fabio's own address, so an administrator's mailbox
+        at it is his personal mailbox, and a second one at the address he
+        signed in with would sync the same mail twice. His own row (archived
+        or not) comes back; an unowned one becomes his, which needs nobody's
+        manager rights because the provider vouched for the address (#507);
+        one owned by somebody else is left for an administrator.
+        """
+        account = user.sudo().x_pan_mail_account_ids.filtered(
+            lambda a: a.provider == provider)[:1]
+        aliases = account._own_address_set() - {email.strip().lower()}
+        if not aliases:
+            return False
+        Mailbox = request.env['pan.mail.mailbox'].sudo().with_context(active_test=False)
+        domain = ['|'] * (len(aliases) - 1) + [('email', '=ilike', a) for a in sorted(aliases)]
+        mailboxes = Mailbox.search(domain + [('provider', '=', provider)])
+        if not mailboxes:
+            return False
+        mine = mailboxes.filtered(lambda m: m.owner_user_id == user) \
+            or mailboxes.filtered(lambda m: not m.owner_user_id)
+        if not mine:
+            _logger.warning('[OAuth] %s signed in as %s, whose address %s has a mailbox '
+                            'owned by somebody else; left for an administrator',
+                            user.login, email, mailboxes[0].email)
+            return True
+        mailbox = mine[0]
+        mailbox.write({'owner_user_id': user.id, 'active': True})
+        if not user.x_default_mailbox_id:
+            user.sudo().write({'x_default_mailbox_id': mailbox.id})
+        _logger.info('[OAuth] %s signed in as %s, an address of mailbox %s: claimed',
+                     user.login, email, mailbox.email)
+        return True
 
 
 class MailProPantalyticsController(http.Controller):

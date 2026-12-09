@@ -74,6 +74,27 @@ nothing ships; `mailbox` is what can be said without a new scope.
 | 404 `Request_ResourceNotFound`, and rung 2 passed | Exchange resolves the address (a proxy address) but the directory does not: an alias of some other mailbox | unverified: that the directory refuses a proxy address is documented, the exact code is not |
 | 404, and rung 2 said `ErrorInvalidUser` | no mailbox and no principal: a group, a distribution list, a typo | unverified |
 
+### Is this address the sign-in's own (#506)
+
+The owner rule calls a mailbox personal when its address is the owner's own.
+An alias or a second domain of the owner's mailbox (fabio@qubiccnc.nl on the
+mailbox of fabio@qubiccnc.com, Qubic CNC, 9 Dec) failed a string match and read
+as shared. Asked of the sign-in itself, at consent and once for an older grant
+by the access check (`pan.mail.account.own_addresses`). No scope beyond the
+sending grant, so no rollout (CLAUDE.md, 19.0.28.1.0).
+
+| Call | Scope | What it tells | Status |
+|------|-------|---------------|--------|
+| `GET /me?$select=mail,proxyAddresses` | `User.Read`, in every grant | every SMTP address of the signed-in user's own mailbox: `SMTP:` the primary, `smtp:` the aliases and second domains; `SIP:`, `X500:` are not mail addresses and are skipped | documented: user-get ("Delegated: User.Read" least privileged for `GET /me`, which "allows the app to read the profile ... of the signed-in user"); user resource (`proxyAddresses`: "Requires `$select` to retrieve", "a list of mail addresses for a user that are tied to a single mailbox"). No extra permission is named for it, unlike `employeeLeaveDateTime` or `otherMails`. Observed on a real alias: not yet (mailpro-dev, the issue's last step) |
+| `GET /users/{address}?$select=id`, compared with `provider_user_id` | `User.ReadBasic.All` | the object behind the address; the same id is the same person | documented; not used: the scope is opt-in only, and a proxy address does not resolve in the directory anyway (rung 4) |
+| `otherMails` | `User-Mail.ReadWrite.All` | addresses outside the tenant, not mailbox aliases | documented (user-get); the wrong question |
+
+The answer is a list of strings and the string match stays its fallback: a
+grant that never named its aliases, Gmail (a send-as alias is a different
+question, sendAs above) and IMAP compare the address alone. Whether Exchange
+sends *from* the alias rather than rewriting it to the primary is the tenant's
+`SendFromAliasEnabled`: unverified here.
+
 ### Sending
 
 | `error.code` | When | Status |

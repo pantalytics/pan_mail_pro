@@ -51,6 +51,7 @@
                         <group>
                             <field name="identity_name"/>
                             <field name="principal_name"/>
+                            <field name="own_addresses" invisible="not own_addresses"/>
                             <field name="tenant_id"/>
                         </group>
                         <group>

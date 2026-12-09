@@ -297,7 +297,8 @@ class PanMailMailbox(models.Model):
              'and the form does not show the owner.')
 
     @api.depends('owner_user_id', 'owner_user_id.email', 'owner_user_id.login',
-                 'owner_user_id.x_pan_mail_account_ids.email', 'email')
+                 'owner_user_id.x_pan_mail_account_ids.email',
+                 'owner_user_id.x_pan_mail_account_ids.own_addresses', 'email')
     def _compute_owner_is_address(self):
         """The owner rule alone (#420). Not `mailbox_type`, which turns
         personal when the notification flag is ticked, and not
@@ -353,6 +354,15 @@ class PanMailMailbox(models.Model):
         account = account or client.resolve_receiving_account(self)
         if not account or not account.connected:
             return None
+        # The owner's own sign-in on an address that does not read as theirs:
+        # an alias or a second domain of their mailbox reads that way until
+        # the provider has listed the addresses (#506). A grant from before
+        # consent asked is asked here once; the owner rule recomputes on the
+        # answer.
+        if (account.user_id and account.user_id == self.owner_user_id
+                and not account.own_addresses
+                and self._owner_rule_type() == 'shared'):
+            account._refresh_own_addresses()
         Access = self.env['pan.mail.mailbox.access']
         Error = self.env['pan.mail.error']
         run = self.env['pan.mail.sync.run']._start(self, kind='access_check')
@@ -414,8 +424,10 @@ class PanMailMailbox(models.Model):
     def _owner_rule_type(self):
         """Personal when the address is the owner's own, shared otherwise.
 
-        "Own" is any address the owner has credentials for, or the one on
-        their user record: the connect flow creates the account with the
+        "Own" is any address the owner has credentials for, any address the
+        provider listed as the same mailbox as one of those (an alias or a
+        second domain, `pan.mail.account.own_addresses`, #506), or the one
+        on their user record: the connect flow creates the account with the
         address the provider reported, so a mailbox created there always
         matches. An address with no owner cannot be anybody's, so it is
         shared; an owner on a *different* address is the person whose token
@@ -429,14 +441,17 @@ class PanMailMailbox(models.Model):
         """`_owner_rule_type` for an owner and an address not yet written."""
         if not owner:
             return 'shared'
-        own = {a.email for a in owner.x_pan_mail_account_ids if a.email}
+        # The provider's list first, the string match as the fallback: a
+        # grant that never named its aliases still matches its own address.
+        own = owner.sudo().x_pan_mail_account_ids._own_address_set()
         own.update(filter(None, (owner.email, owner.login)))
         address = (email or '').strip().lower()
         return 'personal' if address and address in {
             a.strip().lower() for a in own} else 'shared'
 
     @api.depends('owner_user_id', 'owner_user_id.email', 'owner_user_id.login',
-                 'owner_user_id.x_pan_mail_account_ids.email', 'email',
+                 'owner_user_id.x_pan_mail_account_ids.email',
+                 'owner_user_id.x_pan_mail_account_ids.own_addresses', 'email',
                  'is_notification_mailbox')
     def _compute_mailbox_type(self):
         """The sending policy: the owner rule, and the notification mailbox
@@ -452,7 +467,8 @@ class PanMailMailbox(models.Model):
 
     @api.depends('address_kind', 'owner_user_id', 'provider',
                  'owner_user_id.email', 'owner_user_id.login',
-                 'owner_user_id.x_pan_mail_account_ids.email', 'email')
+                 'owner_user_id.x_pan_mail_account_ids.email',
+                 'owner_user_id.x_pan_mail_account_ids.own_addresses', 'email')
     def _compute_provider_type(self):
         """The Type on screen: what the provider said, Personal or Shared.
 
@@ -1450,7 +1466,14 @@ class PanMailMailbox(models.Model):
         """
         if not self.env.su and not self.env.user.has_group(
                 'pan_mail_pro.group_mail_mailbox_manager'):
-            raise AccessError(_('Only a mailbox manager may sync a mailbox.'))
+            # Who to ask, and what for (#507): a person who meets this on
+            # their own mailbox has nothing to press, so the sentence is
+            # the way on.
+            raise AccessError(_(
+                'Only a mailbox manager may sync or check %(mailbox)s. Ask your '
+                'administrator to do it, or to give you the Mailbox Manager '
+                'role under Settings, Users.',
+                mailbox=', '.join(self.mapped('email')) or _('this mailbox')))
 
     # -------------------------------------------------------------------------
     # Read state: the provider says, Odoo mirrors
@@ -1782,7 +1805,8 @@ class PanMailMailbox(models.Model):
 
     @api.depends_context('uid')
     @api.depends('owner_user_id', 'owner_user_id.email', 'owner_user_id.login',
-                 'owner_user_id.x_pan_mail_account_ids.email', 'email')
+                 'owner_user_id.x_pan_mail_account_ids.email',
+                 'owner_user_id.x_pan_mail_account_ids.own_addresses', 'email')
     def _compute_sync_level_editable(self):
         for record in self:
             record.sync_level_editable = not record._sync_level_refused()
