@@ -17,6 +17,26 @@ send limit of
 [mail-pro-paid.md](https://github.com/pantalytics/mail-pro-admin/blob/main/docs/plans/mail-pro-paid.md)).
 No download page. This file only says how far that is from here.
 
+## Goal and done (2026-12-09)
+
+Goal: a strong mail solution in Odoo that a customer installs and uses
+without Pantalytics.
+
+Done when a new admin goes from Install in Odoo Apps to the first incoming
+mail on the right record in 15 minutes or less, without help:
+
+- with Microsoft 365 and with Google;
+- on Odoo.sh, Cloudpepper and self-hosted, a staging copy included;
+- while Juffermans and Pantalytics stay healthy.
+
+How it is measured: a scripted fresh-install walkthrough per provider, in a
+browser, timed, every stop a finding. The biggest stop is fixed first, one PR
+per round. Test beds: `mailpro-dev` (Microsoft), `unicorn-inc` (Google),
+`staging-mailpro-dev` (a copy). Google starts with a guided setup of the
+customer's own OAuth app; a Pantalytics Google app follows after the first
+ten Google customers. A release from `main` to `19.0` is proposed weekly, on
+Friday, and goes out on Rutger's yes.
+
 ## Health of the repos
 
 | | pan_mail_pro | mail-pro-admin |
