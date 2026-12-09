@@ -196,13 +196,7 @@ def notification_problem(mailbox):
     return None
 
 
-try:
-    from .pan_mail_domain import display_host
-except ImportError:  # pragma: no cover - until pan_mail_domain names it
-    def display_host(ascii_host: str) -> str:
-        """A host as a person reads it; the ASCII form until the unicode
-        one can be made."""
-        return ascii_host
+from .pan_mail_domain import display_host
 
 
 class PanMailProvider(models.Model):

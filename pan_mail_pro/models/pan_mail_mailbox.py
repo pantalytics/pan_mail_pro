@@ -19,16 +19,9 @@ from .mail_provider_client import (
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .pan_mail_mailbox_cursor import SYNC_STATE_FIELDS
-from .pan_mail_domain import HOST_RE, MAX_DOMAIN_LENGTH, ascii_host
+from .pan_mail_domain import HOST_RE, MAX_DOMAIN_LENGTH, ascii_host, normalize_address
 from .pan_mail_sync_run import error_text, failure_kind, failure_text, unreachable
 
-try:
-    from .pan_mail_domain import normalize_address
-except ImportError:  # pragma: no cover - until pan_mail_domain names it
-    def normalize_address(email: str) -> str:
-        """An address as it is stored: stripped, the domain in lower case."""
-        local, at, domain = (email or '').strip().rpartition('@')
-        return f'{local}{at}{domain.lower()}' if at else (email or '').strip()
 
 _logger = logging.getLogger(__name__)
 
