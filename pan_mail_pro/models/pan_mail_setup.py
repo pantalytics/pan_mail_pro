@@ -148,8 +148,10 @@ class PanMailSetup(models.AbstractModel):
     @api.model
     def fallback_holds_mail(self):
         """No mailbox ticked, an administrator's sends meanwhile (#509), and
-        mail waits (or failed) that only a ticked one may send: the count on
-        the Email Provider level's Notification Mailbox row."""
+        mail waits that only a ticked one may send: the count on the Email
+        Provider level's Notification Mailbox row. Read on every Settings
+        render, so it counts the held reason in one query and routes nothing
+        (`_waiting_for_notification_mailbox_count`)."""
         Mail = self.env['mail.mail']
         if Mail._flagged_notification_mailbox() or not Mail._admin_notification_mailbox():
             return 0

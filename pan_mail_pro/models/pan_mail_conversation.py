@@ -333,13 +333,21 @@ class PanMailConversation(models.AbstractModel):
         in one of their mailboxes, and the other one's copy puts its owner on
         `partner_ids` (`pan.mail.fetcher._note_copy`): mail that reached you
         is yours to read, whichever mailbox the sync filed it under (#435).
+
+        A team mailbox ticked as the notification mailbox is the team's
+        still, though `mailbox_type` calls it personal
+        (`_listed_team_notification_mailbox`).
         """
-        return ['|', '|', '|',
-                ('x_mailbox_id', '=', False),
-                ('x_mailbox_id', 'any', ['|', ('mailbox_type', '!=', 'personal'),
-                                         ('owner_user_id', '=', self.env.user.id)]),
-                ('model', '!=', 'res.partner'),
-                ('partner_ids', 'in', self.env.user.partner_id.ids)]
+        whose = ['|', '|', '|',
+                 ('x_mailbox_id', '=', False),
+                 ('x_mailbox_id', 'any', ['|', ('mailbox_type', '!=', 'personal'),
+                                          ('owner_user_id', '=', self.env.user.id)]),
+                 ('model', '!=', 'res.partner'),
+                 ('partner_ids', 'in', self.env.user.partner_id.ids)]
+        team = self._listed_team_notification_mailbox()
+        if team:
+            whose = ['|', ('x_mailbox_id', '=', team.id)] + whose
+        return whose
 
     def _base_domain(self, mailbox_id=None, partner_id=None, domain=None,
                      in_a_mailbox=False):
@@ -368,7 +376,11 @@ class PanMailConversation(models.AbstractModel):
         if mailbox_id:
             base.append(('x_mailbox_id', '=', mailbox_id))
         elif in_a_mailbox:
-            base.append(('x_mailbox_id', 'any', self._listed_mailbox_domain()))
+            listed = [('x_mailbox_id', 'any', self._listed_mailbox_domain())]
+            team = self._listed_team_notification_mailbox()
+            if team:
+                listed = ['|', ('x_mailbox_id', '=', team.id)] + listed
+            base += listed
         if partner_id:
             partner = self.env['res.partner'].browse(partner_id)
             # The company, not the person: jan@acme and inkoop@acme are one
@@ -399,28 +411,58 @@ class PanMailConversation(models.AbstractModel):
         added nothing but the feeling of reading somebody else's inbox. It
         is a screen decision, not an access rule: the record still shows
         that mail, and the Settings screens still list every mailbox.
+
+        A team mailbox ticked as the notification mailbox is listed beside
+        these: see `_listed_team_notification_mailbox`.
         """
         return ['|', ('mailbox_type', '!=', 'personal'),
                 ('owner_user_id', '=', self.env.user.id)]
 
+    def _listed_team_notification_mailbox(self):
+        """The team mailbox that carries the system email, if one does.
+
+        `mailbox_type` calls every ticked mailbox personal (it sends with its
+        owner's credentials), and the mailbox rule and the list both read
+        it, so `sales@` left the list, and All mailboxes, the moment it was
+        ticked, and came back when unticked. The tick says where Odoo's own
+        mail leaves from, not whose mailbox it is: the owner rule
+        (`_owner_rule_type`) says that, and for a team mailbox it says the
+        team's. It is not stored and at most one mailbox is ticked, so that
+        one is asked here, as the system: the rule would hide it. Its mail
+        is still read as the caller, under `mail.message`'s own rules.
+        """
+        return self.env['pan.mail.mailbox'].sudo().search(
+            [('is_notification_mailbox', '=', True)], limit=1).filtered(
+            lambda mailbox: mailbox._owner_rule_type() == 'shared')
+
     @api.model
     def inbox_mailboxes(self):
-        """The mailbox list: active, not a dedicated notification mailbox,
-        and no colleague's personal one.
+        """The mailbox list: active, no colleague's personal one, and not a
+        dedicated notification mailbox that holds no mail.
 
         A shared notification mailbox (`notifications@`) is the one the module
-        sends *from*, not one anybody reads: opening the Inbox on it shows an
-        empty screen. A personal one is somebody's own mail that also carries
-        the system email (#387), and it syncs like any other.
+        sends *from*, and while nothing is in it nobody reads it: opening the
+        Inbox on it shows an empty screen. One that holds mail is a mailbox
+        people read (`sales@` ticked to carry the system email), so it stays
+        listed, whoever reads. A personal one is somebody's own mail that
+        also carries the system email (#387), and it syncs like any other.
         """
         self._check_caller()
         mailboxes = self.env['pan.mail.mailbox'].search(
             self._listed_mailbox_domain(), limit=50, order='sequence, email')
+        team = self._listed_team_notification_mailbox()
+        if team and team.active and team not in mailboxes.sudo():
+            mailboxes = (mailboxes.sudo() | team).sorted(
+                lambda m: (m.sequence, m.email or ''))
         # The owner rule, not `mailbox_type`: the sending policy calls every
-        # notification mailbox personal.
+        # notification mailbox personal. At most one is ticked, so this is
+        # one existence query at most.
+        Message = self.env['mail.message'].sudo()
         return mailboxes.filtered(
-            lambda m: not m.is_notification_mailbox or m._owner_rule_type() == 'personal'
-        ).read(['email', 'status_message'])
+            lambda m: not m.is_notification_mailbox
+            or m._owner_rule_type() == 'personal'
+            or Message.search_count([('x_mailbox_id', '=', m.id)], limit=1)
+        ).sudo().read(['email', 'status_message'])
 
     def _folder_domain(self, folder):
         """The extra clauses the chosen folder adds to the grouping query.

@@ -285,5 +285,10 @@ class TestAdminNotificationMailbox(TransactionCase):
         self.env['pan.mail.account'].sudo().search([('user_id', '=', self.colleague.id)]).write(
             {'refresh_token_encrypted': False, 'access_token_encrypted': False})
         self.assertEqual(self.env['mail.mail']._notification_mailbox(), self.dedicated)
-        self.assertTrue(self.invitation()._is_awaiting_notification_mailbox())
+        # Configured, so not waiting to be: it fails with its own reason.
+        mail = self.invitation()
+        self.assertFalse(mail._is_awaiting_notification_mailbox())
+        mail.send()
+        self.assertEqual(mail.state, 'exception')
+        self.assertNotEqual(mail.failure_reason, NOTIFICATION_PENDING_REASON)
         self.assertFalse(self.env['pan.mail.setup'].answers()['mailboxes'])

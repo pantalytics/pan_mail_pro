@@ -90,3 +90,5 @@ from . import test_failed_reply
 from . import test_team_mailbox
 from . import test_setup_rows
 from . import test_mailbox_page
+from . import test_notification_hold
+from . import test_address_forms
