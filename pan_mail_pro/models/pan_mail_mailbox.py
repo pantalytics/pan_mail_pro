@@ -418,12 +418,16 @@ class PanMailMailbox(models.Model):
         reads it, which is the Microsoft shared-mailbox shape.
         """
         self.ensure_one()
-        owner = self.owner_user_id
+        return self._owner_rule_type_of(self.owner_user_id, self.email)
+
+    @api.model
+    def _owner_rule_type_of(self, owner, email):
+        """`_owner_rule_type` for an owner and an address not yet written."""
         if not owner:
             return 'shared'
         own = {a.email for a in owner.x_pan_mail_account_ids if a.email}
         own.update(filter(None, (owner.email, owner.login)))
-        address = (self.email or '').strip().lower()
+        address = (email or '').strip().lower()
         return 'personal' if address and address in {
             a.strip().lower() for a in own} else 'shared'
 
@@ -1631,6 +1635,15 @@ class PanMailMailbox(models.Model):
         user invitations an admin needs *before* Mail Pro is configured. Now the
         takeover happens at the same moment routing does.
         """
+        Users = self.env['res.users']
+        for vals in vals_list:
+            # A colleague's own mailbox is made by their own consent
+            # (`_claim_personal_mailbox`, as sudo), or by an administrator.
+            if self._ownership_refused(
+                    Users.browse(vals.get('owner_user_id') or ()), vals.get('email')):
+                raise AccessError(_(
+                    'Only the owner or an administrator can create the mailbox '
+                    'of %(email)s.', email=vals.get('email')))
         is_first = not self.sudo().with_context(active_test=False).search_count([])
         if any(vals.get('is_notification_mailbox') for vals in vals_list):
             self._hand_over_notifications()
@@ -1802,9 +1815,48 @@ class PanMailMailbox(models.Model):
                     'Only %(user)s can change the sync level of %(email)s.',
                     user=record.owner_user_id.name, email=record.email))
 
+    def _ownership_refused(self, owner, email):
+        """True when the writer may not make (owner, email) somebody else's
+        own address. Same exemptions as `_sync_level_refused`."""
+        if self.env.su or self.env.user.has_group('base.group_system'):
+            return False
+        return (owner != self.env.user
+                and self._owner_rule_type_of(owner, email) == 'personal')
+
+    def _check_ownership_is_mine(self, vals):
+        """The owner and the address decide whose level it is, so they are
+        guarded with it: a manager who could hand a colleague's mailbox to
+        himself, or move its address, would make it shared for one write and
+        set the level in between. Refused on both sides of the write: taking
+        a colleague's own mailbox away, and making a mailbox a colleague's.
+        """
+        if 'owner_user_id' not in vals and 'email' not in vals:
+            return
+        new_owner = self.env['res.users'].browse(vals['owner_user_id'] or ()) \
+            if 'owner_user_id' in vals else None
+        for record in self:
+            owner = record.owner_user_id if new_owner is None else new_owner
+            email = vals.get('email', record.email)
+            if (owner == record.owner_user_id
+                    and (email or '').strip().lower()
+                    == (record.email or '').strip().lower()):
+                continue
+            if (record._sync_level_refused()
+                    or record._ownership_refused(owner, email)):
+                _logger.warning(
+                    '[Mail Pro] User %s (id=%s) tried to change the owner or '
+                    'address of %s', self.env.user.login, self.env.user.id,
+                    record.email)
+                raise AccessError(_(
+                    'Only %(user)s or an administrator can change the owner or '
+                    'address of %(email)s.',
+                    user=(record.owner_user_id or owner).name,
+                    email=record.email))
+
     def write(self, vals):
         """Reset both folder cursors when sync_start_date moves earlier, and
         keep exactly one notification mailbox."""
+        self._check_ownership_is_mine(vals)
         self._check_sync_level_is_mine(vals)
         if vals.get('sync_enabled') and 'sync_failure_count' not in vals:
             # Turning a stopped sync on again starts its count afresh, or the
