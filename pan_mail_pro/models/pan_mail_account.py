@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import json
 import logging
 
 from odoo import fields, models, api, _
@@ -6,6 +7,7 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 
 from . import encryption_utils
 from .mail_provider_client import PROVIDER_SELECTION, get_provider_client
+from .pan_mail_domain import address_domain, address_key, normalize_address
 from ..compat import Constraint
 
 _logger = logging.getLogger(__name__)
@@ -130,6 +132,19 @@ class PanMailAccount(models.Model):
         string='Tenant', readonly=True, copy=False,
         help='The directory this sign-in belongs to: the Entra tenant id, or '
              'the Google Workspace domain.')
+    # The addresses that are this sign-in's own mailbox, as the provider
+    # listed them: an alias or a second domain (fabio@x.nl on the mailbox of
+    # fabio@x.com) is the person's own address, not a shared one, and only
+    # the provider knows that (#506). Read by the owner rule
+    # (`pan.mail.mailbox._owner_rule_type_of`). Empty until the provider was
+    # asked; a provider that cannot say (Gmail, IMAP) never fills it, and
+    # the address alone stands in.
+    own_addresses = fields.Char(
+        string='Own addresses', readonly=True, copy=False,
+        groups='pan_mail_pro.group_mail_mailbox_manager',
+        help='Every address mail to this sign-in\'s own mailbox arrives at, '
+             'as the provider listed them: aliases and second domains '
+             'included.')
     granted_scopes = fields.Char(
         string='Granted scopes', readonly=True, copy=False,
         help='The permissions this grant carries, as the provider reported '
@@ -253,6 +268,25 @@ class PanMailAccount(models.Model):
     )
 
 
+    # The account form's one action, as a row (`mailpro_rows`): Test
+    # Connection in the link colour, under the fields. No header button.
+    action_rows = fields.Text(compute='_compute_action_rows')
+
+    @api.depends_context('lang')
+    def _compute_action_rows(self):
+        rows = json.dumps({'groups': [{'rows': [{
+            'key': 'test_connection', 'label': _('Test Connection'), 'action': True,
+            'chevron': False}]}]})
+        for account in self:
+            account.action_rows = rows
+
+    def action_open_row(self, key):
+        """What a row of the account form does: the method its button called."""
+        self.ensure_one()
+        if key == 'test_connection':
+            return self.action_test_connection()
+        return False
+
     def action_test_connection(self):
         """Verify these credentials against the provider, from the account form."""
         self.ensure_one()
@@ -327,7 +361,7 @@ class PanMailAccount(models.Model):
                                   identity, scopes, registration)
 
         if account:
-            if email and account.email and email.lower() != account.email.lower():
+            if email and account.email and address_key(email) != address_key(account.email):
                 if account.connected:
                     # The person consented as somebody else while A still
                     # works. Writing B's tokens onto A's row splits one
@@ -343,6 +377,8 @@ class PanMailAccount(models.Model):
                 # address retires, so nothing sends from A with B's token.
                 self._retire_personal_mailbox(user, account.email)
                 vals['email'] = email
+                # The old address's aliases are not the new one's.
+                vals.setdefault('own_addresses', False)
             if email and not account.email:
                 vals['email'] = email
             account.write(vals)
@@ -364,8 +400,8 @@ class PanMailAccount(models.Model):
         """
         account = self.sudo().with_context(active_test=False).search([
             ('provider', '=', provider), ('user_id', '=', False),
-            ('email', '=ilike', email),
-        ], limit=1)
+        ] + address_domain('email', email)).filtered(
+            lambda a: address_key(a.email) == address_key(email))[:1]
         vals = self._sign_in_vals(access_token, refresh_token, token_expiry,
                                   identity, scopes, registration='own')
         if account:
@@ -399,7 +435,85 @@ class PanMailAccount(models.Model):
                                 ('tenant_id', 'tenant_id')):
             if identity and identity.get(key) is not None:
                 vals[field_name] = identity[key]
+        if identity and identity.get('addresses'):
+            vals['own_addresses'] = ' '.join(identity['addresses'])
         return vals
+
+    def _own_address_set(self):
+        """Every address these sign-ins are, lower case: the address on the
+        row and every one the provider listed as the same mailbox."""
+        addresses = set()
+        for account in self:
+            addresses.update(address_key(a) for a in (account.own_addresses or '').split())
+            if account.email:
+                addresses.add(address_key(account.email))
+        return addresses
+
+    def _refresh_own_addresses(self):
+        """Ask the provider which addresses this sign-in's mailbox has, for a
+        grant stored before the question was asked at consent. Never raises;
+        an unanswered question leaves the row as it was, and the access
+        check asks again next hour."""
+        self.ensure_one()
+        try:
+            addresses = get_provider_client(self.env, self.provider).account_addresses(self)
+        except Exception:  # noqa: BLE001 - the string match stands in
+            _logger.info('[Mail Pro] Could not ask for the addresses of %s', self.email,
+                         exc_info=True)
+            return False
+        if not addresses:
+            return False
+        value = ' '.join(self._hold_shared_in_use(addresses))
+        if value != self.sudo().own_addresses:
+            self.sudo().write({'own_addresses': value})
+        return True
+
+    def _hold_shared_in_use(self, addresses):
+        """`addresses` minus those that would turn a shared mailbox a
+        colleague sends from into this person's personal one.
+
+        The refresh runs in the hourly access check, with nobody watching.
+        An alias the provider lists makes the owner rule call a mailbox at
+        it personal (`pan.mail.mailbox._owner_rule_type_of`), and a personal
+        mailbox sends for its owner only: every colleague whose default it
+        was would find their next mail refused. So a background refresh does
+        not change who may send from a mailbox people use. The address is
+        held out, the mailbox stays shared, and its chatter says so and what
+        to do. Any other mailbox at an alias turns personal, which is what
+        the refresh is for (#506).
+        """
+        self.ensure_one()
+        if not self.user_id:
+            return addresses
+        before = self.sudo()._own_address_set()
+        new = {address_key(address) for address in addresses} - before
+        if not new:
+            return addresses
+        Mailbox = self.env['pan.mail.mailbox'].sudo()
+        held = set()
+        for mailbox in Mailbox.search([('owner_user_id', '=', self.user_id.id),
+                                       ('mailbox_type', '=', 'shared')]):
+            address = address_key(mailbox.email)
+            if address not in new:
+                continue
+            users = self.env['res.users'].sudo().search([
+                ('x_default_mailbox_id', '=', mailbox.id), ('id', '!=', self.user_id.id)])
+            if not users:
+                continue
+            held.add(address)
+            _logger.warning(
+                '[Mail Pro] %s lists %s as an address of its own mailbox; kept %s '
+                'shared, it is the default mailbox of %s other user(s)',
+                self.email, address, mailbox.email, len(users))
+            mailbox.message_post(body=_(
+                '%(provider_account)s lists %(address)s as an address of its own '
+                'mailbox, which would make this mailbox personal to %(owner)s and '
+                'stop %(users)s sending from it. It stays shared. To make it '
+                'personal, pick another default mailbox for them first, then '
+                'have %(owner)s sign in again.',
+                provider_account=self.email, address=mailbox.email,
+                owner=self.user_id.name, users=', '.join(users.mapped('name'))))
+        return [address for address in addresses if address_key(address) not in held]
 
     @api.model
     def _retire_personal_mailbox(self, user, email):
@@ -407,9 +521,10 @@ class PanMailAccount(models.Model):
         longer sign in with, and forget it as their default."""
         Mailbox = self.env['pan.mail.mailbox'].sudo()
         old = Mailbox.search([
-            ('owner_user_id', '=', user.id), ('email', '=ilike', email),
+            ('owner_user_id', '=', user.id),
             ('mailbox_type', '=', 'personal'), ('is_notification_mailbox', '=', False),
-        ])
+        ] + address_domain('email', email)).filtered(
+            lambda m: address_key(m.email) == address_key(email))
         if old:
             old.write({'active': False})
             if user.x_default_mailbox_id in old:
@@ -431,6 +546,10 @@ class PanMailAccount(models.Model):
         # holds what the row's app issued, which is the row's choice now.
         Provider = self.env['pan.mail.provider']
         for vals in vals_list:
+            if vals.get('email'):
+                # One spelling per address, the mailbox's: the domain as the
+                # mail system knows it (`normalize_address`).
+                vals['email'] = normalize_address(vals['email'])
             provider = vals.get('provider') or Provider.current_code()
             if provider == 'outlook' and not vals.get('registration'):
                 row = Provider.sudo().search([('provider', '=', 'outlook')], limit=1)
@@ -463,6 +582,8 @@ class PanMailAccount(models.Model):
         manager's own account and a service account start out with the right
         values on them, and a row that never had them has nothing to take.
         """
+        if vals.get('email'):
+            vals = dict(vals, email=normalize_address(vals['email']))
         moved = [name for name in self.IDENTITY_FIELDS if name in vals]
         if moved and not self.env.su and not self.env.user.has_group('base.group_system'):
             for account in self:
@@ -511,7 +632,7 @@ class PanMailAccount(models.Model):
             return False
         if name == 'user_id':
             return (value or False) != (self.user_id.id or False)
-        return (value or '').strip().lower() != (self.email or '').strip().lower()
+        return address_key(value) != address_key(self.email)
 
     @api.model
     def _for_users(self, users, provider):

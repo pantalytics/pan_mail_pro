@@ -15,6 +15,7 @@ Two changes are pinned here:
   still missing
 """
 import ast
+import json
 import os
 from xml.etree import ElementTree
 
@@ -262,9 +263,12 @@ class TestNotificationGapQueuesMail(TransactionCase):
         and must never leak out over SMTP behind the admin's back. An
         unroutable one raises, as before.
         """
+        # Written by a person: mail with no user behind it is the
+        # notification mailbox's, and waits for it.
         mail = self.env['mail.mail'].create({
             'subject': 'Quotation',
             'body_html': '<p>Here you go</p>',
+            'author_id': self.colleague.partner_id.id,
             'email_to': 'customer@example.com',
         })
 
@@ -416,14 +420,17 @@ class TestFirstSteps(TransactionCase):
         action = self.env.ref('pan_mail_pro.action_pan_mail_mailbox')
         self.assertIn("'default_owner_user_id': uid", action.context)
 
-    def test_a_new_mailbox_shows_no_status_before_it_exists(self):
+    def test_a_new_mailbox_shows_no_rows_before_it_exists(self):
+        """A new mailbox asks for its address and owner; the rows, each of
+        which opens a level of a saved record, come once it exists."""
         arch = self.env.ref('pan_mail_pro.view_pan_mail_mailbox_form').arch
         root = ElementTree.fromstring(arch)
-        badge = root.find(".//header/field[@name='sync_status']")
-        self.assertEqual(badge.get('invisible'), 'not id')
-        stat = root.find(".//button[@name='action_open_routing_log']")
-        self.assertEqual(stat.get('invisible'), 'not id')
+        self.assertIsNone(root.find('.//header'))
+        # One rows widget, which on a new record draws the owner and nothing
+        # else: every other row opens a level of a saved record.
+        widgets = root.findall(".//field[@widget='mailpro_rows']")
+        self.assertEqual([w.get('name') for w in widgets], ['rows_main'])
+        new = self.env['pan.mail.mailbox'].new({'email': 'new@company.test'})
+        rows = [row for group in json.loads(new.rows_main)['groups'] for row in group['rows']]
+        self.assertEqual([row['key'] for row in rows], ['owner_pick'])
 
-    def test_the_microsoft_sign_in_warns_about_admin_approval(self):
-        arch = self.env.ref('pan_mail_pro.view_pan_mail_provider_form').arch
-        self.assertIn('a Microsoft 365 admin approves Mail Pro once', arch)

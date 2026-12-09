@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import json
 import logging
 from urllib.parse import urlsplit
 
@@ -135,9 +136,50 @@ class ResUsers(models.Model):
         # unknown-parameter warning for it without this.
         return name == 'user_writeable' or super()._valid_field_parameter(field, name)
 
+    # My Preferences' Mail Pro rows (`mailpro_rows`): Signed In As and,
+    # once the user has a mailbox of their own, its Sync Level. The Signed
+    # In As level: the address, the default mailbox in its row, and
+    # Disconnect, red and alone at the end.
+    x_pan_mail_rows = fields.Text(compute='_compute_pan_mail_rows')
+    x_pan_mail_signed_in_rows = fields.Text(compute='_compute_pan_mail_rows')
+
+    @api.depends('x_pan_mail_connected_as', 'x_pan_mail_sync_level')
+    @api.depends_context('uid')
+    def _compute_pan_mail_rows(self):
+        levels = dict(self.env['pan.mail.mailbox']._fields['sync_level']
+                      ._description_selection(self.env))
+        for user in self:
+            rows = []
+            if user.x_pan_mail_connected:
+                rows.append({'key': 'signed_in', 'label': _('Signed In As'),
+                             'value': user.x_pan_mail_connected_as or ''})
+                if user.x_pan_mail_personal_mailbox_id:
+                    rows.append({'key': 'sync_level', 'label': _('Sync Level'),
+                                 'value': levels.get(user.x_pan_mail_sync_level, '')})
+            user.x_pan_mail_rows = json.dumps({'groups': [{'rows': rows}] if rows else []})
+            user.x_pan_mail_signed_in_rows = json.dumps({'groups': [
+                {'rows': [
+                    {'key': 'address', 'label': _('Signed In As'),
+                     'value': user.x_pan_mail_connected_as or '', 'chevron': False},
+                    {'key': 'default_mailbox', 'label': _('Default Mailbox'),
+                     'control': 'many2one', 'field': 'x_default_mailbox_id',
+                     'domain': "['|', ('mailbox_type', '=', 'shared'), '&', "
+                               "('mailbox_type', '=', 'personal'), ('owner_user_id', '=', id)]",
+                     'options': {'no_create': True, 'no_open': True}},
+                ]},
+                {'rows': [
+                    {'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
+                     'chevron': False,
+                     'confirm': _('Odoo will stop sending and receiving mail for this '
+                                  'account until you connect it again.')},
+                ]},
+            ]})
+
     @property
     def SELF_READABLE_FIELDS(self):
         return super().SELF_READABLE_FIELDS + [
+            'x_pan_mail_rows',
+            'x_pan_mail_signed_in_rows',
             'x_default_mailbox_id',
             'x_pan_mail_connect_blocker',
             'x_pan_mail_connected',
@@ -420,6 +462,42 @@ class ResUsers(models.Model):
                 return Provider._pantalytics_connected(link=link)
         return False
 
+    def _pan_mail_open_level(self, view, name):
+        """A level of My Preferences' Mail Pro rows (15-drill-down.md). Over
+        the Preferences dialog rather than in place of it: Preferences is a
+        dialog already, and closing the level lands back on its rows."""
+        self.ensure_one()
+        self._check_mailbox_is_mine()
+        return {
+            'type': 'ir.actions.act_window',
+            'name': name,
+            'res_model': 'res.users',
+            'res_id': self.id,
+            'view_mode': 'form',
+            'views': [(self.env.ref(view).id, 'form')],
+            'target': 'new',
+        }
+
+    def action_pan_mail_open_signed_in(self):
+        """Signed In As: the address, the default mailbox, Disconnect."""
+        return self._pan_mail_open_level(
+            'pan_mail_pro.view_users_pan_mail_signed_in', _('Signed In As'))
+
+    def action_open_row(self, key):
+        """What a Mail Pro row of My Preferences opens (`mailpro_rows`)."""
+        if key == 'signed_in':
+            return self.action_pan_mail_open_signed_in()
+        if key == 'sync_level':
+            return self.action_pan_mail_open_sync_level()
+        if key == 'disconnect':
+            return self.action_disconnect_mailbox()
+        return False
+
+    def action_pan_mail_open_sync_level(self):
+        """Sync Level: the slider and its grid, for the user's own mailbox."""
+        return self._pan_mail_open_level(
+            'pan_mail_pro.view_users_pan_mail_sync_level', _('Sync Level'))
+
     def action_disconnect_mailbox(self, provider=None):
         """Forget this user's stored credentials.
 
@@ -465,7 +543,7 @@ class ResUsers(models.Model):
             'params': {
                 'title': _('Disconnected'),
                 'message': _('Your email account has been disconnected.'),
-                'type': 'success',
+                'type': 'info',
                 'sticky': False,
                 'next': {'type': 'ir.actions.client', 'tag': 'soft_reload'},
             },

@@ -50,6 +50,7 @@ and it is never handed back to the browser once saved: `client_secret` reads
 back a placeholder, and re-saving the placeholder is a no-op rather than
 encrypting the placeholder itself.
 """
+import json
 import logging
 import re
 
@@ -103,6 +104,14 @@ _DOMAIN_RE = re.compile(r'^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
                         r'(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$')
 TENANT_LITERALS = ('common', 'organizations', 'consumers')
 
+# The provider as Settings' Email Provider level names it (#508): the
+# product the customer knows, not the protocol.
+LEVEL_LABELS = [
+    ('outlook', 'Microsoft 365'),
+    ('gmail', 'Google Workspace'),
+    ('imap', 'Other (IMAP/SMTP)'),
+]
+
 # The provider's one status. The form's badge shows it and Settings step 2
 # draws its dot from it (`res.config.settings.x_provider_status`), so the two
 # can never disagree: "Die status moet gedeeld zijn".
@@ -118,7 +127,76 @@ def pantalytics_not_connected():
     sentence is translated in the caller's language, not at import."""
     return _('Signing in with Microsoft needs this Odoo connected to '
              'Pantalytics. An administrator connects it under Settings, '
-             'Mail Pro, step 1.')
+             'Mail Pro, Pantalytics Account.')
+
+
+def settle_set_up(env, rows):
+    """"Set Up" in the link colour on the first row not done, and on no
+    other (#508): a row that is still to do says it by its key `todo`,
+    popped here. The rest of the rows not done read "None"."""
+    todo = next((row for row in rows if row.pop('todo', False)), None)
+    for row in rows:
+        row.pop('todo', None)
+        if row is todo:
+            row.update(value=env._('Set Up'), tone='link')
+        elif not row.get('value') and not row.get('count'):
+            row['value'] = env._('None')
+    return rows
+
+
+def domains_row(env, seen, domains=None):
+    """The Internal Domains row, on Settings and on the Email Provider
+    level alike. `seen`: a mailbox exists, so an empty list is something
+    that broke after set-up, a red count, not the next step."""
+    if domains is None:
+        domains = env['pan.mail.domain'].sudo().search([])
+    row = {'key': 'domains', 'label': env._('Internal Domains')}
+    if len(domains) == 1:
+        row['value'] = display_host(domains.name)
+    elif domains:
+        row['value'] = env._('%s domains') % len(domains)
+    elif seen:
+        row['count'] = 1
+    else:
+        row['todo'] = True
+    return row
+
+
+def notification_state(env, access_state=None):
+    """The mailbox Odoo's own email goes out from, and whether it broke:
+    its sign-in died, or the provider refused it
+    (`pan.mail.setup.notification_mailbox_verified`)."""
+    mailbox = env['mail.mail']._notification_mailbox()
+    if not mailbox:
+        return mailbox, False
+    if access_state is None:
+        access_state = env['pan.mail.setup'].notification_mailbox_verified()[0]
+    broken = access_state == 'broken' or notification_problem(mailbox) is not None
+    return mailbox, broken
+
+
+def notification_problem(mailbox):
+    """Why `mailbox` cannot send Odoo's notifications, as one sentence, or
+    None while it can: no working sign-in, or the provider refused it. The
+    red count on the Notification Mailbox row and on its line in the
+    picker, and the refusal when somebody picks it."""
+    if mailbox._needs_credentials() and not mailbox._has_working_credentials():
+        try:
+            return mailbox._no_credentials_error()
+        except Exception:  # noqa: BLE001 - a broken provider row says so elsewhere
+            return _('%s has no working sign-in.') % mailbox.email
+    if not mailbox._has_working_credentials():
+        return _('%s has no working sign-in.') % mailbox.email
+    problem = mailbox._access_problem()
+    if problem and problem[0] == 'error':
+        return mailbox._access_sentence() or problem[1]
+    if mailbox.owner_count:
+        return _('%(mailbox)s: %(problem)s.', mailbox=mailbox.email,
+                 problem=mailbox.sign_in_problem)
+    return None
+
+
+from .pan_mail_domain import display_host
 
 
 class PanMailProvider(models.Model):
@@ -191,6 +269,19 @@ class PanMailProvider(models.Model):
     # Whether the person reading the form holds a connected account on this
     # provider: the form's Disconnect is theirs to press, never a colleague's.
     my_account_connected = fields.Boolean(compute='_compute_my_account_connected')
+    # The level Settings' Email Provider row opens (#508): its title and its
+    # rows, drawn by `mailpro_rows`. Nothing signed in: the three providers
+    # to choose from. Signed in: who, my mailbox, the internal domains, the
+    # notification mailbox, and Disconnect.
+    level_title = fields.Char(compute='_compute_level')
+    level_rows = fields.Text(compute='_compute_level')
+    # The Notification Mailbox level: every mailbox as a row, a check on the
+    # one that sends, a red count on one that could not; a click moves it.
+    notification_rows = fields.Text(compute='_compute_notification_rows')
+    # A customer's own Azure app, when its row counts: why, in one to three
+    # words, and the key of the row that fixes it (`sign_in`). Only what broke.
+    registration_reason = fields.Char(compute='_compute_registration_reason')
+    registration_fix = fields.Char(compute='_compute_registration_reason')
 
     _provider_uniq = Constraint(
         'UNIQUE(provider)',
@@ -218,6 +309,7 @@ class PanMailProvider(models.Model):
     # -------------------------------------------------------------------------
 
     @api.depends('provider')
+    @api.depends_context('drill_title')
     def _compute_display_name(self):
         """The provider's label, never its code.
 
@@ -227,8 +319,10 @@ class PanMailProvider(models.Model):
         "Microsoft 365". One compute fixes all of them at once.
         """
         labels = dict(PROVIDER_SELECTION)
+        # A level's crumb names the part, "Settings / Email Provider".
+        title = self.env.context.get('drill_title')
         for record in self:
-            record.display_name = labels.get(record.provider) or _('New Provider')
+            record.display_name = title or labels.get(record.provider) or _('New Provider')
 
     # -------------------------------------------------------------------------
     # Application credentials
@@ -269,69 +363,44 @@ class PanMailProvider(models.Model):
                 self.env, record.provider) if record.provider else None
             record.uses_oauth = bool(client is not None and client.uses_oauth)
 
-    def verify_registration(self):
-        """Ask the provider whether the registration just saved is real.
-
-        Called by the form right after a save that touched the registration,
-        so the admin sees the verdict in a dialog instead of discovering it at
-        the consent screen after mailing their users. `status` alone cannot
-        say it: "Not Connected" reads the same for a correct registration
-        nobody has signed in to yet and for three fields of nonsense.
-
-        Returns ``{'verified': bool | None, 'message': str}``. ``None`` means
-        this provider has no check that runs without a user (Google), so
-        signing in is the verification.
-        """
-        self.ensure_one()
-        client = get_provider_client(self.env, self.provider)
-        if not client.uses_oauth:
-            raise UserError(_(
-                '%s has no application registration to verify.'
-            ) % client.provider_label())
-        if self.uses_pantalytics_app():
-            if not self._pantalytics_ready():
-                return {'verified': False, 'message': pantalytics_not_connected()}
-            return {
-                'verified': None,
-                'message': _('%s needs nothing registered here. '
-                             'Signing in is the check.') % client.provider_label(),
-            }
-        if not client.supports_credential_test:
-            return {
-                'verified': None,
-                'message': _('%s checks these at sign-in.') % client.provider_label(),
-            }
-        result = client.test_credentials()
-        return {
-            'verified': bool(result.get('success')),
-            'message': result.get('message') or _('Unknown error'),
-        }
-
     def action_connect_myself(self):
-        """Walk the consent screen as the admin who is filling this form in.
+        """Sign in as the administrator who is on this level.
 
-        `verify_registration` proves the provider knows the registration. Only
-        a real sign-in proves the rest of it: that the Callback URL above matches
-        the one in the provider console, that the permissions were granted, and
-        that this tenant allows users to consent at all. It is also the first
-        connected account, which is what the mailbox setup needs next. The
-        form's Sign in button presses it whenever the provider is not
-        connected; the verify dialog offers it after an own registration was
-        saved. The round lands back on the checklist, not on this form
-        (`_sign_in_from_form`).
+        Only a real sign-in proves an application registration: that the
+        Redirect URI matches the one in the provider console, that the
+        permissions were granted, and that this tenant lets users consent at
+        all. It is also the first connected account, which is what the
+        mailboxes need next. The round lands back on Settings, not on this
+        level (`_sign_in_from_form`). IMAP/SMTP has no sign-in screen: the
+        reader's own account form opens instead, their address filled in.
         """
         self.ensure_one()
+        if not self.uses_oauth:
+            return self._open_imap_account(mine=True)
         return self._sign_in_from_form()
 
-    def _sign_in_from_form(self):
-        """A sign-in started on this form, landing on Settings > Mail Pro.
+    def action_sign_in(self):
+        """The Sign In row of the Google Workspace and own Azure app levels:
+        the values that level asks for are there, then the sign-in. Checked
+        here rather than marked required, so a fresh level is not red before
+        anybody typed."""
+        self.ensure_one()
+        labels = {'client_id': _('Client ID'), 'client_secret': _('Client Secret'),
+                  'tenant_id': _('Tenant ID')}
+        needed = ('client_id', 'client_secret', 'tenant_id') if self.provider == 'outlook' \
+            else ('client_id', 'client_secret')
+        values = {'client_id': self.client_id, 'tenant_id': self.tenant_id,
+                  'client_secret': self.sudo().client_secret_encrypted}
+        missing = [labels[name] for name in needed if not values[name]]
+        if missing:
+            raise UserError(_('%s is missing.') % _(' and ').join(missing))
+        return self.action_connect_myself()
 
-        This form is step 2's page, and once the sign-in worked it has
-        nothing left to offer: a green badge and a breadcrumb nobody sees
-        ("hoe ga ik nou terug?", 3 Nov). The checklist is where the next step
-        is, with step 2 green on it. Every other place a sign-in starts (a
-        mailbox, My Preferences, the banner) keeps landing where it was
-        pressed (`res.users._pan_mail_remember_back`, #370).
+    def _sign_in_from_form(self):
+        """A sign-in started on a level of the Email Provider, landing on
+        Settings > Mail Pro, where the next step is (#370). Every other
+        place a sign-in starts (a mailbox, My Preferences, the banner) keeps
+        landing where it was pressed (`res.users._pan_mail_remember_back`).
         """
         self.ensure_one()
         # Here rather than at the top: importing res_users first would move
@@ -420,10 +489,11 @@ class PanMailProvider(models.Model):
 
     @api.model
     def _pantalytics_connected(self, link=None):
-        """Is this Odoo connected to Pantalytics, step 1, with a key our
-        platform still accepts? Starting a sign-in through the app needs
-        that key; nothing else here does. `link` is the row when the caller
-        already holds it (`ir.http`, once per page load)."""
+        """Is this Odoo connected to Pantalytics, with a key our platform
+        still accepts? The one definition: Settings' Pantalytics Account row
+        says Connected on exactly this answer, so the row and a sign-in
+        through the app can never disagree. `link` is the row when the
+        caller already holds it (`ir.http`, once per page load)."""
         if link is None:
             link = self.env['pan.mail.license'].current()
         return bool(link) and bool(link.key_encrypted) and link.status not in (
@@ -579,10 +649,334 @@ class PanMailProvider(models.Model):
             'pan_mail_pro.action_pan_mail_provider')
         row = self.current() or self.create({'provider': DEFAULT_PROVIDER})
         action.update({
+            'name': _('Email Provider'),
             'res_id': row.id,
             'view_mode': 'form',
             'views': [(self.env.ref('pan_mail_pro.view_pan_mail_provider_form').id, 'form')],
+            'context': {'drill_title': _('Email Provider')},
         })
+        return action
+
+    # -------------------------------------------------------------------------
+    # The level (#508, docs/plans/setup-flow.md)
+    # -------------------------------------------------------------------------
+
+    def level_label(self):
+        """The provider as the level names it: the provider's own product."""
+        self.ensure_one()
+        return dict(LEVEL_LABELS).get(self.provider) or _('Email Provider')
+
+    @api.depends('provider', 'client_id', 'client_secret_encrypted', 'tenant_id',
+                 'registration', 'pantalytics_client_id')
+    @api.depends_context('uid')
+    def _compute_level(self):
+        for record in self:
+            record.invalidate_recordset(['status', 'connected', 'credentials_set'])
+            if record.status == 'connected':
+                record.level_title = record.level_label()
+                groups = record._signed_in_groups()
+            elif record._in_use():
+                # Mailboxes or sign-ins on this provider: it is the one, and
+                # nobody is signed in to it now. Three tiles would offer to
+                # move every mailbox to another provider with one click.
+                record.level_title = record.level_label()
+                groups = [{'rows': [{
+                    'key': 'sign_in', 'label': _('Sign In Again'), 'action': True,
+                    'chevron': False, 'count': 1}]}]
+            else:
+                record.level_title = _('Email Provider')
+                groups = [{'rows': record._choice_rows()}]
+            record.level_rows = json.dumps({'groups': groups})
+
+    @api.depends_context('uid')
+    def _compute_notification_rows(self):
+        Mailbox = self.env['pan.mail.mailbox'].sudo()
+        for record in self:
+            rows = []
+            for mailbox in Mailbox.search([('email', '!=', False)]):
+                row = {'key': 'notify:%s' % mailbox.id, 'label': mailbox.email,
+                       'chevron': False, 'pick': True}
+                if mailbox.is_notification_mailbox:
+                    row['check'] = True
+                if notification_problem(mailbox) is not None:
+                    row['count'] = 1
+                rows.append(row)
+            groups = [{'rows': rows}] if rows else []
+            groups.append({'rows': [{'key': 'new_mailbox', 'label': _('New Mailbox'),
+                                     'action': True, 'chevron': False}]})
+            record.notification_rows = json.dumps({'groups': groups})
+
+    @api.depends('provider', 'registration', 'client_id', 'client_secret_encrypted',
+                 'tenant_id')
+    @api.depends_context('uid')
+    def _compute_registration_reason(self):
+        """Why a customer's own Azure app needs somebody, from what the
+        module saw: Microsoft refused its secret (`pan.mail.error`, since
+        the row last changed), or a sign-in through it died. Only what broke
+        after the first set-up (a mailbox exists) is a reason: a working own
+        app is no fault, and the move to Mail Pro's app is an ordinary row
+        on its level (#369, DESIGN_SYSTEM.md *Red only for what broke*)."""
+        for record in self:
+            record.registration_reason = False
+            record.registration_fix = False
+            if record.provider != 'outlook' or record.registration != 'own':
+                continue
+            reason = record._registration_problem()
+            if reason:
+                record.registration_reason, record.registration_fix = reason
+
+    def _registration_problem(self):
+        self.ensure_one()
+        if not self.env['pan.mail.mailbox'].sudo().search_count([], limit=1):
+            return None
+        errors = self.env['pan.mail.error'].sudo().search([
+            ('provider', 'in', ('outlook', False)),
+            ('create_date', '>=', self.write_date or fields.Datetime.now()),
+        ], order='id desc', limit=20)
+        text = ' '.join((error.message or '').lower() for error in errors)
+        if 'aadsts7000222' in text or ('client secret' in text and 'expired' in text):
+            return _('Secret Expired'), 'sign_in'
+        if 'aadsts7000215' in text or 'client secret value is wrong' in text:
+            return _('Secret Refused'), 'sign_in'
+        if 'application credentials' in text or 'invalid_client' in text:
+            return _('App Refused'), 'sign_in'
+        own = self.env['pan.mail.account'].sudo().with_context(active_test=False).search([
+            ('provider', '=', 'outlook'), ('registration', '=', 'own')])
+        if own and not any(own.mapped('connected')):
+            return _('Sign-In Expired'), 'sign_in'
+        return None
+
+    def _in_use(self):
+        """Does anything already belong to this provider: a sign-in, or a
+        mailbox? Then it is not a choice any more."""
+        self.ensure_one()
+        if not self.provider:
+            return False
+        domain = [('provider', '=', self.provider)]
+        return bool(
+            self.env['pan.mail.account'].sudo().search_count(domain, limit=1)
+            or self.env['pan.mail.mailbox'].sudo().search_count(domain, limit=1))
+
+    def _choice_rows(self):
+        """Nothing signed in: where the company's mail lives."""
+        microsoft = {'key': 'outlook', 'label': _('Microsoft 365'),
+                     'logo': '/pan_mail_pro/static/src/img/microsoft.svg'}
+        if not self._pantalytics_connected():
+            microsoft.update(disabled=True, reason=_('Connect Pantalytics First'))
+        return [
+            microsoft,
+            {'key': 'gmail', 'label': _('Google Workspace'),
+             'logo': '/pan_mail_pro/static/src/img/google.svg'},
+            {'key': 'imap', 'label': _('Other (IMAP/SMTP)'), 'icon': 'fa-envelope-o'},
+        ]
+
+    def _signed_in_groups(self):
+        """Signed in: who, my mailbox and the domains; the notification
+        mailbox with where notifications go for now; Disconnect last."""
+        self.ensure_one()
+        user = self.env.user
+        accounts = self.env['pan.mail.account'].sudo().with_context(active_test=False).search(
+            [('provider', '=', self.provider), ('connected', '=', True)])
+        mine = accounts.filtered(lambda a: a.user_id == user)[:1]
+        seen = bool(self.env['pan.mail.mailbox'].sudo().search_count([], limit=1))
+        who = {'key': 'signed_in', 'label': _('Signed In As'),
+               'value': (mine or accounts[:1]).email or '', 'chevron': False}
+        azure = None
+        if self.provider == 'outlook' and self.registration == 'own':
+            # The own Azure app: its values one level down, under the
+            # level's own name, and red with the reason there.
+            azure = {'key': 'azure_app', 'label': _('Your Azure App')}
+            if self.registration_reason:
+                azure['count'] = 1
+            else:
+                azure['value'] = self.client_id or ''
+        personal = user.x_pan_mail_personal_mailbox_id
+        my_mailbox = {'key': 'my_mailbox', 'label': _('My Mailbox')}
+        if personal:
+            my_mailbox['value'] = personal.email
+        else:
+            my_mailbox['todo'] = True
+        domains = domains_row(self.env, seen)
+
+        notification, broken = notification_state(self.env)
+        ticked = notification if notification.is_notification_mailbox else notification.browse()
+        notification_row = {'key': 'notification', 'label': _('Notification Mailbox')}
+        if broken:
+            notification_row['count'] = 1
+        elif ticked:
+            notification_row['value'] = ticked.email
+        elif notification and self.env['pan.mail.setup'].fallback_holds_mail():
+            # The administrator's mailbox stands in, and mail waits that it
+            # may not send: red, here and summed onto Settings' row.
+            notification_row['count'] = 1
+        else:
+            notification_row['todo'] = True
+        notifications = {'rows': [notification_row]}
+        if notification and not ticked:
+            # The one sentence the owner asked for: none is ticked, and an
+            # administrator's own mailbox sends meanwhile (#509).
+            notifications['footer'] = _('Notifications go out from %s for now.') % notification.email
+        settle_set_up(self.env, [who, my_mailbox, domains, notification_row])
+
+        groups = [{'rows': [who] + ([azure] if azure else []) + [my_mailbox, domains]},
+                  notifications]
+        if mine:
+            groups.append({'rows': [{
+                'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
+                'chevron': False,
+                'confirm': _('Mailboxes that send or sync with your sign-in stop '
+                             'until someone signs in again.'),
+            }]})
+        return groups
+
+    def level_count(self):
+        """The red count Settings' Email Provider row carries: the sum of
+        the counts on this level, so the number leads to where it is."""
+        self.ensure_one()
+        groups = json.loads(self.level_rows or '{}').get('groups', [])
+        return sum(row.get('count') or 0 for group in groups for row in group['rows'])
+
+    def action_open_row(self, key):
+        """What a row of the level opens (`mailpro_rows`)."""
+        self.ensure_one()
+        if key in ('outlook', 'gmail', 'imap'):
+            if self.provider != key:
+                if self._in_use():
+                    raise UserError(_(
+                        'Mailboxes and sign-ins already use %s. Sign in again '
+                        'there, or remove them first.') % self.level_label())
+                self.provider = key
+            if key == 'outlook':
+                if self.registration == 'own':
+                    return self.action_switch_to_pantalytics()
+                return self.action_connect_myself()
+            if key == 'gmail':
+                return self._open_registration_level()
+            return self._open_imap_account()
+        if key == 'sign_in':
+            if not self.uses_oauth:
+                return self._open_imap_account()
+            if self.status == 'not_configured' and not self.uses_pantalytics_app():
+                # A value of the registration is gone: the level that names
+                # it, rather than a sign-in the provider would refuse.
+                return self._open_registration_level()
+            return self.action_connect_myself()
+        if key in ('signed_in', 'azure_app'):
+            if self.provider == 'outlook' and self.registration == 'own':
+                return self._open_registration_level()
+            return False
+        if key == 'my_mailbox':
+            personal = self.env.user.x_pan_mail_personal_mailbox_id
+            if not personal:
+                return self.action_connect_myself()
+            return self._open_mailbox(personal)
+        if key == 'domains':
+            return self.env['ir.actions.act_window']._for_xml_id(
+                'pan_mail_pro.action_pan_mail_domain')
+        if key == 'notification':
+            if self.env['pan.mail.mailbox'].sudo().search_count([], limit=1):
+                return self._open_notification_level()
+            return self._new_notification_mailbox()
+        if key == 'new_mailbox':
+            return self._new_notification_mailbox()
+        if key.startswith('notify:'):
+            return self._make_notification_mailbox(int(key[len('notify:'):]))
+        if key == 'disconnect':
+            return self.action_disconnect_myself()
+        return False
+
+    def _open_notification_level(self):
+        """The Notification Mailbox level: the mailboxes as rows, the one
+        that sends ticked."""
+        title = _('Notification Mailbox')
+        return {
+            'type': 'ir.actions.act_window',
+            'name': title,
+            'res_model': self._name,
+            'res_id': self.id,
+            'view_mode': 'form',
+            'views': [(self.env.ref(
+                'pan_mail_pro.view_pan_mail_provider_notification_form').id, 'form')],
+            'target': 'current',
+            'context': {'drill_title': title},
+        }
+
+    def _make_notification_mailbox(self, mailbox_id):
+        """A row of the picker: that mailbox sends the notifications from
+        now on, in one write that unticks the other (`_hand_over_
+        notifications`), and the level closes. A mailbox that could not
+        send them is refused, naming why."""
+        mailbox = self.env['pan.mail.mailbox'].browse(mailbox_id).exists()
+        if not mailbox:
+            raise UserError(_('That mailbox no longer exists.'))
+        if not mailbox.is_notification_mailbox:
+            problem = notification_problem(mailbox.sudo())
+            if problem:
+                raise UserError(_('%(mailbox)s cannot send the notifications. %(why)s',
+                                  mailbox=mailbox.email, why=problem))
+            mailbox.write({'is_notification_mailbox': True})
+        return {'type': 'ir.actions.act_window_close', 'mailpro_back': True}
+
+    def _new_notification_mailbox(self):
+        """A new mailbox, ticked already. A notification mailbox needs an
+        owner whose sign-in sends with it (`_check_owner_required`): the
+        person setting it up, which they can change before saving. It is
+        shared all the same, since it is not an address they signed in
+        with."""
+        action = self.env['ir.actions.act_window']._for_xml_id(
+            'pan_mail_pro.action_pan_mail_mailbox')
+        action.update({'name': _('New Mailbox'), 'view_mode': 'form',
+                       'views': [(False, 'form')],
+                       'context': {'pan_mail_verify_on_save': True,
+                                   'default_is_notification_mailbox': True,
+                                   'default_owner_user_id': self.env.uid}})
+        return action
+
+    def _open_mailbox(self, mailbox):
+        action = self.env['ir.actions.act_window']._for_xml_id(
+            'pan_mail_pro.action_pan_mail_mailbox')
+        action.update({'res_id': mailbox.id, 'view_mode': 'form',
+                       'views': [(False, 'form')]})
+        return action
+
+    def _open_registration_level(self):
+        """One level down: the application registration's values and Sign
+        In. Google Workspace's OAuth client, or a customer's own Azure app."""
+        if self.provider == 'gmail':
+            title, view = _('Google Workspace'), 'pan_mail_pro.view_pan_mail_provider_google_form'
+        else:
+            title, view = _('Your Azure App'), 'pan_mail_pro.view_pan_mail_provider_azure_form'
+        return {
+            'type': 'ir.actions.act_window',
+            'name': title,
+            'res_model': self._name,
+            'res_id': self.id,
+            'view_mode': 'form',
+            'views': [(self.env.ref(view).id, 'form')],
+            'target': 'current',
+            'context': {'drill_title': title},
+        }
+
+    def _open_imap_account(self, mine=False):
+        """Other (IMAP/SMTP): the account form, a server, login and password
+        per address. The list once there is an account. `mine`: the
+        reader's own account, their address and their user filled in."""
+        action = self.env['ir.actions.act_window']._for_xml_id(
+            'pan_mail_pro.action_pan_mail_account')
+        action['context'] = {'default_provider': 'imap'}
+        own = self._imap_accounts().filtered(lambda a: a.user_id == self.env.user)[:1] \
+            if mine else None
+        if own:
+            # Already there: their account, not a second one the one-per-
+            # provider rule would refuse at Save.
+            action.update({'res_id': own.id, 'view_mode': 'form',
+                           'views': [(False, 'form')]})
+            return action
+        if mine:
+            action['context'].update(default_email=self.env.user.email or False,
+                                     default_user_id=self.env.uid)
+        if mine or not self._imap_accounts():
+            action.update({'view_mode': 'form', 'views': [(False, 'form')]})
         return action
 
     @api.model

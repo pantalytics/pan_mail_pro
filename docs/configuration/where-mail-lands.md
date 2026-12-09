@@ -50,7 +50,7 @@ cannot go stale.
 
 ## Mail Routing log
 
-**Settings → Technical → Email → Mail Pro → Mail Routing**
+**Settings → Technical → Email → Mail Pro → Mail Log**
 
 One row per delivered email, recording which rule placed it, how confident that
 rule was, and every candidate it considered and rejected.

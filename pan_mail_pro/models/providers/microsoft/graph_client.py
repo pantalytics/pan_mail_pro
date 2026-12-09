@@ -1570,13 +1570,59 @@ class MicrosoftGraphClient(models.AbstractModel):
         except Exception as e:
             _logger.warning(f"[Graph API] Could not read the signed-in user: {e}")
             return identity_shape(tenant_id=claims.get('tid'))
+        email = user_info.get('mail') or user_info.get('userPrincipalName')
         return identity_shape(
-            email=user_info.get('mail') or user_info.get('userPrincipalName'),
+            email=email,
             name=user_info.get('displayName'),
             provider_user_id=user_info.get('id') or claims.get('oid'),
             principal_name=user_info.get('userPrincipalName'),
             tenant_id=claims.get('tid'),
+            addresses=self._proxy_addresses(token, user_info.get('mail')),
         )
+
+    @api.model
+    def _proxy_addresses(self, token, mail=None):
+        """The SMTP addresses of the signed-in user's own mailbox, lower
+        case, or None when `/me` would not say.
+
+        `proxyAddresses` on `/me` needs only `User.Read`, which every grant
+        carries (docs/research/provider-probes.md, "Is this address the
+        sign-in's own"). `SMTP:` is the primary, `smtp:` an alias or a second
+        domain; `SIP:`, `X500:` and the rest are not mail addresses. A call
+        of its own rather than one more `$select` on the identity read: an
+        identity that came back empty would refuse the whole connect, and
+        this answer is worth less than that. No retry loop, as for a probe.
+        """
+        try:
+            response = requests.get(
+                'https://graph.microsoft.com/v1.0/me?$select=mail,proxyAddresses',
+                headers={'Authorization': f'Bearer {token}'}, timeout=10)
+            response.raise_for_status()
+            payload = response.json()
+        except Exception as e:  # noqa: BLE001 - the string match stands in
+            _logger.info('[Graph API] Could not read the sign-in\'s addresses: %s', e)
+            return None
+        proxies = payload.get('proxyAddresses') if isinstance(payload, dict) else None
+        if not isinstance(proxies, list):
+            return None
+        addresses = []
+        for proxy in [f"smtp:{mail or payload.get('mail') or ''}"] + proxies:
+            kind, _sep, address = str(proxy).partition(':')
+            address = address.strip().lower()
+            if kind.lower() == 'smtp' and '@' in address and address not in addresses:
+                addresses.append(address)
+        return addresses or None
+
+    @api.model
+    def account_addresses(self, account):
+        """`/me`'s proxy addresses with the account's own token (see contract)."""
+        try:
+            token = self.get_valid_token(account)
+        except Exception as e:  # noqa: BLE001 - no token, nothing to ask with
+            _logger.info('[Graph API] No token to read the addresses of %s: %s',
+                         account.email, e)
+            return None
+        return self._proxy_addresses(token, account.email)
 
     # The tenant placeholders a multi-tenant registration may carry instead of
     # a tenant id. A sign-in from any directory is what those ask for.

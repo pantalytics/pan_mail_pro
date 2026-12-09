@@ -35,6 +35,117 @@ _logger = logging.getLogger(__name__)
 PARAM_DOMAINS = 'pan_mail_pro.internal_domains'
 
 _SPLIT_RE = re.compile(r'[\s,;]+')
+# A host name: labels of letters, digits and inner hyphens, at most 63 each,
+# a top-level label of letters, 253 characters in all (RFC 1035, 1123).
+# An internationalised name is matched in its ASCII form (`ascii_host`), so
+# the top-level label may also be punycode: `xn--p1ai` is .рф.
+_LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+HOST_RE = re.compile(r'^(?:%s\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$' % _LABEL)
+MAX_DOMAIN_LENGTH = 253
+
+
+try:  # Ships with `requests`, so on every image Odoo runs on.
+    import idna as _idna
+except ImportError:  # pragma: no cover - the fallback below refuses instead
+    _idna = None
+
+# The full stops UTS #46 treats as a label separator: ideographic, fullwidth
+# and halfwidth. An address typed on a Japanese or Chinese keyboard carries
+# them, and read as letters they made `ascii_host` answer '' -- which in
+# `is_internal` is "not ours", the open side of a gate meant to fail closed.
+_IDNA_DOTS = str.maketrans({'\u3002': '.', '\uff0e': '.', '\uff61': '.'})
+# The characters IDNA2003 and IDNA2008 disagree on: Python's own `idna`
+# codec (2003) maps `straße.de` to `strasse.de`, somebody else's domain.
+# Without the `idna` package nothing here can encode them right, so a host
+# that carries one is refused rather than compared as another one.
+_DEVIATIONS = frozenset('\u00df\u03c2\u200c\u200d')
+
+
+def ascii_host(host):
+    """`host` lower-cased, in its ASCII (punycode) form: `bücher.de` is
+    `xn--bcher-kva.de`, which is how it travels in a mail header and the
+    one form the list stores and compares on.
+
+    IDNA2008 with the UTS #46 mapping, non-transitional, the way browsers
+    and mail servers resolve a name today: `straße.de` is
+    `xn--strae-oqa.de`, never `strasse.de`. The ideographic full stops
+    (`。．｡`) are dots. '' when it cannot be a host name: a label that is
+    no letters or digits (an emoji), an empty or overlong label. Whether the
+    result is a host name is `HOST_RE`'s question."""
+    host = (host or '').translate(_IDNA_DOTS).strip().lower().strip('.')
+    if host.isascii():
+        return host
+    if _idna is not None:
+        try:
+            return _idna.encode(host, uts46=True, transitional=False).decode('ascii').lower()
+        except (UnicodeError, ValueError):
+            return ''
+    if _DEVIATIONS & set(host) or not all(ch.isalnum() or ch in '.-' for ch in host):
+        return ''
+    try:
+        return host.encode('idna').decode('ascii')
+    except UnicodeError:
+        return ''
+
+
+def display_host(host):
+    """The Unicode form of a stored host, for reading: `xn--bcher-kva.de`
+    reads `bücher.de`. The input unchanged when it does not decode, so a
+    screen never shows less than what is stored."""
+    if not host:
+        return host or ''
+    try:
+        if _idna is not None:
+            return _idna.decode(host)
+        return host.encode('ascii').decode('idna')
+    except (UnicodeError, ValueError):
+        return host
+
+
+def normalize_address(email: str) -> str:
+    """An address in the one form two of them are compared in: stripped,
+    the local part as written (it is the mailbox's to interpret), the
+    domain lower-cased and in its ASCII form (`ascii_host`), so a provider
+    that reports `jan@xn--bcher-kva.de` matches a row stored as
+    `jan@bücher.de` and the other way round. '' for nothing; an address
+    without `@`, or whose domain is no host name, comes back stripped
+    with only its case changed, so it still compares equal to itself."""
+    if not email:
+        return ''
+    email = email.strip()
+    local, at, domain = email.rpartition('@')
+    if not at:
+        return email
+    return '%s@%s' % (local, ascii_host(domain) or domain.translate(_IDNA_DOTS).lower())
+
+
+def address_key(email: str) -> str:
+    """The key two addresses are compared on: `normalize_address`, then
+    lower case whole. `jan@bücher.de` and `JAN@xn--bcher-kva.de` are one
+    key; a comparison on `.strip().lower()` alone told them apart, and an
+    owner signed in on the Unicode spelling then read as somebody else."""
+    return normalize_address(email).lower()
+
+
+def address_spellings(email: str) -> list:
+    """The spellings one address may be stored under: as given, in the
+    ASCII form and in the Unicode form, for an `=ilike` pre-filter before
+    `address_key` decides in Python."""
+    email = (email or '').strip()
+    if not email:
+        return []
+    ascii_form = normalize_address(email)
+    local, at, domain = ascii_form.rpartition('@')
+    unicode_form = '%s@%s' % (local, display_host(domain)) if at else ascii_form
+    return list(dict.fromkeys((email, ascii_form, unicode_form)))
+
+
+def address_domain(field: str, email: str) -> list:
+    """A search domain matching `field` against every spelling of `email`."""
+    spellings = address_spellings(email)
+    if not spellings:
+        return [(field, '=', False)]
+    return ['|'] * (len(spellings) - 1) + [(field, '=ilike', s) for s in spellings]
 
 # Domains that belong to a mail provider rather than to a company.
 #
@@ -86,6 +197,12 @@ class PanMailDomain(models.Model):
              'domains stays out of Odoo.',
     )
 
+    @api.depends('name')
+    def _compute_display_name(self):
+        """Stored in ASCII, read in Unicode: `bücher.de`, not its punycode."""
+        for record in self:
+            record.display_name = display_host(record.name)
+
     _name_unique = Constraint(
         'UNIQUE(name)',
         'That domain is already on the list.',
@@ -110,31 +227,55 @@ class PanMailDomain(models.Model):
 
     @api.model
     def _clean_one(self, raw):
-        parsed = self._parse(raw)
-        if not parsed:
-            raise ValidationError(_(
-                '%s is not a domain. Enter something like company.com.'
-            ) % (raw or ''))
-        return parsed[0]
+        """One row is one domain: every word typed has to be part of it,
+        so `my company.com` is refused rather than stored as half of it."""
+        chunks = [chunk for chunk in _SPLIT_RE.split(raw or '') if chunk.strip()]
+        hosts = {self._host(chunk) for chunk in chunks}
+        if len(chunks) < 1 or '' in hosts or len(hosts) != 1:
+            raise ValidationError(_('Enter a domain such as company.com.'))
+        return hosts.pop()
 
     # -------------------------------------------------------------------------
     # Reading / writing the configuration
     # -------------------------------------------------------------------------
     @api.model
+    def _host(self, chunk):
+        """One typed chunk as a bare host, or '' when it is not one.
+
+        What an admin pastes: `@Company.COM`, a whole address, the company's
+        website (`https://www.company.com/contact`). All of them are the
+        domain `company.com`; an emoji, a sentence or a 500-character string
+        is no domain at all, and an empty answer is what refuses it. The list
+        fails closed on what it lets in: a domain that is not one matches no
+        address, and reads as configured while protecting nothing.
+        """
+        chunk = (chunk or '').strip().lower()
+        if '://' in chunk:
+            chunk = urlparse(chunk).hostname or ''
+        chunk = chunk.lstrip('@')
+        if '@' in chunk:  # somebody pasted a whole address
+            chunk = chunk.rsplit('@', 1)[1]
+        chunk = chunk.split('/', 1)[0].split(':', 1)[0].strip('.')
+        if chunk.startswith('www.') and chunk.count('.') > 1:
+            chunk = chunk[4:]
+        chunk = ascii_host(chunk)
+        if len(chunk) > MAX_DOMAIN_LENGTH or not HOST_RE.match(chunk):
+            return ''
+        return chunk
+
+    @api.model
     def _parse(self, raw):
         """Turn free text into a clean, de-duplicated list of domains.
 
         Accepts what an admin actually types: commas, semicolons, newlines,
-        `@domain.com`, `Domain.COM`, a full address pasted by accident.
+        `@domain.com`, `Domain.COM`, a full address or a website pasted by
+        accident (`_host`). What is no host name is left out.
         """
         domains = []
         for chunk in _SPLIT_RE.split(raw or ''):
-            chunk = chunk.strip().lower().lstrip('@')
-            if '@' in chunk:  # somebody pasted a whole address
-                chunk = chunk.rsplit('@', 1)[1]
-            chunk = chunk.strip('.')
-            if chunk and '.' in chunk and chunk not in domains:
-                domains.append(chunk)
+            host = self._host(chunk)
+            if host and host not in domains:
+                domains.append(host)
         return domains
 
     @api.model
@@ -211,7 +352,9 @@ class PanMailDomain(models.Model):
         """
         if not email or '@' not in email:
             return False
-        domain = email.rsplit('@', 1)[1].strip().lower().strip('.')
+        # The list is stored in ASCII form, so an address whose domain
+        # arrives in Unicode (SMTPUTF8) is compared in the same form.
+        domain = ascii_host(email.rsplit('@', 1)[1])
         if domains is None:
             domains = self.get_domains()
         return bool(domain) and domain in domains

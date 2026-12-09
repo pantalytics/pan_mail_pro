@@ -131,10 +131,11 @@ redirect-URI en wat de callback daarna opslaat zijn alleen hier te zien. De
 dev-instance heeft een publieke https-URL met dezelfde vorm als productie, wat
 `localhost:8069` nooit heeft.
 
-- [ ] Instellingen → Mail Pro, stap 2: provider kiezen, client ID / secret
-      (en bij Microsoft de tenant) invullen, opslaan. Het verificatiedialoog
-      zegt of de registratie klopt, en biedt daarna het inloggen aan
-- [ ] De **Callback URL** op het providerformulier letterlijk kopiëren naar
+- [ ] Instellingen → Mail Pro → rij **Email Provider**: Microsoft 365 logt
+      meteen in; Google Workspace vraagt eerst Client ID / Client Secret, met
+      de rijen **Create in Google Cloud** en **Sign In with Google**. Een
+      ontbrekende waarde wordt bij Sign In genoemd
+- [ ] De **Redirect URI** op dat niveau letterlijk kopiëren naar
       Azure / Google Cloud Console. Een afwijkende URI faalt pas op het
       consent-scherm, nooit in Odoo
 - [ ] Als admin inloggen via Mijn Profiel → Mail Pro → **Connect mailbox**:
@@ -326,14 +327,14 @@ De server staat op mcp.pantalytics.com; CI mockt elke call ernaartoe. Connect,
 goedkeuring en de dagelijkse heartbeat zijn alleen tegen de echte server te
 zien.
 
-- [ ] Nieuwe database: Instellingen → Mail Pro toont alleen stap 1 met
-      **Connect to Pantalytics**; de Inbox toont één kaart met één knop en
+- [ ] Nieuwe database: Instellingen → Mail Pro toont alleen de rij
+      **Pantalytics Account** met **Set Up**; de Inbox toont één kaart met één knop en
       geen panes; de sync-cron haalt niets op
 - [ ] **Connect to Pantalytics**: nieuw tabblad op Pantalytics met de code al
       in de link, inloggen, controleren dat de pagina déze Odoo noemt,
-      goedkeuren, knop terug naar Odoo (`/mail_pro/pantalytics/return`). Stap
-      1 zegt nu "Connected by" met het Pantalytics-account, de Odoo-gebruiker
-      en het tijdstip
+      goedkeuren, knop terug naar Odoo (`/mail_pro/pantalytics/return`). De rij
+      Pantalytics Account zegt nu "Connected"; de accountpagina erachter noemt
+      het Pantalytics-account, de Odoo-gebruiker en het tijdstip
 - [ ] Terugknop niet gebruiken maar het tabblad sluiten: in Odoo staat de
       koppeling op "Waiting for approval"; **Check approval** haalt de sleutel
       alsnog op. Te vroeg drukken geeft een melding, geen fout
@@ -346,7 +347,7 @@ zien.
 - [ ] Pantalytics onbereikbaar maken (hosts-file): de heartbeat faalt met
       één rij in Errors (`license.heartbeat_failed`), de sync blijft werken op
       de gecachte entitlement; na 14 dagen zonder antwoord niet meer
-- [ ] **Disconnect** op stap 1: sync stopt, Inbox toont weer de kaart,
+- [ ] **Disconnect** op de accountpagina (rij Pantalytics Account): sync stopt, Inbox toont weer de kaart,
       uitgaande mail blijft werken (nooit gegijzeld)
 - [ ] Op een geneutraliseerde kopie (backup terugzetten): geen Connect-knop,
       geen heartbeat, Sync Now zegt waarom
@@ -396,8 +397,9 @@ met de eerste vier).**
 - [x] Reconnect (de consent-callback checkt meteen): rij voor de eigen
       sign-in met *can read: yes*; `access_checked_date` gezet; geen rij in
       Errors
-- [x] Eerste systeemmail vanaf notifications@: aangekomen; rij *can send: yes*; stap 4
-      van de checklist groen (Settings → Mail Pro)
+- [x] Eerste systeemmail vanaf notifications@: aangekomen; rij *can send: yes*; de rij
+      Notification Mailbox toont het adres, zonder rode telling (Settings →
+      Mail Pro → Email Provider)
 - [x] Disconnect, dan Connect mailbox onder My Preferences → Mail Pro: het
       consent-scherm is ongewijzigd, geen *needs admin approval*
 - [ ] **De Emovr-vorm.** Maak een shared mailbox voor een adres waar jouw

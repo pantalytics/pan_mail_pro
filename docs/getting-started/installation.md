@@ -94,7 +94,7 @@ copy. Mail is shown, not sent."
 
 ## Step 3: Connect to Pantalytics
 
-**Settings → Mail Pro → Connect to Pantalytics**. Pantalytics opens in the
+**Settings → Mail Pro**, click the **Pantalytics Account** row (**Set Up**). Pantalytics opens in the
 same tab with a code filled in: sign in, check it names this Odoo, approve.
 You land back in Odoo, connected. No account yet? Create one first at
 <a href="https://mcp.pantalytics.com/admin/mail-pro" target="_blank">mcp.pantalytics.com/admin/mail-pro</a>.

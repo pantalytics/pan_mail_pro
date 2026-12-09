@@ -14,11 +14,33 @@ mailbox every minute) and is worth a day, so the list shows the mailbox is
 being read. A run that read something, or failed, is kept thirty days, the
 same as the error ledger.
 """
+import json
 import logging
+import re
+
+from babel.dates import format_skeleton, format_time
 
 from odoo import api, fields, models, _
+from odoo.tools.misc import babel_locale_parse
 
 _logger = logging.getLogger(__name__)
+
+
+def short_stamp(record, value):
+    """A moment as the web client writes one beside it: month, day and
+    time in the reader's language and time zone ("Dec 9, 6:16 PM",
+    "9 dec, 18:16"), so a row's text matches the date fields around it."""
+    if not value:
+        return ''
+    when = fields.Datetime.context_timestamp(record, value)
+    locale = babel_locale_parse(record.env.lang or 'en_US')
+    # Day and time apart, joined the locale's way: the combined `MMMdjmm`
+    # skeleton is unknown to the CLDR the Odoo images ship (babel 2.10
+    # matches it to nothing and raises KeyError: None).
+    day = format_skeleton('MMMd', when, locale=locale)
+    clock = format_time(when, 'short', tzinfo=when.tzinfo, locale=locale)
+    joined = str(locale.datetime_formats.get('short') or '{1} {0}')
+    return joined.replace('{1}', day).replace('{0}', clock)
 
 # How long a run that read nothing and failed nothing is kept.
 EMPTY_RUN_RETENTION_DAYS = 1
@@ -28,6 +50,162 @@ RUN_RETENTION_DAYS = 30
 # The context key the fetch carries its run on, so the routing log and the
 # counters find it without every method in the chain taking an argument.
 RUN_CTX = 'pan_mail_sync_run_id'
+
+# What a failure that never reached the provider reads like: the network,
+# TLS, a name that does not resolve. requests and urllib3 say it in these.
+_UNREACHABLE = ('could not reach', 'httpsconnectionpool', 'connectionerror',
+                'connection refused', 'connection reset', 'connection aborted',
+                'timed out', 'timeout', 'sslerror', 'name or service not known',
+                'temporary failure in name resolution', 'max retries exceeded',
+                'network is unreachable')
+
+
+def unreachable(error):
+    """Did this failure never get an answer from the provider? Read off the
+    whole chain: a client raises its own UserError from inside the except
+    that caught the network error, so the cause is one `__context__` down."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        name = type(error).__name__.lower()
+        if name in ('connectionerror', 'timeout', 'sslerror', 'connecttimeout',
+                    'readtimeout') or any(word in str(error).lower() for word in _UNREACHABLE):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def error_text(error):
+    """What a failure says, to store: its first line, and the first line of
+    every exception under it with that exception's type.
+
+    The kind of failure (`failure_words`) is read off this later, so it
+    has to keep the words `unreachable` reads off the chain: a client
+    raises its own UserError, in the reader's language, from inside the
+    except that caught the network error, and only the cause says so in
+    the words of `requests` and `ssl`. Never a sentence translated for
+    the screen: in Dutch that read every unreachable provider as one that
+    refused (#3, improve2).
+    """
+    parts, seen, first = [], set(), True
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        text = str(error).strip()
+        line = text.splitlines()[0][:200] if text else ''
+        if first:
+            parts.append(line or type(error).__name__)
+        else:
+            parts.append('%s: %s' % (type(error).__name__, line) if line
+                         else type(error).__name__)
+        first = False
+        error = error.__cause__ or error.__context__
+    head, causes = parts[0], parts[1:]
+    return '%s (%s)' % (head, '; '.join(causes)) if causes else head
+
+
+# What a stored failure says, by kind: the words of the red row, the plain
+# sentence the mailbox form and the Inbox show, and the one fix row under
+# the red row. Read off the raw text the run and the mailbox keep
+# (`error_text`), never off a translated sentence. First match wins, so the
+# specific kinds come before the broad ones.
+_SIGN_IN_EXPIRED = ('invalid_grant', 'expired or been revoked', 'token_revoked',
+                    'reconnect your', 'refresh token')
+_APP_REFUSED = ('invalid_client', 'unauthorized_client', 'application credentials',
+                "mail pro's microsoft app", 'aadsts7000')
+_NO_SIGN_IN = ('no usable credentials', 'has no connected', 'no connected',
+               'nobody is connected', 'has no owner', 'has no credentials', 'sign in to ')
+_LOGIN_REFUSED = ('authentication failed', 'authenticationfailed', 'login failed',
+                  'invalid credentials', '535', 'auth failed')
+_NO_MAILBOX = ('mailboxnotenabled', 'resourcenotfound', 'no mailbox at',
+               'mailbox not found', 'mailboxnotfound')
+_ACCESS_DENIED = ('erroraccessdenied', 'access denied', 'accessdenied', 'forbidden',
+                  'erroritemnotfound', '403', 'may not', 'not allowed', 'insufficient')
+_BUSY = ('503', '502', '504', '429', 'service unavailable', 'too many requests',
+         'throttl', 'server busy', 'bad gateway', 'gateway timeout')
+
+
+# The keys of a fix row (`pan.mail.mailbox._fix_row`) a run passes on.
+FIX_KEYS = ('sign_in', 'pick_owner', 'check_access', 'run_now', 'server_login', 'provider')
+
+
+def _pattern(words):
+    """One regex for a list of words. A status code is a whole token: a
+    `403` inside a GUID or a trace id (`Trace ID: 4031a2b3-...-503c`) is
+    no answer from the provider, so a digit, letter or dash on either side
+    keeps it from matching. The other words match anywhere, as before."""
+    parts = []
+    for word in words:
+        if word.isdigit():
+            parts.append(r'(?<![\w-])%s(?![\w-])' % word)
+        else:
+            parts.append(re.escape(word))
+    return re.compile('|'.join(parts))
+
+
+_KINDS = tuple((kind, _pattern(words)) for kind, words in (
+    ('sign_in_expired', _SIGN_IN_EXPIRED),
+    ('app_refused', _APP_REFUSED),
+    ('no_sign_in', _NO_SIGN_IN),
+    ('login_refused', _LOGIN_REFUSED),
+    ('no_mailbox', _NO_MAILBOX),
+    ('access_denied', _ACCESS_DENIED),
+    ('unreachable', _UNREACHABLE),
+    ('busy', _BUSY)))
+
+
+def failure_kind(message):
+    """The kind of a stored failure, one of the keys of `FAILURE_TEXT`."""
+    text = (message or '').lower()
+    for kind, pattern in _KINDS:
+        if pattern.search(text):
+            return kind
+    return 'refused'
+
+
+def failure_text(kind):
+    """(words, sentence, fix) of a kind: the red row, the plain sentence,
+    and the key of the one row that fixes it (`sign_in`, `check_access`,
+    `run_now`, `server_login`, `provider`). A function so the words are
+    translated in the reader's language, not at import."""
+    return {
+        'sign_in_expired': (_('Sign-In Expired'),
+                            _('The sign-in that reads this mailbox expired. Sign in again.'),
+                            'sign_in'),
+        'app_refused': (_('App Sign-In Refused'),
+                        _('The provider refused the app this Odoo signs in with. An '
+                          'administrator checks it under Settings, Mail Pro, Email Provider.'),
+                        'provider'),
+        'no_sign_in': (_('No Sign-In for This Address'),
+                       _('Nobody is signed in who can read this mailbox.'),
+                       'sign_in'),
+        'login_refused': (_('Login Refused'),
+                          _('The mail server refused the login of this mailbox.'),
+                          'server_login'),
+        'no_mailbox': (_('No Mailbox at This Address'),
+                       _('There is no mailbox at this address.'),
+                       'check_access'),
+        'access_denied': (_('Access Denied'),
+                          _('The sign-in may not open this mailbox. Give it access in your '
+                            'mail admin, then check access again.'),
+                          'check_access'),
+        'unreachable': (_('Provider Unreachable'),
+                        _('The provider could not be reached. The sync tries again every '
+                          'minute.'),
+                        'run_now'),
+        'busy': (_('Provider Busy'),
+                 _('The provider asked the sync to wait. It tries again every minute.'),
+                 'run_now'),
+        'refused': (_('Provider Refused'),
+                    _('The provider refused the last sync run.'),
+                    'check_access'),
+    }[kind]
+
+
+def failure_words(message):
+    """A run's failure in one to three words, for a red row: why the
+    provider could not be reached or answered no. The sentence it said is
+    in the error ledger, never on the row."""
+    return failure_text(failure_kind(message))[0]
 
 
 class PanMailSyncRun(models.Model):
@@ -94,8 +272,9 @@ class PanMailSyncRun(models.Model):
                 'state': 'failed' if error else 'done',
             }
             if error:
-                vals['message'] = str(error).splitlines()[0][:256] if str(error) else \
-                    type(error).__name__
+                # Raw, never translated: `failure_words` reads it later.
+                vals['message'] = error_text(error)[:256] if not isinstance(error, str) \
+                    else (error.splitlines()[0][:256] if error.strip() else error)
             run.write(vals)
 
     @api.autovacuum
@@ -120,10 +299,86 @@ class PanMailSyncRun(models.Model):
         action['context'] = {}
         return action
 
+    # A run's line in the list, and its rows (15-drill-down.md): grey values,
+    # and a red count only on a run that failed.
+    run_label = fields.Char(string='Started As', compute='_compute_list_values')
+    took_text = fields.Char(string='Took Text', compute='_compute_list_values')
+    started_text = fields.Char(string='Started Text', compute='_compute_list_values')
+    failed_count = fields.Integer(string='Failed', compute='_compute_list_values')
+    rows = fields.Text(compute='_compute_rows')
+
+    @api.depends('kind', 'started_by', 'took', 'started', 'state', 'error_count')
+    def _compute_list_values(self):
+        kinds = dict(self._fields['kind']._description_selection(self.env))
+        for run in self:
+            if run.kind == 'incoming':
+                run.run_label = _('Run Now') if run.started_by else _('Schedule')
+            else:
+                run.run_label = kinds.get(run.kind, '')
+            run.took_text = _('%s s', round(run.took)) if run.state != 'running' else ''
+            run.started_text = short_stamp(run, run.started)
+            run.failed_count = (run.error_count or 1) if run.state == 'failed' else 0
+
+    @api.depends_context('uid')
+    @api.depends('run_label', 'took_text', 'read_count', 'linked_count', 'state', 'message',
+                 'log_ids.needs_review', 'log_ids.landed_on')
+    def _compute_rows(self):
+        for run in self:
+            facts = [
+                {'key': 'run', 'label': _('Run'), 'value': run.run_label, 'chevron': False},
+                {'key': 'took', 'label': _('Took'), 'value': run.took_text, 'chevron': False},
+                {'key': 'read', 'label': _('Read'), 'value': str(run.read_count),
+                 'chevron': False},
+                {'key': 'linked', 'label': _('Linked'), 'value': str(run.linked_count),
+                 'chevron': False},
+            ]
+            groups = []
+            if run.state == 'failed':
+                # Why, in one to three red words, and the one row that fixes
+                # it under them; the sentence is in the error ledger.
+                words, _sentence, fix = failure_text(failure_kind(run.message))
+                reason = [{'key': 'reason', 'label': words, 'tone': 'danger',
+                           'chevron': False}]
+                fix_row = run.mailbox_id._fix_row(fix) if fix and run.mailbox_id else None
+                if fix_row:
+                    reason.append(fix_row)
+                groups.append({'rows': reason})
+            groups.append({'rows': facts})
+            mails = []
+            for log in run.log_ids:
+                row = {'key': 'log:%s' % log.id,
+                       'label': log.subject or log.email_from or _('(no subject)')}
+                if log.review_badge:
+                    row['count'] = 1
+                else:
+                    row['value'] = log.landed_on or ''
+                mails.append(row)
+            if mails:
+                groups.append({'title': _('Mails'), 'rows': mails})
+            run.rows = json.dumps({'groups': groups})
+
+    def action_open_row(self, key):
+        """A mail of the run opens where it was routed; one that waits for
+        review opens its own log line, which carries the suggestion."""
+        self.ensure_one()
+        if key in FIX_KEYS:
+            # The fix under a failed run's reason: the mailbox's own row.
+            return self.mailbox_id.action_open_row(key)
+        if not key.startswith('log:'):
+            return False
+        log = self.log_ids.filtered(lambda line: str(line.id) == key[4:])
+        if not log:
+            return False
+        if not log.review_badge:
+            target = log.action_open_target()
+            if target:
+                return target
+        return {'type': 'ir.actions.act_window', 'res_model': 'pan.mail.routing.log',
+                'res_id': log.id, 'views': [(False, 'form')], 'target': 'current'}
+
     def _compute_display_name(self):
         kinds = dict(self._fields['kind']._description_selection(self.env))
         for run in self:
-            when = fields.Datetime.context_timestamp(run, run.started) if run.started else None
             run.display_name = '%s, %s' % (
                 kinds.get(run.kind, ''),
-                when.strftime('%d %b %H:%M') if when else _('not started'))
+                short_stamp(run, run.started) or _('not started'))

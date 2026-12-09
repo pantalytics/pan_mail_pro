@@ -132,15 +132,6 @@ class TestPantalyticsAppRow(TransactionCase):
         row = self.Provider.create({'provider': 'outlook', 'pantalytics_client_id': APP_ID})
         self.assertTrue(row._credentials_present())
 
-    def test_the_form_check_points_at_step_1_without_a_connection(self):
-        row = self.Provider.create({'provider': 'outlook'})
-        answer = row.verify_registration()
-        self.assertIs(answer['verified'], False)
-        self.assertIn('step 1', answer['message'])
-        connect_to_pantalytics(self.env)
-        answer = row.verify_registration()
-        self.assertIsNone(answer['verified'], 'signing in is the check')
-
     def test_step_2_s_row_makes_the_provider_and_opens_it_saved(self):
         """No row yet: the step 2 row makes Microsoft 365 through the app,
         saved, and opens its form on it rather than on `/new` (3 Nov, #382)."""
@@ -185,7 +176,7 @@ class TestMicrosoftStart(TransactionCase):
         self.assertEqual(call['json'], {'return_url': base + '/mail_pro/microsoft/return'})
 
     def test_no_key_no_call_and_a_pointer_to_step_1(self):
-        with self.platform(), self.assertRaisesRegex(UserError, 'step 1'):
+        with self.platform(), self.assertRaisesRegex(UserError, 'Pantalytics Account'):
             self.env['pan.mail.license'].microsoft_start('https://odoo.test/x')
         self.assertFalse(self.calls)
 
@@ -508,7 +499,7 @@ class TestMicrosoftReturn(HttpCase):
             response = self.url_open('/mail_pro/connect', allow_redirects=False)
         post.assert_not_called()
         self.assertEqual(response.status_code, 200)
-        self.assertIn('Settings, Mail Pro, step 1', response.text)
+        self.assertIn('Settings, Mail Pro, Pantalytics Account', response.text)
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
@@ -570,9 +561,9 @@ class TestOneStatus(TransactionCase):
         row = self.row.with_user(self.admin)
         self.assertFalse(row.my_account_connected, 'nothing of theirs to disconnect')
         self.assertEqual(self.step_2(), ('connected', 'connected'))
-        form = self.env['pan.mail.provider'].get_view(
-            self.env.ref('pan_mail_pro.view_pan_mail_provider_form').id, 'form')['arch']
-        self.assertIn("status != 'connected' or not my_account_connected", form)
+        groups = self.row.with_user(self.admin).sudo()._signed_in_groups()
+        self.assertNotIn('disconnect', [r['key'] for g in groups for r in g['rows']],
+                         'no Disconnect for a sign-in that is not mine')
 
     def test_there_is_no_new_provider_button(self):
         """One row, made by step 2: New on the form or the list could only

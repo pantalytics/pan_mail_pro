@@ -1,58 +1,39 @@
 # -*- coding: utf-8 -*-
-"""The setup page.
+"""The setup page: one card of rows (#508, docs/plans/setup-flow.md).
 
-Five steps in a fixed order, each of which reports whether the *next* one can
-succeed — not whether somebody filled in a field. A notification mailbox
-whose owner's token expired is not a done step.
+Four rows in the order of the work: Pantalytics Account, Email Provider,
+Internal Domains, Mailboxes. Each reports whether the next step can succeed,
+not whether somebody filled in a field: a mailbox whose sign-in expired is
+not a working mailbox.
 
-Step 1 is the Pantalytics account (`pan_mail_license.py`): nothing below it
-exists until it is answered, because every step after it configures a product
-that will not run, and a checklist you cannot finish reads as the thing that
-is broken. Steps 2 to 5, and the rule that turns three of them into a phase,
-live in `pan_mail_setup.py`; this file is the checklist in front of them.
+A row is a label, a grey value and a chevron, and the whole row is the click
+(`mailpro_rows`, `action_open_row`). Nothing is typed or done on this page:
+the row opens the page where the action is. The one exception is the
+Pantalytics account before it is connected, whose row starts the pairing
+itself, because there is no page to open yet.
 
-The checklist is configuration only (#415): it reads the same whether you set
-it up today or come back in a year. Step 4 is a mailbox that works, step 5
-the one that sends Odoo's own email. The first mail on a record is not a
-step; the Pantalytics app walks the person to it once the heartbeat says
-`setup.done`.
+During the first set-up nothing is red: the first row not done says "Set Up"
+in the link colour, and a row appears only once the step before it was
+reached. After set-up (a mailbox exists) a row that broke carries Odoo's red
+count in place of its value, and nothing under its label: what broke is
+on the page the row opens.
 
-Steps 2 to 5 are tables — providers, internal domains, mailboxes — so this
-page only shows the answer and a way to reach the table where it is actually
-edited. Nothing is typed here, and nothing is done here either: a row is a
-dot, a name, one line and its answer, and the whole row opens the page where
-the action is (one route, #369 and #382). Step 1 is the exception only while
-it has no page to open: not connected, waiting for approval, or a key that
-died, where its answer is a button because the thing it edits is a pairing
-with our server, not a row. Once it is connected it is a line like the other
-four: the Pantalytics workspace's name and an arrow, or "Connected" when the
-answer names no workspace (#418). Who connected it, the plan, usage and
-billing, Check again and Disconnect are on the account page the arrow opens
-(`pan.mail.license.action_open`).
-
-An answer is one word or one number, never a list: the domains line counts
-its domains and the mailboxes line counts its mailboxes, because a list does
-not fit on a line and a count always does. The list is one arrow away.
-
-Who has connected is not on this page: the invite button and the column that
-says who is still missing are on the user list, and a count here repeated it.
+The notification mailbox is not a row here: it is a row of the Email
+Provider level (`pan.mail.provider`) and a setting on the mailbox form.
+Step 1 is the Pantalytics account (`pan_mail_license.py`); the phase the
+other answers add up to lives in `pan_mail_setup.py`.
 """
+import json
 import logging
 
 from odoo import _, api, fields, models
+from odoo.exceptions import AccessError
 
-from .mail_provider_client import get_provider_client
 from .neutralization import database_is_copy
-from .pan_mail_license import IMPROVE_REFUSED_PARAM, STATUS_SELECTION
-from .pan_mail_provider import PROVIDER_STATUS_SELECTION
+from .pan_mail_license import BROKEN_STATUSES, IMPROVE_REFUSED_PARAM, STATUS_SELECTION
+from .pan_mail_provider import PROVIDER_STATUS_SELECTION, domains_row, settle_set_up
 
 _logger = logging.getLogger(__name__)
-
-
-# The four colours a checklist dot can be (DESIGN_SYSTEM.md, *Every step is
-# the same line*).
-DOTS = [('ok', 'Done'), ('attention', 'Attention needed'),
-        ('warn', 'Stopped'), ('todo', 'To do')]
 
 
 def _counted(count, one, many):
@@ -80,11 +61,6 @@ class ResConfigSettings(models.TransientModel):
     # `pan.mail.setup.answers`), so sync is not held up for a sign-in.
     x_provider_status = fields.Selection(
         PROVIDER_STATUS_SELECTION, compute='_compute_setup_status')
-    # What the open step says, and whether its arrow points at the accounts
-    # list rather than the provider form: IMAP/SMTP has no registration, its
-    # first step is done when the first account exists.
-    x_setup_provider_todo = fields.Char(compute='_compute_setup_status')
-    x_setup_provider_needs_account = fields.Boolean(compute='_compute_setup_status')
     # The move off an own Azure app registration (§9.20), as step 2 reports
     # it: amber and one line while the row is on its own app. The move itself
     # is on the provider form behind the arrow. Accounts still refreshing
@@ -112,7 +88,8 @@ class ResConfigSettings(models.TransientModel):
     # Step 4, the mailboxes. Done when one of them works (`pan.mail.setup.
     # _mailboxes_dot`); the answer is how many there are.
     # Step 5, the notification mailbox, the one Odoo's own email goes out
-    # from. Done when one is ticked and can send; the answer is its address.
+    # from. Done when one is ticked and can send, or while none is, when an
+    # administrator's own mailbox can (#509); the answer is its address.
     # -------------------------------------------------------------------------
     x_mailboxes_summary = fields.Char(compute='_compute_setup_status')
     x_notification_mailbox_email = fields.Char(compute='_compute_setup_status')
@@ -120,9 +97,13 @@ class ResConfigSettings(models.TransientModel):
     # -------------------------------------------------------------------------
     # Checklist state
     # -------------------------------------------------------------------------
-    # A mailbox that stopped, in one sentence, on the mailboxes line of the
-    # checklist. Empty when nothing is wrong.
-    x_mailboxes_alert = fields.Char(compute='_compute_setup_status')
+    # How many mailboxes broke after set-up: stopped, or refused by the
+    # provider. The red count on the Mailboxes row; the detail is on the
+    # list it opens.
+    x_mailboxes_broken = fields.Integer(compute='_compute_setup_status')
+    # Whether any mailbox works: not stopped, and holding credentials that
+    # reach its provider (`pan.mail.setup._mailboxes_dot`).
+    x_mailboxes_working = fields.Boolean(compute='_compute_setup_status')
     x_setup_domains_done = fields.Boolean(compute='_compute_setup_status')
     x_setup_notification_done = fields.Boolean(compute='_compute_setup_status')
     # Whether the notification mailbox's owner has been *seen* to read and
@@ -158,9 +139,6 @@ class ResConfigSettings(models.TransientModel):
     # The code expired unapproved: step 1 is back to Connect, with one line
     # on why (#456).
     x_license_pairing_expired = fields.Boolean(compute='_compute_license')
-    x_license_user_code = fields.Char(string='Code', compute='_compute_license')
-    x_license_verify_url = fields.Char(string='Approve at', compute='_compute_license')
-    x_license_last_error = fields.Char(compute='_compute_license')
     x_license_sync_blocked = fields.Boolean(compute='_compute_license')
     # Connected, and the month's included mails are used with no card on the
     # workspace: step 1 stays done (steps 2 to 5 keep working, sending too)
@@ -187,41 +165,11 @@ class ResConfigSettings(models.TransientModel):
     )
 
     # -------------------------------------------------------------------------
-    # The five dots, and the line that replaces them (#391, #415). The colour
-    # of each dot is decided once, in `pan.mail.setup.step_dots`; the view
-    # draws the word and "up and running" asks whether all five are done.
+    # The card (#508): the four rows the page draws, as JSON for the
+    # `mailpro_rows` widget. Decided here from the computes above, so a test
+    # reads the same answers the screen draws.
     # -------------------------------------------------------------------------
-    x_account_dot = fields.Selection(DOTS, compute='_compute_step_dots')
-    x_provider_dot = fields.Selection(DOTS, compute='_compute_step_dots')
-    x_domains_dot = fields.Selection(DOTS, compute='_compute_step_dots')
-    x_mailboxes_dot = fields.Selection(DOTS, compute='_compute_step_dots')
-    x_notification_dot = fields.Selection(DOTS, compute='_compute_step_dots')
-    # All five done: the checklist folds into one line, "Mail Pro is up and
-    # running", with Show setup under it.
-    x_up_and_running = fields.Boolean(compute='_compute_step_dots')
-    # The internal users with no mailbox connected yet: the one next action
-    # is offered only while there is somebody to invite.
-    x_unconnected_count = fields.Integer(compute='_compute_step_dots')
-
-    # A dependency so the web client's first onchange computes the dots and
-    # the line: 18 computes only what depends on a field that had a default
-    # (`_compute_is_copy` says the same). Measured 2026-11-03: without it, 18
-    # drew the checklist with no dots and never the up-and-running line.
-    @api.depends('company_id')
-    def _compute_step_dots(self):
-        Setup = self.env['pan.mail.setup']
-        dots = Setup.step_dots()
-        running = Setup.up_and_running(dots)
-        unconnected = self.env['res.users'].sudo().search_count(
-            Setup._unconnected_colleagues_domain())
-        for record in self:
-            record.x_account_dot = dots['account']
-            record.x_provider_dot = dots['provider']
-            record.x_domains_dot = dots['domains']
-            record.x_mailboxes_dot = dots['mailboxes']
-            record.x_notification_dot = dots['notification']
-            record.x_up_and_running = running
-            record.x_unconnected_count = unconnected
+    x_setup_rows = fields.Text(compute='_compute_setup_rows')
 
     # -------------------------------------------------------------------------
     # A copy (pan_mail_pro#379): one line above the checklist, no switch. The
@@ -259,6 +207,11 @@ class ResConfigSettings(models.TransientModel):
             state = 'not_connected'
         elif link.status == 'pending':
             state = 'pending'
+        elif not link.key_encrypted:
+            # No key: nothing can be asked of the platform, a sign-in
+            # through the app included. Connected is
+            # `pan.mail.provider._pantalytics_connected`, one definition.
+            state = 'not_connected'
         else:
             state = 'connected'
         blocked = not self.env['pan.mail.license'].sync_allowed()
@@ -274,9 +227,6 @@ class ResConfigSettings(models.TransientModel):
             record.x_license_pairing_expired = expired
             record.x_setup_account_done = state == 'connected' and not blocked
             record.x_license_status = link.status or 'not_connected'
-            record.x_license_user_code = link.user_code
-            record.x_license_verify_url = link.verify_url
-            record.x_license_last_error = link.last_error
             record.x_improve_on = bool(
                 link.improve and link.improve_host and link.improve_token)
 
@@ -293,14 +243,6 @@ class ResConfigSettings(models.TransientModel):
         # The approval page in this tab, and back to Settings after Approve
         # (the Referer of this call is what `_remember_back` keeps).
         return self.env['pan.mail.license'].action_connect_open()
-
-    def action_license_check(self):
-        return self.env['pan.mail.license'].current().action_check_approval()
-
-    def action_license_disconnect(self):
-        link = self.env['pan.mail.license'].current()
-        if link:
-            link.action_disconnect()
 
     def action_license_open(self):
         """The arrow on step 1: the account page."""
@@ -338,26 +280,30 @@ class ResConfigSettings(models.TransientModel):
 
     @api.depends('x_internal_domain_ids')
     def _compute_setup_status(self):
-        """Ask `pan.mail.setup` for the phase, with the form's answers on top.
+        """What the card reads, asked once per page load.
 
-        The domains answer can change while the admin is still typing — a tag
-        added but not yet saved — so the record's own selection wins for that
-        one. The provider and the mailboxes are read straight from their own
-        tables: neither is edited on this page any more, so there is nothing
-        of theirs still "on screen but not saved".
+        Every mailbox is looked at once here: which stopped, which the
+        provider refused, and whether one works. The card used to ask
+        `pan.mail.setup` three times over (the alert, the broken set and
+        the dot), each a scan of every mailbox and its access rows. The
+        provider and the mailboxes are read from their own tables: neither
+        is edited on this page, so there is nothing of theirs on screen
+        but not saved.
         """
         Setup = self.env['pan.mail.setup']
-        alert = Setup.mailbox_alert()
-        answers = Setup.answers()
+        mailboxes = self.env['pan.mail.mailbox'].sudo().search([])
+        stopped = mailboxes.filtered(lambda m: m.state == 'error')
+        running = mailboxes - stopped
+        refused = running.filtered(lambda m: (m._access_problem() or (None,))[0] == 'error')
+        working = any(m._has_working_credentials() for m in running - refused)
         access_state, access_msg = Setup.notification_mailbox_verified()
         notification = self.env['mail.mail']._notification_mailbox()
         notification_type = notification.provider_type or False
+        notification_done = Setup.notification_mailbox_usable()
         active_provider = self.env['pan.mail.provider'].current()
-        mailboxes = _counted(self.env['pan.mail.mailbox'].sudo().search_count([]),
-                             _('1 mailbox'), _('%s mailboxes'))
-        microsoft = active_provider if active_provider.provider == 'outlook' else \
-            active_provider.browse()
-        on_own_app = bool(microsoft) and microsoft.registration == 'own'
+        summary = _counted(len(mailboxes), _('1 mailbox'), _('%s mailboxes'))
+        on_own_app = active_provider.provider == 'outlook' and \
+            active_provider.registration == 'own'
         # Fresh, not cached: `status` reads `pan.mail.account`, which its
         # compute cannot declare, and the form reads it fresh on every load.
         active_provider.invalidate_recordset(['status', 'connected', 'credentials_set'])
@@ -367,18 +313,125 @@ class ResConfigSettings(models.TransientModel):
             record.x_active_provider_id = active_provider
             record.x_setup_provider_done = bool(active_provider) and active_provider.credentials_set
             record.x_provider_status = provider_status
-            needs_account = bool(active_provider) and not get_provider_client(
-                self.env, active_provider.provider).uses_oauth and not record.x_setup_provider_done
-            record.x_setup_provider_needs_account = needs_account
-            record.x_setup_provider_todo = (
-                _('IMAP/SMTP: add the first account') if needs_account
-                else _('Not set up yet'))
             record.x_microsoft_on_own_app = on_own_app
             record.x_setup_domains_done = bool(record.x_internal_domain_ids)
-            record.x_setup_notification_done = answers['mailboxes']
+            record.x_setup_notification_done = notification_done
             record.x_notification_access_state = access_state
             record.x_notification_access_msg = access_msg
             record.x_notification_mailbox_type = notification_type
-            record.x_mailboxes_summary = mailboxes
+            record.x_mailboxes_summary = summary
             record.x_notification_mailbox_email = notification.email or False
-            record.x_mailboxes_alert = alert
+            record.x_mailboxes_broken = len(stopped | refused)
+            record.x_mailboxes_working = working
+
+    # -------------------------------------------------------------------------
+    # The card (#508)
+    # -------------------------------------------------------------------------
+
+    # The rows read the computes above, and those read other tables; the
+    # dependency is for 18's first onchange (see `_compute_is_copy`).
+    @api.depends('company_id', 'x_internal_domain_ids')
+    def _compute_setup_rows(self):
+        for record in self:
+            record.x_setup_rows = json.dumps({'groups': [{'rows': record._setup_rows()}]})
+
+    def _setup_rows(self):
+        """The card, in the order of the work (docs/plans/setup-flow.md).
+
+        A row is `key`, `label`, `value`; `tone` is `link` on the one row
+        that is the next step of the first set-up, `count` is what broke
+        after it, red in place of the value. No line under the label: the
+        detail is on the page the row opens. Rows appear one step at a
+        time while the first set-up runs, and a row whose step was reached
+        stays: the provider row once there is a provider row, the last two
+        once either has something in it. Once a mailbox exists (`seen`)
+        the first set-up is over, and a step that empties again is red.
+        """
+        self.ensure_one()
+        provider = self.x_active_provider_id
+        seen = bool(self.env['pan.mail.mailbox'].sudo().search_count([], limit=1))
+        rows = [self._account_row(seen)]
+        if self.x_license_state == 'connected' or provider:
+            rows.append(self._provider_row(seen))
+        if self.x_provider_status == 'connected' or self.x_setup_domains_done or seen:
+            rows.append(domains_row(self.env, seen, self.x_internal_domain_ids))
+            rows.append(self._mailboxes_row())
+        return settle_set_up(self.env, rows)
+
+    def _account_row(self, seen):
+        """`seen`: a mailbox exists, so a link that is gone was lost after
+        set-up, not a step still to take."""
+        row = {'key': 'account', 'label': _('Pantalytics Account')}
+        if self.x_license_state != 'connected':
+            if seen:
+                row['count'] = 1
+            else:
+                row['todo'] = True
+        elif self.x_license_status in BROKEN_STATUSES \
+                or self.x_license_sync_blocked or self.x_license_mail_paused:
+            row['count'] = 1
+        else:
+            row['value'] = _('Connected')
+        return row
+
+    def _provider_row(self, seen):
+        """The level's own red counts, added up (`level_count`): Sign In
+        Again, an own Azure app, a notification mailbox that broke. With
+        none, its name once signed in, and Set Up before that. Nothing red
+        before the first mailbox: that is still the first set-up."""
+        row = {'key': 'provider', 'label': _('Email Provider')}
+        provider = self.x_active_provider_id
+        count = provider.level_count() if provider and seen else 0
+        if count:
+            row['count'] = count
+        elif self.x_provider_status == 'connected':
+            row['value'] = provider.level_label()
+        elif seen:
+            row['count'] = 1
+        else:
+            row['todo'] = True
+        return row
+
+    def _mailboxes_row(self):
+        row = {'key': 'mailboxes', 'label': _('Mailboxes')}
+        if self.x_mailboxes_broken:
+            row['count'] = self.x_mailboxes_broken
+        elif self.x_mailboxes_working:
+            row['value'] = self.x_mailboxes_summary
+        else:
+            row['todo'] = True
+        return row
+
+    def action_open_row(self, key):
+        """What a row of the card opens (`mailpro_rows`). Called on an empty
+        recordset: the settings record is not saved for a click."""
+        if not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Only an administrator can open the Mail Pro settings.'))
+        if key == 'account':
+            return self._open_account_row()
+        if key == 'provider':
+            return self.env['pan.mail.provider'].action_open_current()
+        if key == 'domains':
+            return self.env['ir.actions.act_window']._for_xml_id(
+                'pan_mail_pro.action_pan_mail_domain')
+        if key == 'mailboxes':
+            return self.env['ir.actions.act_window']._for_xml_id(
+                'pan_mail_pro.action_pan_mail_mailbox')
+        return False
+
+    def _open_account_row(self):
+        """Not connected: the pairing starts, the same call the Inbox's gate
+        makes. Waiting for approval: the key is collected if it was
+        approved, otherwise the approval page opens again. A key that died:
+        a new pairing. Otherwise the account page, where Disconnect is."""
+        License = self.env['pan.mail.license']
+        link = License.current()
+        expired = bool(link) and link.pairing_expired()
+        if not link or expired or link.status in ('not_connected', 'invalid', 'revoked'):
+            return License.action_connect_open()
+        if link.status == 'pending':
+            link.collect_on_return()
+            if link.status == 'pending' and link.verify_url:
+                return {'type': 'ir.actions.act_url', 'url': link.verify_url, 'target': 'self'}
+            return {'type': 'ir.actions.client', 'tag': 'reload'}
+        return link.action_open()

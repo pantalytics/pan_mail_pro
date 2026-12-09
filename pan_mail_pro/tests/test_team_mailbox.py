@@ -25,6 +25,9 @@ class TestTeamMailbox(MailProTestCase):
 
     def setUp(self):
         super().setUp()
+        # The team addresses below are the company's own: a team mailbox
+        # outside the internal domains is refused on the form.
+        self.env['pan.mail.domain'].set_domains(['gate-fixture.test', 'company.test'])
         self.Mailbox = self.env['pan.mail.mailbox']
         self.Graph = type(self.env['microsoft.graph.client'])
 
@@ -64,7 +67,7 @@ class TestTeamMailbox(MailProTestCase):
         self.assertFalse(mailbox.access_verified)
         self.assertEqual(mailbox.access_message_level, 'error')
         self.assertIn('no mailbox at facturen@company.test', mailbox.access_message)
-        self.assertIn('Create it in your mail admin, then Check Again.',
+        self.assertIn('Create it in your mail admin, then Check Now.',
                       mailbox.access_message)
         self.assertEqual(mailbox.admin_console_url,
                          'https://admin.exchange.microsoft.com/#/mailboxes')
@@ -105,25 +108,30 @@ class TestTeamMailbox(MailProTestCase):
 
     # --------------------------------------------------------- the level
 
+    # The owner is picked in its row (the widget draws the field), so the
+    # form here gets it the way the Mailboxes action gives it: as a default.
+
     def test_a_new_team_mailbox_starts_at_everyone(self):
-        form = Form(self.Mailbox, view='pan_mail_pro.view_pan_mail_mailbox_form')
+        form = Form(self.Mailbox.with_context(default_owner_user_id=self.salesperson.id),
+                    view='pan_mail_pro.view_pan_mail_mailbox_form')
         form.email = 'team@company.test'
-        form.owner_user_id = self.salesperson
         self.assertEqual(form.sync_level, 'everyone')
 
     def test_a_new_personal_mailbox_starts_at_replies(self):
         user = self.salesperson
-        form = Form(self.Mailbox, view='pan_mail_pro.view_pan_mail_mailbox_form')
+        form = Form(self.Mailbox.with_context(default_owner_user_id=user.id),
+                    view='pan_mail_pro.view_pan_mail_mailbox_form')
         form.email = user.email
-        form.owner_user_id = user
         self.assertEqual(form.sync_level, 'replies')
 
     def test_a_saved_level_is_never_moved(self):
         mailbox, _probe = self._add(self._answer())
         mailbox.sync_level = 'contacts'
-        form = Form(mailbox, view='pan_mail_pro.view_pan_mail_mailbox_form')
-        form.owner_user_id = self.notif_owner
-        self.assertEqual(form.sync_level, 'contacts')
+        # A saved mailbox changes owner on its Owner level.
+        edited = mailbox.new(origin=mailbox)
+        edited.owner_user_id = self.notif_owner
+        edited._onchange_default_sync_level()
+        self.assertEqual(edited.sync_level, 'contacts')
 
     # ---------------------------------------------------------- the phase
 
@@ -146,21 +154,32 @@ class TestTeamMailbox(MailProTestCase):
         with patch.object(type(mailbox), '_has_working_credentials', return_value=True), \
                 patch.object(type(mailbox), '_access_problem', return_value=None):
             mailbox.invalidate_recordset()
-            return mailbox.sync_status, mailbox.sync_phase_text
+            return mailbox.sync_status, mailbox.sync_onoff
 
     def test_a_full_batch_means_catching_up(self):
         mailbox = self._healthy()
         self._run(FETCH_BATCH_SIZE)
-        status, text = self._status(mailbox)
+        status, value = self._status(mailbox)
         self.assertEqual(status, 'catching_up')
-        self.assertTrue(text.startswith('Catching up from '))
+        self.assertEqual(value, 'Catching Up')
 
-    def test_a_short_batch_is_live_and_says_how_often(self):
+    def test_a_short_batch_is_live(self):
         mailbox = self._healthy()
         self._run(3)
-        status, text = self._status(mailbox)
+        status, value = self._status(mailbox)
         self.assertEqual(status, 'syncing')
-        self.assertEqual(text, 'Checks for new mail every minute.')
+        self.assertEqual(value, 'On')
+
+    def test_the_status_reads_the_last_run_of_every_mailbox_at_once(self):
+        """A list of mailboxes asks for their last runs in one query, not
+        one per line."""
+        mailbox = self._healthy()
+        self._run(FETCH_BATCH_SIZE)
+        both = mailbox | self.personal_mailbox
+        both.invalidate_recordset()
+        runs = both._last_incoming_runs()
+        self.assertEqual(set(runs), {mailbox.id})
+        self.assertEqual(runs[mailbox.id].read_count, FETCH_BATCH_SIZE)
 
     # ------------------------------------------------- the stop, the way back
 

@@ -10,6 +10,7 @@ from ..models.mail_provider_client import (
     get_provider_client,
     oauth_redirect_uri,
 )
+from ..models.pan_mail_domain import normalize_address
 from ..models.pan_mail_license import CONNECT_BACK_KEY
 from ..models.pan_mail_provider import MS_APP_SESSION_KEY
 from ..models.res_users import (
@@ -69,6 +70,13 @@ def _result_page(success, title, message, action_url=None, action_label=None, ba
         'action_url': action_url, 'action_label': action_label,
         'back_url': back or _sign_in_back(),
     })
+
+
+def _same_address(email):
+    """The form two addresses are compared in here: `normalize_address`
+    (the domain in its ASCII form, so punycode and Unicode match), then
+    lower case whole, the way the connect flow always compared them."""
+    return normalize_address(email).lower()
 
 
 class MailProConnectController(http.Controller):
@@ -536,7 +544,7 @@ class MailProOAuthController(http.Controller):
             identity = client.read_user_info(
                 tokens['access_token'], id_token=tokens.get('id_token'))
             email = identity.get('email')
-            if not email or email.lower() != (mailbox.email or '').lower():
+            if not email or _same_address(email) != _same_address(mailbox.email):
                 _logger.warning('[OAuth] Address sign-in for %s came back as %s',
                                 mailbox.email, email)
                 return _result_page(False, _('Connection Failed'), _(
@@ -574,7 +582,7 @@ class MailProOAuthController(http.Controller):
         if account.provider_user_id and theirs:
             return account.provider_user_id == theirs
         email = identity.get('email')
-        return bool(email) and email.lower() == (account.email or '').lower()
+        return bool(email) and _same_address(email) == _same_address(account.email)
 
     def _retry_error_mailboxes(self, user, provider):
         """A mailbox that failed for want of a token deserves another go."""
@@ -602,8 +610,19 @@ class MailProOAuthController(http.Controller):
         Mailbox = request.env['pan.mail.mailbox'].sudo()
         # Archived rows included: the address is unique across them, so an
         # archived mailbox would make the create below fail on its constraint.
+        # Compared whole, lower case, as `_claim_alias_mailbox` does: `=ilike`
+        # reads an `_` in the address as a wildcard, and a_b@ would claim
+        # (or stop at) axb@. And with the domain in one form: a provider that
+        # reports jan@xn--bcher-kva.de signed in as the row stored as
+        # jan@bücher.de, so the search narrows on the local part only and
+        # `_same_address` decides.
+        wanted = _same_address(email)
+        local = email.strip().rpartition('@')[0]
         existing = Mailbox.with_context(active_test=False).search(
-            [('email', '=ilike', email)], limit=1)
+            [('email', 'ilike', local + '@')]).filtered(
+            lambda m: _same_address(m.email) == wanted)[:1]
+        if not existing and self._claim_alias_mailbox(user, provider, email):
+            return
         if not existing:
             # Personal by construction: the account created a moment ago
             # carries this very address, which is what the type is derived from.
@@ -619,6 +638,56 @@ class MailProOAuthController(http.Controller):
             # the reason it exists, so it comes back.
             existing.write({'owner_user_id': user.id, 'active': True})
             _logger.info('[OAuth] Assigned existing mailbox %s to %s', email, user.login)
+
+
+    @staticmethod
+    def _claim_alias_mailbox(user, provider, email):
+        """A mailbox of this user's at another address of the same sign-in:
+        True when there is one, and nothing more may be created for it.
+
+        The provider listed its addresses at consent
+        (`pan.mail.account.own_addresses`, #506): fabio@x.nl on the mailbox
+        of fabio@x.com is Fabio's own address, and a second mailbox at the
+        address he signed in with would sync the same mail twice. So his own
+        row at an alias (archived or not) comes back, and no other is made.
+
+        Only his own. An unowned row at an alias is one somebody created or
+        archived deliberately, perhaps as a shared mailbox; signing in is not
+        a reason to hand it to whoever's alias it turns out to be, so it is
+        left alone and logged, and so is one owned by somebody else. Neither
+        stops the mailbox at the address he signed in with from being made:
+        without it he has no default mailbox at all.
+
+        Addresses are compared whole, lower case and with the domain in its
+        ASCII form (`_same_address`): `=ilike` would read an `_` in an
+        address as a wildcard.
+        """
+        account = user.sudo().x_pan_mail_account_ids.filtered(
+            lambda a: a.provider == provider)[:1]
+        aliases = ({_same_address(address) for address in account._own_address_set()}
+                   - {_same_address(email)})
+        if not aliases:
+            return False
+        Mailbox = request.env['pan.mail.mailbox'].sudo().with_context(active_test=False)
+        mailboxes = Mailbox.search([('provider', '=', provider)]).filtered(
+            lambda m: _same_address(m.email) in aliases)
+        if not mailboxes:
+            return False
+        mine = mailboxes.filtered(lambda m: m.owner_user_id == user)
+        for other in mailboxes - mine:
+            _logger.warning('[OAuth] %s signed in as %s; mailbox %s at one of its '
+                            'addresses is %s, left for an administrator',
+                            user.login, email, other.email,
+                            'owned by somebody else' if other.owner_user_id else 'unowned')
+        if not mine:
+            return False
+        mailbox = mine[0]
+        mailbox.write({'active': True})
+        if not user.x_default_mailbox_id:
+            user.sudo().write({'x_default_mailbox_id': mailbox.id})
+        _logger.info('[OAuth] %s signed in as %s, an address of their mailbox %s: '
+                     'reactivated', user.login, email, mailbox.email)
+        return True
 
 
 class MailProPantalyticsController(http.Controller):

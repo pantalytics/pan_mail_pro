@@ -153,27 +153,68 @@ class MailMail(models.Model):
             mailbox=mailbox.email,
         ))
 
-    def _is_awaiting_notification_mailbox(self, on_copy=False):
-        """Is this an internal notification that Mail Pro cannot route *yet*?
+    def _is_awaiting_notification_mailbox(self, on_copy=False, senders=None):
+        """Is this mail for the notification mailbox, which cannot send it *yet*?
 
         Onboarding has an unavoidable window: the first mailbox exists (so
-        routing is on and SMTP is off) but notifications@ is not connected yet.
-        Every user invitation and password reset lands in that window. Cancelling
-        them there is the worst of the options — the admin sees nothing, and the
-        mail is gone even after they finish the setup — so these are left queued
-        instead and go out on the next mail-queue run.
+        routing is on and SMTP is off) but no mailbox is ticked to carry the
+        system email yet. Every user invitation and password reset lands in
+        that window. Cancelling them there is the worst of the options — the
+        admin sees nothing, and the mail is gone even after they finish the
+        setup — so these are left queued instead and go out on the next
+        mail-queue run.
+
+        Two kinds of mail take that route (`_resolve_route`): system email,
+        and mail with no internal user behind it (an auto-reply, a mail the
+        database writes as OdooBot). The second waits too: it is nobody's to
+        send but the notification mailbox's, and failing it for good meant it
+        never went out once one was ticked.
+
+        Only while nothing is ticked. A ticked mailbox is the decision, so
+        a ticked one whose sign-in expired is not "not configured yet": the
+        mail fails with that mailbox's own reason, which names the fix,
+        rather than waiting under a sentence that says to configure what is
+        configured. While nothing is ticked it waits when no administrator's
+        mailbox stands in, when the one that does may not send it
+        (`_fits_admin_fallback`), or when that one cannot send yet.
+
+        `senders` is `_notification_senders()`, asked once by a caller that
+        asks this of a whole batch: the queue re-reads every held mail each
+        minute, and the mailboxes do not change between two mails of it.
         """
         self.ensure_one()
         # Mirrors the order in `_resolve_route`: a mail somebody chose a sender
         # for does not take the notification route, so it is not waiting on the
         # notification mailbox either. It fails, or goes out, on its own merits.
-        if self.x_send_from_mailbox_id or not self._is_system_notification():
+        if self.x_send_from_mailbox_id:
             return False
-        try:
-            self._notification_route(on_copy=on_copy)
-        except RoutingError:
+        if not self._is_system_notification() and self._author_user():
+            return False
+        flagged, admin, admin_sends = (
+            senders if senders is not None else self._notification_senders(on_copy=on_copy))
+        if flagged:
+            return False
+        if not admin or not self._fits_admin_fallback():
             return True
-        return False
+        return not admin_sends
+
+    @api.model
+    def _notification_senders(self, on_copy=False):
+        """(ticked mailbox, administrator's mailbox standing in, whether that
+        one can send): what `_is_awaiting_notification_mailbox` reads, the
+        same for every mail of a batch. The second is empty when one is
+        ticked; on a copy nothing sends, so the third is only whether there
+        is one (`_resolve_route(on_copy=True)` asks no credentials either)."""
+        flagged = self._flagged_notification_mailbox(archived_ok=on_copy)
+        if flagged:
+            return flagged, flagged.browse(), False
+        admin = self._admin_notification_mailbox(archived_ok=on_copy)
+        if not admin:
+            return flagged, admin, False
+        if on_copy:
+            return flagged, admin, True
+        return flagged, admin, bool(
+            admin._get_client().resolve_sending_account(admin).connected)
 
     def send(self, auto_commit=False, raise_exception=False, post_send_callback=None):
         """Route this batch through the provider APIs instead of SMTP.
@@ -188,8 +229,8 @@ class MailMail(models.Model):
         - A database with no mailboxes at all has not opted in yet, so Odoo's
           own mail handling stays in charge. That is what keeps demo, QA and a
           fresh install working before anyone has been to Azure.
-        - Internal notifications during the setup window are left queued. See
-          `_is_awaiting_notification_mailbox`.
+        - Mail for the notification mailbox during the setup window is left
+          queued. See `_is_awaiting_notification_mailbox`.
         - A neutralized database routes every mail as it would here, then
           hands it to Odoo's own SMTP path, so the host's staging catcher
           shows it with the From it would have had. See `_send_on_staging`.
@@ -274,16 +315,27 @@ class MailMail(models.Model):
                 post_send_callback=post_send_callback,
             )
 
-        awaiting = mails.filtered(lambda m: m._is_awaiting_notification_mailbox())
+        mails = mails._one_mail_for_the_addressees()._one_send_per_recipient()
+
+        # After the split, not before: a colleague and a customer who both
+        # *follow* the record are one send each by now, and the administrator's
+        # mailbox standing in (#509) sends the colleague's while the
+        # customer's waits. Asked before the split, the one outside address
+        # held the whole mail. People the author put in To together stay one
+        # mail (`_one_send_per_recipient`), so a colleague addressed beside a
+        # customer waits with them: split apart, the customer's part would no
+        # longer be system email and would leave from the author's own
+        # mailbox instead of waiting, a route nobody chose.
+        senders = self._notification_senders()
+        awaiting = mails.filtered(
+            lambda m: m._is_awaiting_notification_mailbox(senders=senders))
         if awaiting:
             _logger.warning(
-                f"[Outgoing Mail] Holding {len(awaiting)} internal notification(s) in the "
-                f"queue — no usable notification mailbox configured yet"
+                f"[Outgoing Mail] Holding {len(awaiting)} mail(s) in the "
+                f"queue — no usable notification mailbox for them yet"
             )
             awaiting.write({'failure_reason': NOTIFICATION_PENDING_REASON})
             mails -= awaiting
-
-        mails = mails._one_mail_for_the_addressees()._one_send_per_recipient()
 
         # What the sends of one batch may share. A message split into one
         # send per follower is still one message: its reply context is built
@@ -552,7 +604,9 @@ class MailMail(models.Model):
         rows, which is Odoo's contract for a neutralized copy.
         """
         mails = self
-        awaiting = mails.filtered(lambda m: m._is_awaiting_notification_mailbox(on_copy=True))
+        senders = self._notification_senders(on_copy=True)
+        awaiting = mails.filtered(
+            lambda m: m._is_awaiting_notification_mailbox(on_copy=True, senders=senders))
         if awaiting:
             awaiting.write({'failure_reason': NOTIFICATION_PENDING_REASON})
             mails -= awaiting
@@ -1273,12 +1327,35 @@ class MailMail(models.Model):
         return (mailbox, account)
 
     def _notification_route(self, on_copy=False):
-        """The notification mailbox and the credentials it sends with."""
-        mailbox = self._notification_mailbox(archived_ok=on_copy)
+        """The notification mailbox and the credentials it sends with.
+
+        A ticked mailbox sends whatever reaches this route. An administrator's
+        own mailbox, standing in while none is ticked (#509), sends only the
+        mail it is fit for (`_fits_admin_fallback`): system email to
+        colleagues. Anything else waits for a ticked one, the way all of it
+        did before #509, rather than leaving from a person's Sent Items.
+        """
+        mailbox = self._flagged_notification_mailbox(archived_ok=on_copy)
+        if not mailbox:
+            fallback = self._admin_notification_mailbox(archived_ok=on_copy)
+            if fallback and not self._fits_admin_fallback():
+                raise RoutingError(_(
+                    'No Notification Mailbox to send this from yet. %(address)s '
+                    'sends system email to colleagues meanwhile, never mail to '
+                    'people outside the company: tick Notification Mailbox on '
+                    'one under Settings → Mail Pro.',
+                    address=fallback.email,
+                ))
+            mailbox = fallback
+            if mailbox:
+                _logger.info(
+                    "[Outgoing Mail] Mail %s: no Notification Mailbox ticked, "
+                    "sending from administrator mailbox %s", self.id, mailbox.email)
         if not mailbox:
             raise RoutingError(_(
-                'No Notification mailbox configured. Go to Settings → Mail Pro '
-                'and create the address system emails are sent from.'
+                'No mailbox to send system email from yet. Connect your own '
+                'mailbox under My Preferences → Mail Pro, or tick Notification '
+                'Mailbox on one under Settings → Mail Pro.'
             ))
         if on_copy:
             return (mailbox, None)
@@ -1288,13 +1365,101 @@ class MailMail(models.Model):
             raise RoutingError(mailbox._no_credentials_error())
         return (mailbox, account)
 
+    def _fits_admin_fallback(self):
+        """May an administrator's own mailbox send this mail (#509)?
+
+        Only system email that stays inside the company: a notification to
+        colleagues, an invitation or a password reset for an employee. Mail
+        to a customer, or anyone without an internal user, would leave from
+        a person's mailbox and sit in their Sent Items under their name, so
+        it waits for a ticked Notification Mailbox instead. Every address
+        counts: one outside recipient is enough to refuse.
+        """
+        self.ensure_one()
+        if not self._is_system_notification():
+            return False
+        if any(not partner.sudo().user_ids.filtered(lambda user: not user.share)
+               for partner in self.recipient_ids):
+            return False
+        addresses = {address.lower() for address in tools.email_normalize_all(
+            ','.join(filter(None, (self.email_to, self.email_cc))))}
+        if addresses:
+            internal = self.env['res.users'].sudo().search([
+                ('share', '=', False),
+                ('partner_id.email_normalized', 'in', list(addresses)),
+            ])
+            if addresses - {email.lower() for email in
+                            internal.mapped('partner_id.email_normalized')}:
+                return False
+        return bool(self.recipient_ids or addresses)
+
+    @api.model
+    def _flagged_notification_mailbox(self, archived_ok=False):
+        """The mailbox with `is_notification_mailbox` ticked, if any."""
+        Mailbox = self.env['pan.mail.mailbox'].sudo().with_context(active_test=False)
+        active = ('active', 'in', (True, False) if archived_ok else (True,))
+        return Mailbox.search([('is_notification_mailbox', '=', True), active], limit=1)
+
     @api.model
     def _notification_mailbox(self, archived_ok=False):
-        """`archived_ok` for a copy, where `data/neutralize.sql` archived it."""
-        return self.env['pan.mail.mailbox'].sudo().with_context(active_test=False).search([
-            ('is_notification_mailbox', '=', True),
+        """The mailbox Odoo's own email goes out from.
+
+        The one with `is_notification_mailbox` ticked, and while none is,
+        an administrator's own mailbox (`_admin_notification_mailbox`, #509).
+        `archived_ok` for a copy, where `data/neutralize.sql` archived it.
+        Which mail the latter may send is the route's question
+        (`_fits_admin_fallback`); this one answers setup and the phase.
+        """
+        return (self._flagged_notification_mailbox(archived_ok=archived_ok)
+                or self._admin_notification_mailbox(archived_ok=archived_ok))
+
+    @api.model
+    def _admin_notification_mailbox(self, archived_ok=False):
+        """An administrator's own mailbox, while no mailbox is ticked (#509).
+
+        A dedicated notifications@ is the step customers could not take
+        alone: it has to exist at Microsoft or Google first, and one that did
+        not left setup stuck on step 5 and the cron failing every minute
+        (Qubic, 09-12). The administrator who connected already has a mailbox
+        that sends, so Odoo's own mail goes out from it until one is ticked.
+        Ticking one later is the whole switch: the tick wins, nothing else
+        changes. Only while *nothing* is ticked: a ticked mailbox that cannot
+        send fails saying so, it is never quietly replaced.
+
+        One answer, the same on production and on a copy: the personal
+        mailbox of the oldest active, internal administrator. Never "the
+        first one whose credentials work": that would move everybody's
+        system mail to another person's mailbox the moment a token expired,
+        without anyone deciding it, and a copy (which has no credentials)
+        would name a different sender than production. A broken one fails
+        with its reason, as a ticked one does.
+        """
+        Mailbox = self.env['pan.mail.mailbox'].sudo().with_context(active_test=False)
+        candidates = Mailbox.search([
+            ('mailbox_type', '=', 'personal'),
+            ('owner_user_id', '!=', False),
+            ('owner_user_id.active', '=', True),
+            ('owner_user_id.share', '=', False),
             ('active', 'in', (True, False) if archived_ok else (True,)),
-        ], limit=1)
+        ], order='id').filtered(
+            lambda mailbox: mailbox.owner_user_id.has_group('base.group_system'))
+        return candidates[:1]
+
+    @api.model
+    def _waiting_for_notification_mailbox_count(self):
+        """How many mails wait for want of a notification mailbox.
+
+        Held ones carry `NOTIFICATION_PENDING_REASON` (`send`), and that is
+        the whole count: one indexed query, on every Settings render. A mail
+        that failed on the notification route before 19.0.50.0.0 was put
+        back in the queue under that reason by the 19.0.51.0.0 migration,
+        so it is counted here and sent once a mailbox can send it. Read by
+        the Email Provider level's Notification Mailbox row while an
+        administrator's mailbox stands in (#509).
+        """
+        return self.sudo().search_count([
+            ('state', '=', 'outgoing'),
+            ('failure_reason', '=', NOTIFICATION_PENDING_REASON)])
 
     def _author_user(self):
         """The Odoo user who wrote this mail, if there is one.

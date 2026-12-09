@@ -22,13 +22,7 @@
         <field name="model">pan.mail.account</field>
         <field name="arch" type="xml">
             <form string="Email account">
-                <header>
-                    <button name="action_test_connection" type="object"
-                            string="Test connection" class="btn-primary" icon="fa-plug"/>
-                </header>
                 <sheet>
-                    <widget name="web_ribbon" title="Connected" bg_color="text-bg-success"
-                            invisible="not connected"/>
                     <group>
                         <group>
                             <field name="email" placeholder="info@company.com"/>
@@ -51,6 +45,7 @@
                         <group>
                             <field name="identity_name"/>
                             <field name="principal_name"/>
+                            <field name="own_addresses" invisible="not own_addresses"/>
                             <field name="tenant_id"/>
                         </group>
                         <group>
@@ -110,6 +105,9 @@
                             </group>
                         </page>
                     </notebook>
+                    <!-- Test Connection: a row in the link colour, not a
+                         header button. Saves the form first, as the button did. -->
+                    <field name="action_rows" widget="mailpro_rows" nolabel="1" readonly="1"/>
                 </sheet>
             </form>
         </field>
@@ -148,11 +146,13 @@
         </field>
     </record>
 
-    <!-- Menu: Settings → Technical → Email → Email Accounts -->
+    <!-- Menu: Settings → Technical → Email → Email Accounts. Like
+         Providers: administrators only, in developer mode through the
+         Technical menu above it. -->
     <menuitem id="menu_pan_mail_account"
               name="Email Accounts"
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_account"
               sequence="30"
-              groups="base.group_system"/>
+              groups="-base.group_no_one,base.group_system"/>
 </odoo>

@@ -52,7 +52,7 @@ Docs, `tools/` and CI sit at the repository root around it (ARCHITECTURE.md
 | `models/mail_alias.py` | Cleaner alias display (name only, no domain) |
 | `models/pan_mail_mailbox.py` | Mailbox configuration + routing rules |
 | `models/pan_mail_account.py` | Credentials for one address on one provider, and what the provider said about the sign-in at consent: its stable id, the principal name, the display name, the tenant, the scope line. `has_scope()` is what the access check reads before a call that needs a permission an older grant lacks |
-| `models/pan_mail_mailbox_access.py` | One row per (mailbox, sign-in): can it read, may it send, as the provider last said. Written by `pan.mail.mailbox._verify_access` and by `mail.mail` on every send outcome; read by health, the checklist, the alert. Never asks the provider itself |
+| `models/pan_mail_mailbox_access.py` | One row per (mailbox, sign-in): can it read, may it send, as the provider last said. Written by `pan.mail.mailbox._verify_access` and by `mail.mail` on every send outcome; read by health, the settings card, the mailbox's Access level. Never asks the provider itself |
 | `models/providers/microsoft/graph_client.py` | Microsoft 365 implementation of the contract |
 | `models/providers/google/gmail_client.py` | Gmail implementation of the contract |
 | `models/providers/imap_smtp/imap_client.py` | IMAP/SMTP implementation of the contract |
@@ -70,7 +70,8 @@ Docs, `tools/` and CI sit at the repository root around it (ARCHITECTURE.md
 | `models/neutralization.py` | Is this database a copy? `database_is_copy`: Odoo neutralized it, or the platform's signed answer says staging (#384). Asked by `decrypt_value` (the hard gate) and by the callers that can say why. Only the license reads its own two secrets past the gate (`encryption_utils.decrypt_link_secret`) |
 | `models/res_partner.py` | Contact block list field |
 | `models/res_users.py` | A user's accounts, their connected flag, connect / disconnect, whether to nudge them, and the one mailbox setting they own: the sync level of their own address, on My Preferences |
-| `models/res_config_settings.py` | The Settings page: the four checklist steps |
+| `models/res_config_settings.py` | The Settings page: one card of four rows (`_setup_rows`: Pantalytics Account, Email Provider, Internal Domains, Mailboxes), each opened by `action_open_row`. "Set Up" in the link colour on the next step of the first setup, a red count only for what broke after it |
+| `static/src/js/setup_rows.js` | `mailpro_rows`, the one rows widget (#508): the settings card, the Email Provider level, the mailbox page and its levels (Owner, Access, Sync, Runs, Mail Log), a run and My Preferences. A row is a label, a grey value and a chevron; actions (Run Now, Check Now) are rows, Archive and Disconnect red rows |
 | `models/encryption_utils.py` | Fernet at rest for every credential, and where the key comes from |
 | `models/ir_http.py` | The session flags: does this user still have to connect a mailbox, is this Odoo connected to Pantalytics, may the Inbox report how it is used, and is this database a copy (`pan_mail_copy`) |
 | `models/ir_mail_server.py` | A copy's outgoing From, put in place where Odoo builds the message (ARCHITECTURE.md §9.9) |
@@ -96,7 +97,7 @@ Docs, `tools/` and CI sit at the repository root around it (ARCHITECTURE.md
 | `tests/test_connected_as.py` | Which identity a user is connected as, and whose sign-in a mailbox sends with |
 | `tests/test_identity.py` | What the consent callback keeps about a sign-in, and the sign-ins it refuses: another tenant, a consumer Google account |
 | `tests/test_mailbox_access.py` | The access check, per provider, driven through `docs/research/provider-probes.md`'s responses: the Graph ladder, Gmail's send-as list, the IMAP select and the SMTP envelope probe, and the table they write |
-| `tests/test_mailbox_health.py` | What the screens say once the table has spoken: the badge, the sentence, step 4, the alert. The first case is Emovr's |
+| `tests/test_mailbox_health.py` | What the screens say once the table has spoken: the red count, the words on the Access level, step 4 of the setup answers. The first case is Emovr's |
 | `tests/test_oauth_routes.py` | Every route this module opens, who may call it, and what the OAuth callback stores when it works and when it refuses |
 | `tests/test_incoming_mail.py` | Unit tests for incoming mail processor |
 | `tests/test_mail_matcher.py` | Unit tests for the matching ladder |
@@ -391,7 +392,7 @@ exists in a workflow file is a check nobody can run before pushing.
 | `tools/ci_assert_tests.sh` | Reads the Odoo summary: no failures, not zero tests, and no `bad query` / `ReadOnlySqlTransaction` line in the log |
 | `tools/ci_rename_rehearsal.sh` | The pre-rename customer path: install `pan_outlook_pro` at an old tag (or restore a customer backup with `BASE_DUMP=`), run the rename SQL, upgrade to HEAD across every migration. Not in CI — run it before a rollout |
 | `tools/ci_ui.sh` | The UI job: boots that instance, runs `ui_check.py` against it, keeps the screenshots |
-| `tools/ui_check.py` | The browser assertions — checklist width, one dot per step, no selection codes on screen, every menu opens, and the Inbox: four filled panes, everything clickable a real button, Reply opening the composer in the pane and not in a dialog, one open message in a collapsed thread, the record pane stepping aside at 1280px and sliding in from the strip on its divider, the four tabs opening without a traceback, no chatter left in the record pane, the dividers dragging, folding and surviving a reload, the record taking the whole screen and giving it back, the phone showing one pane at a time with a way back from each, linking a conversation from the suggestion so the correction actually reaches the database, the sync level slider on the mailbox form and on My Preferences (every stop clicked and the Odoo column read back, the arrows, each row's info dot opening and closing its line, the slider at 3:1 in dark mode) and its save as a plain user beside the address they are connected as, the Help improve Mail Pro switch: absent until the workspace says yes, last on the page once it has, and its off saving the refusal, and the Inbox in dark mode: every pane dark and no line of text below 3:1 (dark mode is Enterprise; `tools/ci_addons/pan_mail_pro_ci_dark` stands it in on the community image), and the Inbox's gate connecting and landing back in an open Inbox, on a copy too, where the start call says `staging` (the platform's pairing start stood in, and recorded, by `tools/ci_addons/pan_mail_pro_ci_platform`) |
+| `tools/ui_check.py` | The browser assertions — the card's width, its rows and their red counts, the Email Provider level, no selection codes on screen, every menu opens, and the Inbox: four filled panes, everything clickable a real button, Reply opening the composer in the pane and not in a dialog, one open message in a collapsed thread, the record pane stepping aside at 1280px and sliding in from the strip on its divider, the four tabs opening without a traceback, no chatter left in the record pane, the dividers dragging, folding and surviving a reload, the record taking the whole screen and giving it back, the phone showing one pane at a time with a way back from each, linking a conversation from the suggestion so the correction actually reaches the database, the sync level slider on the mailbox form and on My Preferences (every stop clicked and the Odoo column read back, the arrows, each row's info dot opening and closing its line, the slider at 3:1 in dark mode) and its save as a plain user beside the address they are connected as, the Help improve Mail Pro switch: absent until the workspace says yes, last on the page once it has, and its off saving the refusal, and the Inbox in dark mode: every pane dark and no line of text below 3:1 (dark mode is Enterprise; `tools/ci_addons/pan_mail_pro_ci_dark` stands it in on the community image), and the Inbox's gate connecting and landing back in an open Inbox, on a copy too, where the start call says `staging` (the platform's pairing start stood in, and recorded, by `tools/ci_addons/pan_mail_pro_ci_platform`) |
 | `tools/ui_preview.sh` | A running Odoo with the module installed and seeded, at http://localhost:8069. Not a check — the thing you look at |
 | `tools/ci_addons_stage.sh` | Copies the CI-only addons in `tools/ci_addons/` into a folder outside the repository and gives their manifest its real name there. In the repository it is `__manifest__.ci`, so Odoo.sh never offers them in a customer's Apps (#395); `tools/ci_lint.sh` fails on any `__manifest__.py` but the module's. Point a no-Docker run's addons path at the folder it fills, never at `tools/ci_addons` |
 | `tools/ui_shot.py` | Screenshots a settings tab of that instance with Playwright |
@@ -432,9 +433,9 @@ showed `outlook` where its own form says "Microsoft 365". Both were plainly
 visible and invisible to 456 passing tests.
 
 `tools/ci_ui.sh` is now a CI job. It boots a seeded Odoo, walks every menu the
-module declares and asserts the shapes that broke before — the checklist's width at a
-2000px window, one status dot per step, no selection code where a label
-belongs, the version and the licence line in About, and that every menu entry
+module declares and asserts the shapes that broke before — the settings card's width at a
+2000px window, its rows and their red counts, nothing but rows (no button or
+link beside a chevron), no selection code where a label belongs, the version and the licence line in About, and that every menu entry
 opens without a traceback. The screenshots it takes are uploaded as the
 `ui-screenshots` artifact, so a layout change is reviewable from the PR.
 
@@ -548,9 +549,9 @@ timeline. The normalized message carries the provider's own date.
 ## Odoo Settings Page Layout (res.config.settings)
 
 The Mail Pro settings page itself does not use the two-column pattern below:
-the setup checklist is a single `col-12` column of `o_mailpro_step` blocks,
-capped at 46rem, on purpose, and DESIGN_SYSTEM.md (*The checklist is one
-column*) says why. The pattern here is for when two equal blocks of fields have to sit
+the setup card is a single `col-12` column of rows drawn by `mailpro_rows`,
+capped at 46rem, on purpose, and DESIGN_SYSTEM.md (*The setup page is one
+card of rows*) says why. The pattern here is for when two equal blocks of fields have to sit
 side by side.
 
 ### Two-column layout in settings - WHAT WORKS
@@ -644,6 +645,23 @@ registry.category("views").add("my_list", myListView);
 After every `/compact`, update the **Lessons Learned** section below with new insights from the session (gotchas, errors, solutions). This ensures continuity across context compactions.
 
 ## Lessons Learned
+
+### A setting in its row, and the name it was read without (19.0.49.0.0)
+
+- **An `invisible="1"` many2one is read without its display name.** The
+  rows widget draws Odoo's own field in a row (`control` + `field`), and the
+  view declares that field so the record carries it. Declared invisible, the
+  Owner level read "Unnamed" for a mailbox the page beside it called
+  Administrator. Hide it with `class="d-none"`; `tests/
+  test_personal_notification_mailbox.py` reads the class and
+  `tools/ui_check.py` fails on "Unnamed".
+- **An orm call's action is not a button's.** `action_open_row` returns the
+  action through `orm.call`, so nobody turns its `help` into markup and the
+  Mail Log's empty page showed `<p>` as text. The widget does it, once.
+- **An onchange record is a NewId with an origin.** A compute that asked
+  `isinstance(record.id, int)` to tell a new mailbox from a saved one showed
+  a saved mailbox as new on every onchange. `record._origin.id` is the
+  question.
 
 ### The row that keeps a copy quiet also hides its catcher (19.0.45.0.0)
 

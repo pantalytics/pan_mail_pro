@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <!-- A group is a card; one with `section: "advanced"` is folded under
+         Advanced. A row that opens something is a button; a row that only
+         says something, or holds a setting, is a plain div: a screen reader
+         announces what it is, and Tab skips what does nothing. -->
+    <t t-name="pan_mail_pro.MailProRows">
+        <div class="o_mailpro_rows">
+            <t t-foreach="this.groups" t-as="group" t-key="group_index">
+                <t t-tag="group.section === 'advanced' ? 'details' : 'div'"
+                   class="o_mailpro_rows_group"
+                   t-att-class="{ o_mailpro_advanced: group.section === 'advanced' }"
+                   t-att-open="group.section === 'advanced' and this.groupCount(group) ? 'open' : undefined">
+                    <summary t-if="group.section === 'advanced'" class="o_mailpro_rows_title text-muted">
+                        <t t-if="group.title" t-esc="group.title"/>
+                        <t t-else="">Advanced</t>
+                        <span t-if="this.groupCount(group)" class="badge rounded-pill text-bg-danger o_mailpro_row_count">
+                            <t t-esc="this.groupCount(group)"/><span class="visually-hidden"> to fix</span>
+                        </span>
+                    </summary>
+                    <div t-elif="group.title" class="o_mailpro_rows_title text-muted" t-esc="group.title"/>
+                    <div class="list-group">
+                        <t t-foreach="group.rows" t-as="row" t-key="row.key">
+                            <div t-if="row.control" class="list-group-item d-flex align-items-center gap-3 o_mailpro_row"
+                                 t-att-class="this.rowClass(row)" t-att-data-key="row.key">
+                                <span class="o_mailpro_row_text flex-grow-1">
+                                    <span class="o_mailpro_row_label" t-esc="row.label"/>
+                                </span>
+                                <Field name="row.field" record="this.props.record" fieldInfo="this.fieldInfo(row)"
+                                       class="row.control === 'toggle' ? 'o_mailpro_row_toggle' : 'o_mailpro_row_select'"/>
+                            </div>
+                            <t t-else="" t-tag="this.opens(row) ? 'button' : 'div'"
+                               class="list-group-item d-flex align-items-center gap-3 o_mailpro_row"
+                               t-att-class="this.rowClass(row)"
+                               t-att-type="this.opens(row) ? 'button' : undefined"
+                               t-att-data-key="row.key"
+                               t-att-aria-busy="this.state.busy === row.key ? 'true' : undefined"
+                               t-on-click="() => this.open(row)">
+                                <span t-if="row.logo" class="o_mailpro_row_tile">
+                                    <img t-att-src="row.logo" alt=""/>
+                                </span>
+                                <span t-elif="row.icon" class="o_mailpro_row_tile">
+                                    <i t-att-class="'fa ' + row.icon" aria-hidden="true"/>
+                                </span>
+                                <span class="o_mailpro_row_text flex-grow-1">
+                                    <span class="o_mailpro_row_label" t-esc="row.label"/>
+                                </span>
+                                <i t-if="this.state.busy === row.key"
+                                   class="fa fa-circle-o-notch fa-spin text-muted o_mailpro_row_spinner" aria-hidden="true"/>
+                                <span t-elif="row.disabled" class="o_mailpro_row_value text-muted" t-esc="row.reason"/>
+                                <span t-elif="row.count" class="badge rounded-pill text-bg-danger o_mailpro_row_count">
+                                    <t t-esc="row.count"/><span class="visually-hidden"> to fix</span>
+                                </span>
+                                <span t-elif="row.value" class="o_mailpro_row_value"
+                                      t-att-class="row.tone === 'link' ? 'o_mailpro_row_link' : 'text-muted'" t-esc="row.value"/>
+                                <i t-if="row.pick and row.check" class="fa fa-check o_mailpro_row_check"
+                                   aria-hidden="true"/>
+                                <span t-if="row.pick and row.check" class="visually-hidden">Selected</span>
+                                <i t-if="this.opens(row) and !row.action and !row.destructive and row.chevron !== false"
+                                   class="fa fa-chevron-right text-muted o_mailpro_row_chevron" aria-hidden="true"/>
+                            </t>
+                        </t>
+                    </div>
+                    <div t-if="group.footer and group === this.footerGroup"
+                         class="o_mailpro_rows_footer text-muted small" t-esc="group.footer"/>
+                </t>
+            </t>
+        </div>
+    </t>
+
+    <!-- A list line's red count (Mailboxes, Runs): the rows' badge. -->
+    <t t-name="pan_mail_pro.MailProCount">
+        <span t-if="this.count" class="badge rounded-pill text-bg-danger o_mailpro_row_count">
+            <t t-esc="this.count"/><span class="visually-hidden"> to fix</span>
+        </span>
+    </t>
+</templates>

@@ -75,6 +75,18 @@ class TestSyncLevelSlider(MailProTestCase):
         firsts = [first for first in self._rows() if first is not None]
         self.assertEqual(sorted(firsts), list(range(len(LABELS))))
 
+    def test_an_empty_mark_is_a_row_a_higher_stop_brings_in(self):
+        """At every stop the rows up to it are checked, so the top stop
+        leaves no empty mark (#513). The row no stop brings in says Never
+        rather than drawing an empty mark that no stop fills."""
+        template = os.path.join(MODULE, 'static', 'src', 'xml', 'sync_level_field.xml')
+        cell = etree.parse(template).xpath('//td[contains(@class, "o_mailpro_sync_odoo")]')[0]
+        off = cell.xpath('span[contains(@class, "o_mailpro_sync_off")]')[0]
+        self.assertEqual(off.get('t-elif'), 'row.from !== null')
+        never = cell.xpath('span[contains(@class, "o_mailpro_sync_no")]')[0]
+        self.assertIsNotNone(never.get('t-else'))
+        self.assertEqual(never.text, 'Never')
+
     def test_the_copy_links_a_conversation_to_a_record(self):
         """The widget says Mail Pro links a conversation to a record, a contact
         being one. Never that an email lands on or goes on something (#419)."""
@@ -127,8 +139,34 @@ class TestSyncLevelSlider(MailProTestCase):
             self.assertNotIn('newsletters', arch, xmlid)
 
     def test_my_preferences_draws_the_same_slider(self):
-        for xmlid in ('base.view_users_form_simple_modif', 'base.view_users_form'):
+        """The user form draws the slider in place; My Preferences has a
+        Sync Level row whose level draws it (A4)."""
+        for xmlid in ('pan_mail_pro.view_users_pan_mail_sync_level', 'base.view_users_form'):
             fields = self._field(self.env.ref(xmlid), 'x_pan_mail_sync_level')
             self.assertTrue(fields, xmlid)
             self.assertEqual({f.get('widget') for f in fields},
                              {'mailpro_sync_level'}, xmlid)
+        row = self._field(self.env.ref('base.view_users_form_simple_modif'),
+                          'x_pan_mail_sync_level')
+        self.assertEqual({f.get('widget') for f in row}, {None})
+        self.assertEqual({f.get('readonly') for f in row}, {'1'})
+
+    def test_my_preferences_rows_open_their_levels(self):
+        user = self.env.user
+        for method, xmlid in (
+                ('action_pan_mail_open_signed_in', 'view_users_pan_mail_signed_in'),
+                ('action_pan_mail_open_sync_level', 'view_users_pan_mail_sync_level')):
+            action = getattr(user, method)()
+            self.assertEqual(action['res_id'], user.id)
+            self.assertEqual(action['views'][0][0],
+                             self.env.ref('pan_mail_pro.%s' % xmlid).id)
+
+    def test_a_plain_user_may_edit_their_own_levels(self):
+        """Odoo draws a form read-only for a user without write on its model,
+        and a plain user has none on res.users: the two levels say edit, as
+        base's own preferences form does."""
+        users = self.env['res.users'].with_user(self.salesperson)
+        for xmlid in ('view_users_pan_mail_signed_in', 'view_users_pan_mail_sync_level'):
+            view = self.env.ref('pan_mail_pro.%s' % xmlid)
+            arch = etree.fromstring(users.get_views([(view.id, 'form')])['views']['form']['arch'])
+            self.assertEqual(arch.get('edit'), '1', xmlid)

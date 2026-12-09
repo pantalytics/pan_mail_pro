@@ -441,6 +441,23 @@ class TestOAuthCallback(HttpCase):
         self.assertFalse(self.env['pan.mail.mailbox'].sudo().with_context(
             active_test=False).search([('owner_user_id', '=', self.user.id)]))
 
+    def test_an_admins_first_grant_proposes_the_domain_and_claims_the_mailbox(self):
+        """#508 point 8: the first sign-in of a mailbox manager fills an
+        empty domain list with the signed-in domain, and then the mailbox
+        claim the empty list would have refused goes through."""
+        self.env['pan.mail.domain'].sudo().search([]).unlink()
+        self.user.sudo().write({groups_field(self.env): [
+            (4, self.env.ref('pan_mail_pro.group_mail_mailbox_manager').id)]})
+        self._arm_state()
+        exchange, me = self._grant('nora@company.test')
+        with exchange, me:
+            response = self._callback(code='authcode', state='nonce-123')
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.env['pan.mail.domain'].sudo().get_domains(), ['company.test'])
+        mailbox = self.env['pan.mail.mailbox'].sudo().search(
+            [('email', '=ilike', 'nora@company.test')])
+        self.assertEqual(mailbox.owner_user_id, self.user)
+
     def test_a_portal_user_is_refused_at_the_callback(self):
         """A customer with a portal login and the callback URL: no account."""
         portal = self.env['res.users'].create({
@@ -477,3 +494,115 @@ class TestOAuthCallback(HttpCase):
         shared.invalidate_recordset()
         self.assertFalse(shared.owner_user_id, 'still shared')
         self.assertTrue(self._accounts(), 'but the account was stored')
+
+    # ------------------------------------------------------ an alias (#506/#507)
+
+    def _alias_grant(self):
+        """Nora signs in as nora@company.test; Microsoft lists her second
+        domain on the same mailbox."""
+        tokens = {'access_token': 'at', 'refresh_token': 'rt',
+                  'token_expiry': '2030-01-01 00:00:00'}
+        return (patch(f'{GRAPH}._exchange_code_for_tokens', return_value=tokens),
+                patch(f'{GRAPH}.read_user_info', return_value={
+                    'email': 'nora@company.test', 'name': None,
+                    'addresses': ['nora@company.test', 'nora@company.nl']}))
+
+    def test_a_plain_user_connects_their_own_alias_mailbox(self):
+        """Sabine's case (#507): an administrator made her mailbox on the
+        other domain, she is no mailbox manager, and her sign-in is the
+        address on her login. The connect succeeds, the mailbox is her
+        personal one, and no second mailbox appears for the same mail."""
+        self.assertFalse(self.user.has_group('pan_mail_pro.group_mail_mailbox_manager'))
+        self.env['pan.mail.domain'].set_domains(['company.test', 'company.nl'])
+        mailbox = self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'nora@company.nl', 'provider': 'outlook',
+            'owner_user_id': self.user.id,
+        })
+        self.assertEqual(mailbox.mailbox_type, 'shared', 'the string match alone')
+        self._arm_state()
+        exchange, me = self._alias_grant()
+        with exchange, me:
+            response = self._callback(code='authcode', state='nonce-123')
+
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self._stored()[SIGN_IN_NOTICE_KEY], {
+            'type': 'success', 'message': 'Signed in as nora@company.test'})
+        self.assertFalse(self._ledger())
+        account = self._accounts()
+        self.assertEqual(account.own_addresses, 'nora@company.test nora@company.nl')
+        mailbox.invalidate_recordset()
+        self.assertEqual(mailbox.mailbox_type, 'personal')
+        self.assertEqual(mailbox.owner_user_id, self.user)
+        self.assertEqual(self.env['pan.mail.mailbox'].sudo().with_context(
+            active_test=False).search_count([('owner_user_id', '=', self.user.id)]), 1,
+            'one mailbox: the alias is the same mail')
+
+    def _signed_in_mailbox(self):
+        return self.env['pan.mail.mailbox'].sudo().with_context(active_test=False).search(
+            [('email', '=', 'nora@company.test')])
+
+    def test_an_unowned_mailbox_at_an_alias_is_left_alone(self):
+        """Somebody made or archived it without an owner, perhaps as a
+        shared mailbox. A sign-in whose alias it turns out to be does not
+        take it, nor wake it; the address signed in with gets its own."""
+        self.env['pan.mail.domain'].set_domains(['company.test', 'company.nl'])
+        mailbox = self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'nora@company.nl', 'provider': 'outlook', 'active': False,
+        })
+        self._arm_state()
+        exchange, me = self._alias_grant()
+        with exchange, me:
+            response = self._callback(code='authcode', state='nonce-123')
+
+        self.assertEqual(response.status_code, 303)
+        mailbox.invalidate_recordset()
+        self.assertFalse(mailbox.owner_user_id)
+        self.assertFalse(mailbox.active)
+        own = self._signed_in_mailbox()
+        self.assertEqual(own.owner_user_id, self.user)
+        self.assertEqual(self.user.sudo().x_default_mailbox_id, own)
+
+    def test_an_alias_owned_by_somebody_else_still_gets_her_a_mailbox(self):
+        """Left for an administrator, and no reason for Nora to end up with
+        no default mailbox at all."""
+        self.env['pan.mail.domain'].set_domains(['company.test', 'company.nl'])
+        colleague = self.env['res.users'].create({
+            'name': 'Colleague', 'login': 'colleague@company.test',
+            'email': 'colleague@company.test',
+        })
+        theirs = self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'nora@company.nl', 'provider': 'outlook',
+            'owner_user_id': colleague.id,
+        })
+        self._arm_state()
+        exchange, me = self._alias_grant()
+        with exchange, me:
+            self._callback(code='authcode', state='nonce-123')
+
+        theirs.invalidate_recordset()
+        self.assertEqual(theirs.owner_user_id, colleague)
+        own = self._signed_in_mailbox()
+        self.assertEqual(own.owner_user_id, self.user)
+        self.assertEqual(self.user.sudo().x_default_mailbox_id, own)
+
+    def test_an_alias_is_matched_whole_not_as_a_pattern(self):
+        """`n_ra@` is not `nora@`: `=ilike` read the underscore as a
+        wildcard, reactivated her other mailbox and made none for the
+        address she signed in with."""
+        self.env['pan.mail.domain'].set_domains(['company.test', 'company.nl'])
+        other = self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'nora@company.nl', 'provider': 'outlook',
+            'owner_user_id': self.user.id, 'active': False,
+        })
+        self._arm_state()
+        tokens = {'access_token': 'at', 'refresh_token': 'rt',
+                  'token_expiry': '2030-01-01 00:00:00'}
+        with patch(f'{GRAPH}._exchange_code_for_tokens', return_value=tokens), \
+             patch(f'{GRAPH}.read_user_info', return_value={
+                 'email': 'nora@company.test', 'name': None,
+                 'addresses': ['nora@company.test', 'n_ra@company.nl']}):
+            self._callback(code='authcode', state='nonce-123')
+
+        other.invalidate_recordset()
+        self.assertFalse(other.active)
+        self.assertEqual(self._signed_in_mailbox().owner_user_id, self.user)

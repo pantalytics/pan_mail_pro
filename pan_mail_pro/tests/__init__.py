@@ -26,6 +26,7 @@ from . import test_internal_notes
 from . import test_attachments
 from . import test_system_notifications
 from . import test_no_mailbox_fallback
+from . import test_admin_notification_mailbox
 from . import test_provider_contract
 from . import test_recipient_columns
 from . import test_mail_matcher
@@ -80,6 +81,8 @@ from . import test_hosting
 from . import test_personal_notification_mailbox
 from . import test_sync_level_slider
 from . import test_sync_run
+from . import test_short_stamp
+from . import test_ui_reasons
 from . import test_inbox_tour
 from . import test_up_and_running
 from . import test_help_texts
@@ -87,3 +90,7 @@ from . import test_upgrade_columns
 from . import test_sync_cursor
 from . import test_failed_reply
 from . import test_team_mailbox
+from . import test_setup_rows
+from . import test_mailbox_page
+from . import test_notification_hold
+from . import test_address_forms

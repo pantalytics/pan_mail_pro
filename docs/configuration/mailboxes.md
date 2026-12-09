@@ -4,7 +4,7 @@ Mailboxes define which email addresses can be used to send and receive emails in
 
 ## Accessing Mailbox Configuration
 
-Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the arrow on step 4 of the checklist)
+Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the **Mailboxes** row of Settings, Mail Pro)
 
 ## Mailbox Types
 
@@ -25,8 +25,8 @@ Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the arrow
   Microsoft 365 admin center. Give both before you add the mailbox; Exchange
   can take up to an hour to apply them
 - **Credentials (Gmail):** the address is its own Workspace user, so the
-  mailbox needs no owner. Open it and press **Sign in as this address**, then
-  sign in to Google as that address
+  mailbox needs no owner. Open it, open its **Owner** row and click
+  **Sign In** under the red row, then sign in to Google as that address
 - **Credentials (IMAP/SMTP):** the address has its own account with a login
   and password
 
@@ -34,8 +34,17 @@ Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the arrow
 
 Not a third type: a tick box, **Notification Mailbox**, on the one mailbox
 that sends the system email (user invitations, password resets, activity
-reminders). It sends with its owner's credentials and is required before any
-mailbox may sync.
+reminders). It sends with its owner's credentials.
+
+You do not need one to finish setup. While no mailbox is ticked, the system
+email goes out from the administrator's own connected mailbox. On Settings,
+Mail Pro, open **Email Provider**: the **Notification Mailbox** row reads
+**Set Up**, and the line under it says "Notifications go out from
+<address> for now." Replies to that email land in the administrator's inbox.
+
+To switch later, create the mailbox (for example `notifications@`, which has
+to exist at Microsoft or Google first) and tick **Notification Mailbox** on
+it. Nothing else changes: from then on the system email goes out from there.
 
 ## Providers
 
@@ -78,23 +87,28 @@ account.
      you as owner
 3. Save
 
-Once saved, a personal mailbox no longer shows its owner: whoever connected
-the address owns it. To give it to someone else, archive the mailbox and have
-them connect. A shared mailbox keeps **Owner** on its form.
+A new mailbox asks for its owner and nothing else until it is saved. On a
+personal mailbox the owner cannot be changed: whoever connected the address
+owns it. To give it to someone else, archive the mailbox and have them
+connect. A shared mailbox keeps its owner editable on the **Owner** level.
 
 There is nothing to test by hand. Mail Pro checks every hour who can read and
 send from the mailbox, and if a send fails, the email says why.
 
-## Mailbox Settings
+## The mailbox page
 
-| Field | Description |
-|-------|-------------|
-| Mailbox | The address to send from, and the label in every dropdown |
-| Type | Personal or Shared, derived from the owner |
-| Notification Mailbox | Ticked on the one mailbox that sends the system email |
-| Owner | The user whose credentials are used. Shown on a shared mailbox only |
-| Sync level | How much of the mailbox is read; replies to Odoo's own mail always are |
-| Team | Alias for routing incoming emails |
+The page is grouped rows: a label, a grey value and a chevron. A row opens
+its own level; a red count marks only what is broken, and the level says why
+with the fix as a row under it.
+
+| Row | What it holds |
+|-----|---------------|
+| Owner | The user whose credentials are used, and Signed In As. A sign-in that does not work shows its reason in red with **Sign In** under it |
+| Sync | On or off. Its level holds the Sync switch, the Sync Level (how much of the mailbox is read; replies to Odoo's own mail always are), Import From, Last Run, Runs and **Run Now** |
+| Routing | Alias for routing incoming emails |
+| Mail Log | Where each incoming mail landed and why; the value counts today's |
+| Advanced | Notification Mailbox (the one mailbox that sends the system email), Access (who can read and send, with **Check Now**) and Errors |
+| Archive | A red row at the end. Mail Pro stops reading and sending with the address |
 
 ## Order in the Inbox
 
