@@ -50,6 +50,7 @@ and it is never handed back to the browser once saved: `client_secret` reads
 back a placeholder, and re-saving the placeholder is a no-op rather than
 encrypting the placeholder itself.
 """
+import json
 import logging
 import re
 
@@ -102,6 +103,14 @@ _GUID_RE = re.compile(r'^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
 _DOMAIN_RE = re.compile(r'^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
                         r'(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$')
 TENANT_LITERALS = ('common', 'organizations', 'consumers')
+
+# The provider as Settings' Email Provider level names it (#508): the
+# product the customer knows, not the protocol.
+LEVEL_LABELS = [
+    ('outlook', 'Microsoft 365'),
+    ('gmail', 'Google Workspace'),
+    ('imap', 'Other (IMAP/SMTP)'),
+]
 
 # The provider's one status. The form's badge shows it and Settings step 2
 # draws its dot from it (`res.config.settings.x_provider_status`), so the two
@@ -191,6 +200,12 @@ class PanMailProvider(models.Model):
     # Whether the person reading the form holds a connected account on this
     # provider: the form's Disconnect is theirs to press, never a colleague's.
     my_account_connected = fields.Boolean(compute='_compute_my_account_connected')
+    # The level Settings' Email Provider row opens (#508): its title and its
+    # rows, drawn by `mailpro_rows`. Nothing signed in: the three providers
+    # to choose from. Signed in: who, my mailbox, the internal domains, the
+    # notification mailbox, and Disconnect.
+    level_title = fields.Char(compute='_compute_level')
+    level_rows = fields.Text(compute='_compute_level')
 
     _provider_uniq = Constraint(
         'UNIQUE(provider)',
@@ -218,6 +233,7 @@ class PanMailProvider(models.Model):
     # -------------------------------------------------------------------------
 
     @api.depends('provider')
+    @api.depends_context('drill_title')
     def _compute_display_name(self):
         """The provider's label, never its code.
 
@@ -227,8 +243,10 @@ class PanMailProvider(models.Model):
         "Microsoft 365". One compute fixes all of them at once.
         """
         labels = dict(PROVIDER_SELECTION)
+        # A level's crumb names the part, "Settings / Email Provider".
+        title = self.env.context.get('drill_title')
         for record in self:
-            record.display_name = labels.get(record.provider) or _('New Provider')
+            record.display_name = title or labels.get(record.provider) or _('New Provider')
 
     # -------------------------------------------------------------------------
     # Application credentials
@@ -579,10 +597,162 @@ class PanMailProvider(models.Model):
             'pan_mail_pro.action_pan_mail_provider')
         row = self.current() or self.create({'provider': DEFAULT_PROVIDER})
         action.update({
+            'name': _('Email Provider'),
             'res_id': row.id,
             'view_mode': 'form',
             'views': [(self.env.ref('pan_mail_pro.view_pan_mail_provider_form').id, 'form')],
+            'context': {'drill_title': _('Email Provider')},
         })
+        return action
+
+    # -------------------------------------------------------------------------
+    # The level (#508, docs/plans/setup-flow.md)
+    # -------------------------------------------------------------------------
+
+    def level_label(self):
+        """The provider as the level names it: the provider's own product."""
+        self.ensure_one()
+        return dict(LEVEL_LABELS).get(self.provider) or _('Email Provider')
+
+    @api.depends('provider', 'client_id', 'client_secret_encrypted', 'tenant_id',
+                 'registration', 'pantalytics_client_id')
+    @api.depends_context('uid')
+    def _compute_level(self):
+        for record in self:
+            record.invalidate_recordset(['status', 'connected', 'credentials_set'])
+            if record.status == 'connected':
+                record.level_title = record.level_label()
+                groups = record._signed_in_groups()
+            else:
+                record.level_title = _('Email Provider')
+                groups = [{'rows': record._choice_rows()}]
+            record.level_rows = json.dumps({'groups': groups})
+
+    def _choice_rows(self):
+        """Nothing signed in: where the company's mail lives."""
+        microsoft = {'key': 'outlook', 'label': _('Microsoft 365'),
+                     'logo': '/pan_mail_pro/static/src/img/microsoft.svg'}
+        if not self._pantalytics_connected():
+            microsoft.update(disabled=True, reason=_('Connect Pantalytics First'))
+        return [
+            microsoft,
+            {'key': 'gmail', 'label': _('Google Workspace'),
+             'logo': '/pan_mail_pro/static/src/img/google.svg'},
+            {'key': 'imap', 'label': _('Other (IMAP/SMTP)'), 'icon': 'fa-envelope-o'},
+        ]
+
+    def _signed_in_groups(self):
+        """Signed in: who, my mailbox and the domains; the notification
+        mailbox with where notifications go for now; Disconnect last."""
+        self.ensure_one()
+        user = self.env.user
+        accounts = self.env['pan.mail.account'].sudo().with_context(active_test=False).search(
+            [('provider', '=', self.provider), ('connected', '=', True)])
+        mine = accounts.filtered(lambda a: a.user_id == user)[:1]
+        who = {'key': 'signed_in', 'label': _('Signed In As'),
+               'value': (mine or accounts[:1]).email or '', 'chevron': False}
+        if self.provider == 'outlook' and self.registration == 'own':
+            who.update(count=1, line=_('Sign In Again'), chevron=True)
+        personal = user.x_pan_mail_personal_mailbox_id
+        my_mailbox = {'key': 'my_mailbox', 'label': _('My Mailbox')}
+        if personal:
+            my_mailbox['value'] = personal.email
+        else:
+            my_mailbox.update(value=_('Set Up'), tone='link')
+        domains = self.env['pan.mail.domain'].sudo().search([])
+        domains_row = {'key': 'domains', 'label': _('Internal Domains')}
+        if len(domains) == 1:
+            domains_row['value'] = domains.name
+        elif domains:
+            domains_row['value'] = _('%s domains') % len(domains)
+        else:
+            domains_row.update(value=_('Set Up'), tone='link')
+
+        notification = self.env['mail.mail']._notification_mailbox()
+        shared = notification if notification.provider_type == 'shared' else notification.browse()
+        notification_row = {'key': 'notification', 'label': _('Notification Mailbox')}
+        if shared:
+            notification_row['value'] = shared.email
+        else:
+            notification_row.update(value=_('Set Up'), tone='link')
+        notifications = {'rows': [notification_row]}
+        if notification and not shared:
+            notifications['footer'] = _('Notifications go out from %s for now.') % notification.email
+
+        groups = [{'rows': [who, my_mailbox, domains_row]}, notifications]
+        if mine:
+            groups.append({'rows': [{
+                'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
+                'chevron': False,
+                'confirm': _('Mailboxes that send or sync with your sign-in stop '
+                             'until someone signs in again.'),
+            }]})
+        return groups
+
+    def action_open_row(self, key):
+        """What a row of the level opens (`mailpro_rows`)."""
+        self.ensure_one()
+        if key in ('outlook', 'gmail', 'imap'):
+            if self.provider != key:
+                self.provider = key
+            if key == 'outlook':
+                if self.registration == 'own':
+                    return self.action_switch_to_pantalytics()
+                return self.action_connect_myself()
+            if key == 'gmail':
+                return self._open_google_level()
+            return self._open_imap_account()
+        if key == 'signed_in':
+            if self.provider == 'outlook' and self.registration == 'own':
+                return self.action_switch_to_pantalytics()
+            return False
+        if key == 'my_mailbox':
+            personal = self.env.user.x_pan_mail_personal_mailbox_id
+            if not personal:
+                return self.action_connect_myself()
+            return self._open_mailbox(personal)
+        if key == 'domains':
+            return self.env['ir.actions.act_window']._for_xml_id(
+                'pan_mail_pro.action_pan_mail_domain')
+        if key == 'notification':
+            notification = self.env['mail.mail']._notification_mailbox()
+            if notification.provider_type == 'shared':
+                return self._open_mailbox(notification)
+            return self.env['ir.actions.act_window']._for_xml_id(
+                'pan_mail_pro.action_pan_mail_mailbox')
+        if key == 'disconnect':
+            return self.action_disconnect_myself()
+        return False
+
+    def _open_mailbox(self, mailbox):
+        action = self.env['ir.actions.act_window']._for_xml_id(
+            'pan_mail_pro.action_pan_mail_mailbox')
+        action.update({'res_id': mailbox.id, 'view_mode': 'form',
+                       'views': [(False, 'form')]})
+        return action
+
+    def _open_google_level(self):
+        """Google Workspace: the OAuth client's two values and Sign In."""
+        title = _('Google Workspace')
+        return {
+            'type': 'ir.actions.act_window',
+            'name': title,
+            'res_model': self._name,
+            'res_id': self.id,
+            'view_mode': 'form',
+            'views': [(self.env.ref('pan_mail_pro.view_pan_mail_provider_google_form').id, 'form')],
+            'target': 'current',
+            'context': {'drill_title': title},
+        }
+
+    def _open_imap_account(self):
+        """Other (IMAP/SMTP): the account form, a server, login and password
+        per address. The list once there is an account."""
+        action = self.env['ir.actions.act_window']._for_xml_id(
+            'pan_mail_pro.action_pan_mail_account')
+        action['context'] = {'default_provider': 'imap'}
+        if not self._imap_accounts():
+            action.update({'view_mode': 'form', 'views': [(False, 'form')]})
         return action
 
     @api.model

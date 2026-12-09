@@ -570,9 +570,9 @@ class TestOneStatus(TransactionCase):
         row = self.row.with_user(self.admin)
         self.assertFalse(row.my_account_connected, 'nothing of theirs to disconnect')
         self.assertEqual(self.step_2(), ('connected', 'connected'))
-        form = self.env['pan.mail.provider'].get_view(
-            self.env.ref('pan_mail_pro.view_pan_mail_provider_form').id, 'form')['arch']
-        self.assertIn("status != 'connected' or not my_account_connected", form)
+        groups = self.row.with_user(self.admin).sudo()._signed_in_groups()
+        self.assertNotIn('disconnect', [r['key'] for g in groups for r in g['rows']],
+                         'no Disconnect for a sign-in that is not mine')
 
     def test_there_is_no_new_provider_button(self):
         """One row, made by step 2: New on the form or the list could only

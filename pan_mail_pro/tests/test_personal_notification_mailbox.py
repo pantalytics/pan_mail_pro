@@ -68,11 +68,14 @@ class TestPersonalNotificationMailbox(MailProTestCase):
         every provider, whatever carries the system email."""
         self.assertFalse(hasattr(self.env['pan.mail.mailbox'], 'shared_mailbox_hint'))
 
-    def test_the_step_5_row_says_so_in_one_line(self):
-        arch = self.env['res.config.settings'].get_view(
-            self.env.ref('pan_mail_pro.res_config_settings_view_form').id, 'form')['arch']
-        self.assertIn('We recommend a dedicated notifications mailbox', arch)
-        self.assertIn("x_notification_dot != 'attention'", arch)
+    def test_the_notification_row_says_so_in_one_line(self):
+        """#508: the Email Provider level, not the overview: Set Up, and one
+        grey line naming the personal mailbox that sends for now."""
+        row = self.env['pan.mail.provider'].create({'provider': 'outlook'})
+        notification = row._signed_in_groups()[1]
+        self.assertEqual(notification['rows'][0]['value'], 'Set Up')
+        self.assertEqual(notification['footer'],
+                         'Notifications go out from sales@company.test for now.')
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
