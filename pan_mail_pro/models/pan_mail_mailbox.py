@@ -361,7 +361,7 @@ class PanMailMailbox(models.Model):
         # consent asked is asked here once; the owner rule recomputes on the
         # answer.
         if (account.user_id and account.user_id == self.owner_user_id
-                and not account.own_addresses
+                and not account.sudo().own_addresses
                 and self._owner_rule_type() == 'shared'):
             account._refresh_own_addresses()
         Access = self.env['pan.mail.mailbox.access']

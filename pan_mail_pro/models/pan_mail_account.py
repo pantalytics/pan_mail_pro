@@ -139,6 +139,7 @@ class PanMailAccount(models.Model):
     # the address alone stands in.
     own_addresses = fields.Char(
         string='Own addresses', readonly=True, copy=False,
+        groups='pan_mail_pro.group_mail_mailbox_manager',
         help='Every address mail to this sign-in\'s own mailbox arrives at, '
              'as the provider listed them: aliases and second domains '
              'included.')
@@ -441,10 +442,57 @@ class PanMailAccount(models.Model):
             return False
         if not addresses:
             return False
-        value = ' '.join(addresses)
-        if value != self.own_addresses:
+        value = ' '.join(self._hold_shared_in_use(addresses))
+        if value != self.sudo().own_addresses:
             self.sudo().write({'own_addresses': value})
         return True
+
+    def _hold_shared_in_use(self, addresses):
+        """`addresses` minus those that would turn a shared mailbox a
+        colleague sends from into this person's personal one.
+
+        The refresh runs in the hourly access check, with nobody watching.
+        An alias the provider lists makes the owner rule call a mailbox at
+        it personal (`pan.mail.mailbox._owner_rule_type_of`), and a personal
+        mailbox sends for its owner only: every colleague whose default it
+        was would find their next mail refused. So a background refresh does
+        not change who may send from a mailbox people use. The address is
+        held out, the mailbox stays shared, and its chatter says so and what
+        to do. Any other mailbox at an alias turns personal, which is what
+        the refresh is for (#506).
+        """
+        self.ensure_one()
+        if not self.user_id:
+            return addresses
+        before = self.sudo()._own_address_set()
+        new = {address.strip().lower() for address in addresses} - before
+        if not new:
+            return addresses
+        Mailbox = self.env['pan.mail.mailbox'].sudo()
+        held = set()
+        for mailbox in Mailbox.search([('owner_user_id', '=', self.user_id.id),
+                                       ('mailbox_type', '=', 'shared')]):
+            address = (mailbox.email or '').strip().lower()
+            if address not in new:
+                continue
+            users = self.env['res.users'].sudo().search([
+                ('x_default_mailbox_id', '=', mailbox.id), ('id', '!=', self.user_id.id)])
+            if not users:
+                continue
+            held.add(address)
+            _logger.warning(
+                '[Mail Pro] %s lists %s as an address of its own mailbox; kept %s '
+                'shared, it is the default mailbox of %s other user(s)',
+                self.email, address, mailbox.email, len(users))
+            mailbox.message_post(body=_(
+                '%(provider_account)s lists %(address)s as an address of its own '
+                'mailbox, which would make this mailbox personal to %(owner)s and '
+                'stop %(users)s sending from it. It stays shared. To make it '
+                'personal, pick another default mailbox for them first, then '
+                'have %(owner)s sign in again.',
+                provider_account=self.email, address=mailbox.email,
+                owner=self.user_id.name, users=', '.join(users.mapped('name'))))
+        return [address for address in addresses if address.strip().lower() not in held]
 
     @api.model
     def _retire_personal_mailbox(self, user, email):

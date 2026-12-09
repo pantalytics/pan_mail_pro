@@ -168,6 +168,34 @@ class TestAnAliasIsTheOwnersOwn(MailProTestCase):
         self.assertEqual(account.own_addresses, 'fabio@qubic.test fabio@qubic.nl')
         self.assertEqual(mailbox.mailbox_type, 'personal')
 
+    def test_the_hourly_check_keeps_a_shared_mailbox_colleagues_send_from(self):
+        """An alias listed in the background must not make a mailbox people
+        send from personal: their next mail would be refused. It stays
+        shared, and its chatter says why and what to do."""
+        user, account = self._fabio()
+        mailbox = self.env['pan.mail.mailbox'].create({
+            'email': 'fabio@qubic.nl', 'provider': 'outlook', 'owner_user_id': user.id,
+        })
+        self.other_user.x_default_mailbox_id = mailbox
+        with patch(f'{self.GRAPH}.account_addresses',
+                   return_value=['fabio@qubic.test', 'fabio@qubic.nl']), \
+                patch(f'{self.GRAPH}.inspect_mailbox',
+                      return_value=access_shape(kind='mailbox', can_read='yes')):
+            mailbox._verify_access()
+        self.assertEqual(account.own_addresses, 'fabio@qubic.test')
+        self.assertEqual(mailbox.mailbox_type, 'shared')
+        self.assertTrue(mailbox._is_sendable_by(self.other_user))
+        self.assertIn('It stays shared', mailbox.message_ids[:1].body)
+        self.assertIn('Other User', mailbox.message_ids[:1].body)
+
+    def test_own_addresses_are_for_mailbox_managers(self):
+        """Every alias of every colleague is not every employee's to read."""
+        _user, account = self._fabio('fabio@qubic.test fabio@qubic.nl')
+        self.assertFalse(self.other_user.has_group('pan_mail_pro.group_mail_mailbox_manager'))
+        fields_seen = self.env['pan.mail.account'].with_user(self.other_user).fields_get()
+        self.assertNotIn('own_addresses', fields_seen)
+        self.assertIn('own_addresses', self.env['pan.mail.account'].fields_get())
+
     def test_a_provider_that_cannot_say_leaves_it_alone(self):
         user, account = self._fabio()
         mailbox = self.env['pan.mail.mailbox'].create({

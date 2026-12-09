@@ -1199,10 +1199,17 @@ job it exists to do.
 exist at Microsoft or Google first, and that was the step customers could not
 take alone: Qubic named one their tenant did not have, setup stood on step 5
 and the fetch cron failed every minute. So `_notification_mailbox()` answers
-the ticked mailbox, and while none is, the oldest personal mailbox of a
-`base.group_system` user, preferring one whose credentials work. Every reader
-asks that one method (the route, the phase, step 5, the sync constraint), so
-the fallback finishes setup and sync starts. Step 5 is amber, done with a
+the ticked mailbox, and while none is, the oldest personal mailbox of an
+active, internal `base.group_system` user. One answer, never "the first whose
+credentials work": an expired token must not move everybody's system mail to
+another person's mailbox, and a copy (no credentials) must name the sender
+production would. A broken one fails with its reason. Every reader asks that
+one method (the route, the phase, step 5, the sync constraint), so the
+fallback finishes setup and sync starts. It sends only system email that stays
+inside the company (`_fits_admin_fallback`): every recipient partner and every
+address an internal user's. Mail to a customer, a portal user's password reset
+or an auto-reply to an outside sender would leave from a person's Sent Items,
+so it waits for a ticked mailbox as before #509. Step 5 is amber, done with a
 recommendation: the address, and "We recommend a dedicated notifications
 mailbox". Ticking a mailbox later is the whole switch. Only while *nothing* is
 ticked: a ticked mailbox that cannot send fails saying so and is never quietly
@@ -1242,9 +1249,14 @@ grant stored before that, once by the access check on the one shape it
 changes (the owner's own sign-in on an address that reads as shared); the
 string match is the fallback wherever the provider cannot say. The consent
 callback claims a mailbox at another of the sign-in's addresses instead of
-creating a second one for the same mail: the person's own row, or an unowned
-one, as sudo, so a plain user connecting their own alias meets no manager
-check (#507). The notification mailbox is personal
+creating a second one for the same mail: the person's own row, as sudo, so a
+plain user connecting their own alias meets no manager check (#507). An
+unowned row or somebody else's at an alias is left alone and logged, and the
+mailbox at the signed-in address is created as usual. Addresses match whole,
+lower case. The hourly check never turns a shared mailbox that a colleague
+has as default personal: the alias is held out of `own_addresses` and the
+mailbox's chatter says so (`_hold_shared_in_use`). `own_addresses` is a
+mailbox manager's field. The notification mailbox is personal
 whatever its address. 19.0.7.18.0 removed the radio button and recomputed the
 rows that predate the rule.
 

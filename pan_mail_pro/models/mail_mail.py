@@ -1273,8 +1273,30 @@ class MailMail(models.Model):
         return (mailbox, account)
 
     def _notification_route(self, on_copy=False):
-        """The notification mailbox and the credentials it sends with."""
-        mailbox = self._notification_mailbox(archived_ok=on_copy)
+        """The notification mailbox and the credentials it sends with.
+
+        A ticked mailbox sends whatever reaches this route. An administrator's
+        own mailbox, standing in while none is ticked (#509), sends only the
+        mail it is fit for (`_fits_admin_fallback`): system email to
+        colleagues. Anything else waits for a ticked one, the way all of it
+        did before #509, rather than leaving from a person's Sent Items.
+        """
+        mailbox = self._flagged_notification_mailbox(archived_ok=on_copy)
+        if not mailbox:
+            fallback = self._admin_notification_mailbox(archived_ok=on_copy)
+            if fallback and not self._fits_admin_fallback():
+                raise RoutingError(_(
+                    'No Notification Mailbox to send this from yet. %(address)s '
+                    'sends system email to colleagues meanwhile, never mail to '
+                    'people outside the company: tick Notification Mailbox on '
+                    'one under Settings → Mail Pro.',
+                    address=fallback.email,
+                ))
+            mailbox = fallback
+            if mailbox:
+                _logger.info(
+                    "[Outgoing Mail] Mail %s: no Notification Mailbox ticked, "
+                    "sending from administrator mailbox %s", self.id, mailbox.email)
         if not mailbox:
             raise RoutingError(_(
                 'No mailbox to send system email from yet. Connect your own '
@@ -1289,6 +1311,41 @@ class MailMail(models.Model):
             raise RoutingError(mailbox._no_credentials_error())
         return (mailbox, account)
 
+    def _fits_admin_fallback(self):
+        """May an administrator's own mailbox send this mail (#509)?
+
+        Only system email that stays inside the company: a notification to
+        colleagues, an invitation or a password reset for an employee. Mail
+        to a customer, or anyone without an internal user, would leave from
+        a person's mailbox and sit in their Sent Items under their name, so
+        it waits for a ticked Notification Mailbox instead. Every address
+        counts: one outside recipient is enough to refuse.
+        """
+        self.ensure_one()
+        if not self._is_system_notification():
+            return False
+        if any(not partner.sudo().user_ids.filtered(lambda user: not user.share)
+               for partner in self.recipient_ids):
+            return False
+        addresses = {address.lower() for address in tools.email_normalize_all(
+            ','.join(filter(None, (self.email_to, self.email_cc))))}
+        if addresses:
+            internal = self.env['res.users'].sudo().search([
+                ('share', '=', False),
+                ('partner_id.email_normalized', 'in', list(addresses)),
+            ])
+            if addresses - {email.lower() for email in
+                            internal.mapped('partner_id.email_normalized')}:
+                return False
+        return bool(self.recipient_ids or addresses)
+
+    @api.model
+    def _flagged_notification_mailbox(self, archived_ok=False):
+        """The mailbox with `is_notification_mailbox` ticked, if any."""
+        Mailbox = self.env['pan.mail.mailbox'].sudo().with_context(active_test=False)
+        active = ('active', 'in', (True, False) if archived_ok else (True,))
+        return Mailbox.search([('is_notification_mailbox', '=', True), active], limit=1)
+
     @api.model
     def _notification_mailbox(self, archived_ok=False):
         """The mailbox Odoo's own email goes out from.
@@ -1296,11 +1353,11 @@ class MailMail(models.Model):
         The one with `is_notification_mailbox` ticked, and while none is,
         an administrator's own mailbox (`_admin_notification_mailbox`, #509).
         `archived_ok` for a copy, where `data/neutralize.sql` archived it.
+        Which mail the latter may send is the route's question
+        (`_fits_admin_fallback`); this one answers setup and the phase.
         """
-        Mailbox = self.env['pan.mail.mailbox'].sudo().with_context(active_test=False)
-        active = ('active', 'in', (True, False) if archived_ok else (True,))
-        flagged = Mailbox.search([('is_notification_mailbox', '=', True), active], limit=1)
-        return flagged or self._admin_notification_mailbox(archived_ok=archived_ok)
+        return (self._flagged_notification_mailbox(archived_ok=archived_ok)
+                or self._admin_notification_mailbox(archived_ok=archived_ok))
 
     @api.model
     def _admin_notification_mailbox(self, archived_ok=False):
@@ -1315,21 +1372,24 @@ class MailMail(models.Model):
         changes. Only while *nothing* is ticked: a ticked mailbox that cannot
         send fails saying so, it is never quietly replaced.
 
-        The oldest one of an administrator, among those whose credentials
-        work; on a copy there are none, so simply the oldest, which is the
-        one production sends from in the usual case of one administrator.
+        One answer, the same on production and on a copy: the personal
+        mailbox of the oldest active, internal administrator. Never "the
+        first one whose credentials work": that would move everybody's
+        system mail to another person's mailbox the moment a token expired,
+        without anyone deciding it, and a copy (which has no credentials)
+        would name a different sender than production. A broken one fails
+        with its reason, as a ticked one does.
         """
         Mailbox = self.env['pan.mail.mailbox'].sudo().with_context(active_test=False)
         candidates = Mailbox.search([
             ('mailbox_type', '=', 'personal'),
             ('owner_user_id', '!=', False),
+            ('owner_user_id.active', '=', True),
+            ('owner_user_id.share', '=', False),
             ('active', 'in', (True, False) if archived_ok else (True,)),
         ], order='id').filtered(
             lambda mailbox: mailbox.owner_user_id.has_group('base.group_system'))
-        if archived_ok:
-            return candidates[:1]
-        working = candidates.filtered(lambda mailbox: mailbox._has_working_credentials())
-        return working[:1] or candidates[:1]
+        return candidates[:1]
 
     def _author_user(self):
         """The Odoo user who wrote this mail, if there is one.

@@ -537,12 +537,17 @@ class TestOAuthCallback(HttpCase):
             active_test=False).search_count([('owner_user_id', '=', self.user.id)]), 1,
             'one mailbox: the alias is the same mail')
 
-    def test_an_unowned_mailbox_at_an_alias_becomes_the_signers(self):
-        """The provider vouched for the address, so claiming it needs nobody's
-        manager rights."""
+    def _signed_in_mailbox(self):
+        return self.env['pan.mail.mailbox'].sudo().with_context(active_test=False).search(
+            [('email', '=', 'nora@company.test')])
+
+    def test_an_unowned_mailbox_at_an_alias_is_left_alone(self):
+        """Somebody made or archived it without an owner, perhaps as a
+        shared mailbox. A sign-in whose alias it turns out to be does not
+        take it, nor wake it; the address signed in with gets its own."""
         self.env['pan.mail.domain'].set_domains(['company.test', 'company.nl'])
         mailbox = self.env['pan.mail.mailbox'].sudo().create({
-            'email': 'nora@company.nl', 'provider': 'outlook',
+            'email': 'nora@company.nl', 'provider': 'outlook', 'active': False,
         })
         self._arm_state()
         exchange, me = self._alias_grant()
@@ -551,8 +556,53 @@ class TestOAuthCallback(HttpCase):
 
         self.assertEqual(response.status_code, 303)
         mailbox.invalidate_recordset()
-        self.assertEqual(mailbox.owner_user_id, self.user)
-        self.assertEqual(mailbox.mailbox_type, 'personal')
-        self.assertEqual(self.user.sudo().x_default_mailbox_id, mailbox)
-        self.assertFalse(self.env['pan.mail.mailbox'].sudo().search(
-            [('email', '=ilike', 'nora@company.test')]))
+        self.assertFalse(mailbox.owner_user_id)
+        self.assertFalse(mailbox.active)
+        own = self._signed_in_mailbox()
+        self.assertEqual(own.owner_user_id, self.user)
+        self.assertEqual(self.user.sudo().x_default_mailbox_id, own)
+
+    def test_an_alias_owned_by_somebody_else_still_gets_her_a_mailbox(self):
+        """Left for an administrator, and no reason for Nora to end up with
+        no default mailbox at all."""
+        self.env['pan.mail.domain'].set_domains(['company.test', 'company.nl'])
+        colleague = self.env['res.users'].create({
+            'name': 'Colleague', 'login': 'colleague@company.test',
+            'email': 'colleague@company.test',
+        })
+        theirs = self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'nora@company.nl', 'provider': 'outlook',
+            'owner_user_id': colleague.id,
+        })
+        self._arm_state()
+        exchange, me = self._alias_grant()
+        with exchange, me:
+            self._callback(code='authcode', state='nonce-123')
+
+        theirs.invalidate_recordset()
+        self.assertEqual(theirs.owner_user_id, colleague)
+        own = self._signed_in_mailbox()
+        self.assertEqual(own.owner_user_id, self.user)
+        self.assertEqual(self.user.sudo().x_default_mailbox_id, own)
+
+    def test_an_alias_is_matched_whole_not_as_a_pattern(self):
+        """`n_ra@` is not `nora@`: `=ilike` read the underscore as a
+        wildcard, reactivated her other mailbox and made none for the
+        address she signed in with."""
+        self.env['pan.mail.domain'].set_domains(['company.test', 'company.nl'])
+        other = self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'nora@company.nl', 'provider': 'outlook',
+            'owner_user_id': self.user.id, 'active': False,
+        })
+        self._arm_state()
+        tokens = {'access_token': 'at', 'refresh_token': 'rt',
+                  'token_expiry': '2030-01-01 00:00:00'}
+        with patch(f'{GRAPH}._exchange_code_for_tokens', return_value=tokens), \
+             patch(f'{GRAPH}.read_user_info', return_value={
+                 'email': 'nora@company.test', 'name': None,
+                 'addresses': ['nora@company.test', 'n_ra@company.nl']}):
+            self._callback(code='authcode', state='nonce-123')
+
+        other.invalidate_recordset()
+        self.assertFalse(other.active)
+        self.assertEqual(self._signed_in_mailbox().owner_user_id, self.user)

@@ -10,6 +10,8 @@ recommendation. Ticking a mailbox later is the whole switch.
 """
 from odoo.tests import TransactionCase, tagged
 
+from odoo.addons.pan_mail_pro.models.mail_mail import RoutingError
+
 from .common import groups_field
 
 
@@ -106,6 +108,88 @@ class TestAdminNotificationMailbox(TransactionCase):
         mailbox, account = self.invitation()._resolve_route(on_copy=True)
         self.assertEqual(mailbox, self.admin_mailbox)
         self.assertIsNone(account)
+
+    # -- which mail it may send ---------------------------------------------
+
+    def test_mail_to_somebody_outside_waits(self):
+        """A notification that also reaches a customer would leave from the
+        administrator's mailbox and sit in their Sent Items: it waits for a
+        ticked one instead."""
+        customer = self.env['res.partner'].create(
+            {'name': 'Customer', 'email': 'customer@elsewhere.test'})
+        mail = self.invitation()
+        mail.recipient_ids = [(4, customer.id)]
+        self.assertTrue(mail._is_awaiting_notification_mailbox())
+        with self.assertRaises(RoutingError) as raised:
+            mail._resolve_route()
+        self.assertIn('never mail to people outside the company', str(raised.exception))
+
+    def test_a_customer_s_password_reset_waits(self):
+        portal = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Portal', 'login': 'portal@elsewhere.test',
+            'email': 'portal@elsewhere.test',
+            groups_field(self.env): [(6, 0, [self.env.ref('base.group_portal').id])],
+        })
+        mail = self.env['mail.mail'].create({
+            'subject': 'Password reset', 'body_html': '<p>Reset</p>',
+            'message_type': 'user_notification', 'email_to': portal.email,
+        })
+        self.assertTrue(mail._is_awaiting_notification_mailbox())
+
+    def test_an_employee_s_invitation_by_address_goes(self):
+        """Odoo's own invitation: `user_notification`, an address and no
+        recipient partner. To a colleague, so the fallback sends it."""
+        mail = self.env['mail.mail'].create({
+            'subject': 'Invitation', 'body_html': '<p>Welcome</p>',
+            'message_type': 'user_notification',
+            'email_to': '"Colleague" <Colleague@Fallback.test>',
+        })
+        mailbox, _account = mail._resolve_route()
+        self.assertEqual(mailbox, self.admin_mailbox)
+
+    def test_mail_with_no_author_to_outside_is_not_sent_from_it(self):
+        """An auto-reply to an external sender has nobody to send as; it is
+        not the administrator's mail to send."""
+        mail = self.env['mail.mail'].create({
+            'subject': 'Thank you', 'body_html': '<p>We received it</p>',
+            'author_id': False, 'email_from': 'company@fallback.test',
+            'email_to': 'sender@elsewhere.test',
+        })
+        with self.assertRaises(RoutingError):
+            mail._resolve_route()
+
+    # -- which administrator ------------------------------------------------
+
+    def second_admin(self):
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Second Admin', 'login': 'second@fallback.test',
+            'email': 'second@fallback.test',
+            groups_field(self.env): [(6, 0, [self.env.ref('base.group_system').id])],
+        })
+        self.env['pan.mail.account'].sudo().create({
+            'email': user.email, 'provider': 'outlook', 'user_id': user.id,
+            'refresh_token': 'fake-refresh', 'access_token': 'fake-access',
+        })
+        return self.env['pan.mail.mailbox'].create({
+            'email': user.email, 'provider': 'outlook', 'owner_user_id': user.id,
+        })
+
+    def test_an_archived_administrator_is_not_the_one(self):
+        second = self.second_admin()
+        self.admin.active = False
+        self.assertEqual(self.env['mail.mail']._notification_mailbox(), second)
+
+    def test_a_broken_one_fails_rather_than_moving_to_another_admin(self):
+        """Everybody's system mail does not move to another person's mailbox
+        because a token expired; it fails saying which one."""
+        self.second_admin()
+        self.env['pan.mail.account'].sudo().search([('user_id', '=', self.admin.id)]).write(
+            {'refresh_token_encrypted': False, 'access_token_encrypted': False})
+        self.assertEqual(self.env['mail.mail']._notification_mailbox(), self.admin_mailbox)
+        mail = self.invitation()
+        self.assertTrue(mail._is_awaiting_notification_mailbox())
+        with self.assertRaises(RoutingError):
+            mail._resolve_route()
 
     # -- one ticked ----------------------------------------------------------
 
