@@ -26,8 +26,8 @@ workspace afterwards, under **Members**.
 
 Came back without approving? Click the row again: it opens the Pantalytics
 page once more, or picks up the approval if you gave it. Connected, but the
-row shows a red **1** and **Incoming Paused**? Open the row and press
-**Check again** on the account page: the instance asks Pantalytics once more, which
+row shows a red **1**? Open the row: the account page says why (for example
+**Incoming Paused**) and offers **Check again**: the instance asks Pantalytics once more, which
 it also does by itself every ten minutes.
 
 Only an administrator of the Pantalytics workspace can approve. If the page
@@ -53,7 +53,7 @@ administer, ask an administrator of that workspace to approve instead.
 ## On a staging copy
 
 A staging copy of your Odoo, or a restored backup, connects the same way:
-press **Connect to Pantalytics** on the copy. The Pantalytics page then asks
+click the **Pantalytics Account** row on the copy. The Pantalytics page then asks
 which production it is a copy of. Pick it and press **Link**. A copy is never
 billed, and its mails never count toward the month.
 
@@ -63,8 +63,8 @@ server, so you can look at it there. Settings and the Inbox both say "This is
 a copy. Mail is shown, not sent."
 
 A copy restored with production's connection usually has a database id of
-its own. Settings then says **No longer connected to Pantalytics**; press
-**Connect again** to link it as a copy.
+its own. The **Pantalytics Account** row then shows a red **1**; click it
+to link the copy again.
 
 ## What leaves your server
 
@@ -101,8 +101,8 @@ who use your Odoo is your part.
   requests to `mcp.pantalytics.com`. Ask whoever runs the server.
 - **"Pantalytics did not answer (HTTP 502)."** A bad minute on our side. Try
   again; the code stays valid for 15 minutes.
-- **"This code is no longer valid."** The code expired or was used. Press
-  **Connect to Pantalytics** for a new one.
+- **"This code is no longer valid."** The code expired or was used. Click
+  the **Pantalytics Account** row again for a new one.
 - **A user sees "Connect this Odoo instance to Pantalytics" when connecting
   their mailbox.** The instance is not connected, or its connection lapsed.
   An administrator connects it under Settings, Mail Pro. Existing accounts

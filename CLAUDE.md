@@ -52,7 +52,7 @@ Docs, `tools/` and CI sit at the repository root around it (ARCHITECTURE.md
 | `models/mail_alias.py` | Cleaner alias display (name only, no domain) |
 | `models/pan_mail_mailbox.py` | Mailbox configuration + routing rules |
 | `models/pan_mail_account.py` | Credentials for one address on one provider, and what the provider said about the sign-in at consent: its stable id, the principal name, the display name, the tenant, the scope line. `has_scope()` is what the access check reads before a call that needs a permission an older grant lacks |
-| `models/pan_mail_mailbox_access.py` | One row per (mailbox, sign-in): can it read, may it send, as the provider last said. Written by `pan.mail.mailbox._verify_access` and by `mail.mail` on every send outcome; read by health, the checklist, the alert. Never asks the provider itself |
+| `models/pan_mail_mailbox_access.py` | One row per (mailbox, sign-in): can it read, may it send, as the provider last said. Written by `pan.mail.mailbox._verify_access` and by `mail.mail` on every send outcome; read by health, the settings card, the mailbox's Access level. Never asks the provider itself |
 | `models/providers/microsoft/graph_client.py` | Microsoft 365 implementation of the contract |
 | `models/providers/google/gmail_client.py` | Gmail implementation of the contract |
 | `models/providers/imap_smtp/imap_client.py` | IMAP/SMTP implementation of the contract |
@@ -70,8 +70,8 @@ Docs, `tools/` and CI sit at the repository root around it (ARCHITECTURE.md
 | `models/neutralization.py` | Is this database a copy? `database_is_copy`: Odoo neutralized it, or the platform's signed answer says staging (#384). Asked by `decrypt_value` (the hard gate) and by the callers that can say why. Only the license reads its own two secrets past the gate (`encryption_utils.decrypt_link_secret`) |
 | `models/res_partner.py` | Contact block list field |
 | `models/res_users.py` | A user's accounts, their connected flag, connect / disconnect, whether to nudge them, and the one mailbox setting they own: the sync level of their own address, on My Preferences |
-| `models/res_config_settings.py` | The Settings page: one card of four rows (`_setup_rows`), each opened by `action_open_row` |
-| `static/src/js/setup_rows.js` | `mailpro_rows`, the one rows widget: the settings card and the Email Provider level (#508) |
+| `models/res_config_settings.py` | The Settings page: one card of four rows (`_setup_rows`: Pantalytics Account, Email Provider, Internal Domains, Mailboxes), each opened by `action_open_row`. "Set Up" in the link colour on the next step of the first setup, a red count only for what broke after it |
+| `static/src/js/setup_rows.js` | `mailpro_rows`, the one rows widget (#508): the settings card, the Email Provider level, the mailbox page and its levels (Owner, Access, Sync, Runs, Mail Log), a run and My Preferences. A row is a label, a grey value and a chevron; actions (Run Now, Check Now) are rows, Archive and Disconnect red rows |
 | `models/encryption_utils.py` | Fernet at rest for every credential, and where the key comes from |
 | `models/ir_http.py` | The session flags: does this user still have to connect a mailbox, is this Odoo connected to Pantalytics, may the Inbox report how it is used, and is this database a copy (`pan_mail_copy`) |
 | `models/ir_mail_server.py` | A copy's outgoing From, put in place where Odoo builds the message (ARCHITECTURE.md §9.9) |
@@ -97,7 +97,7 @@ Docs, `tools/` and CI sit at the repository root around it (ARCHITECTURE.md
 | `tests/test_connected_as.py` | Which identity a user is connected as, and whose sign-in a mailbox sends with |
 | `tests/test_identity.py` | What the consent callback keeps about a sign-in, and the sign-ins it refuses: another tenant, a consumer Google account |
 | `tests/test_mailbox_access.py` | The access check, per provider, driven through `docs/research/provider-probes.md`'s responses: the Graph ladder, Gmail's send-as list, the IMAP select and the SMTP envelope probe, and the table they write |
-| `tests/test_mailbox_health.py` | What the screens say once the table has spoken: the badge, the sentence, step 4, the alert. The first case is Emovr's |
+| `tests/test_mailbox_health.py` | What the screens say once the table has spoken: the red count, the words on the Access level, step 4 of the setup answers. The first case is Emovr's |
 | `tests/test_oauth_routes.py` | Every route this module opens, who may call it, and what the OAuth callback stores when it works and when it refuses |
 | `tests/test_incoming_mail.py` | Unit tests for incoming mail processor |
 | `tests/test_mail_matcher.py` | Unit tests for the matching ladder |
@@ -433,9 +433,9 @@ showed `outlook` where its own form says "Microsoft 365". Both were plainly
 visible and invisible to 456 passing tests.
 
 `tools/ci_ui.sh` is now a CI job. It boots a seeded Odoo, walks every menu the
-module declares and asserts the shapes that broke before — the checklist's width at a
-2000px window, one status dot per step, no selection code where a label
-belongs, the version and the licence line in About, and that every menu entry
+module declares and asserts the shapes that broke before — the settings card's width at a
+2000px window, its rows and their red counts, nothing but rows (no button or
+link beside a chevron), no selection code where a label belongs, the version and the licence line in About, and that every menu entry
 opens without a traceback. The screenshots it takes are uploaded as the
 `ui-screenshots` artifact, so a layout change is reviewable from the PR.
 

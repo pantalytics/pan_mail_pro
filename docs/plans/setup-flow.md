@@ -1,7 +1,9 @@
 # The setup flow: one card of rows
 
-Status: **building, 19.0.47.0.0** (#508). Design: canvas "Mail Pro screens",
-approved by Rutger on 2026-12-09.
+Status: **shipped, 19.0.49.0.0** (#508): the settings card, the Email
+Provider level, the Google level and the mailbox page as grouped rows with
+levels (Owner, Access, Sync, Runs, Mail Log). Design: canvas "Mail Pro
+screens", approved by Rutger on 2026-12-09.
 
 ## Goal
 

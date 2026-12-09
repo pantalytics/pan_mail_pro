@@ -459,7 +459,7 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 |-------|---------|
 | `pan.mail.mailbox` | Mailbox configuration (email, type, sync mode, routing, `provider` — inherited from `pan.mail.provider.current_code()`, never asked on the form) |
 | `pan.mail.account` | Credentials for one address on one provider (nullable `user_id`), and the identity behind them as the provider reported it at consent: its stable id, the principal name, the display name, the tenant, the scope line of the grant. `registration` is the app that issued the tokens (`pantalytics` / `own`), and the one every refresh goes through (§9.20) |
-| `pan.mail.mailbox.access` | What one sign-in may do with one mailbox, as the provider last said: `can_read`, `can_send`, each yes / no / unknown, and the provider's own sentence for a refusal. One row per (mailbox, account), written by the access check and by the send path; read by health, the checklist and the heartbeat (§2 *Verified access*) |
+| `pan.mail.mailbox.access` | What one sign-in may do with one mailbox, as the provider last said: `can_read`, `can_send`, each yes / no / unknown, and the provider's own sentence for a refusal. One row per (mailbox, account), written by the access check and by the send path; read by health, the settings card and the heartbeat (§2 *Verified access*) |
 | `pan.mail.mailbox.cursor` | Where the fetch cron got to on one mailbox: the inbox and Sent cursors and the heartbeat (`last_check_date`). One row per mailbox, written by the cron through `pan.mail.mailbox._write_sync_state`, so the cron never writes the mailbox row and an upgrade that touches `pan_mail_mailbox` has nothing to race (#473). The mailbox shows the three as its own fields, with an inverse onto this row |
 | `pan.mail.provider` | The application registration of the provider this database runs on. One row, and the default every new mailbox and account takes; has its own list under Settings → Technical → Email → Mail Pro, and its form is the Email Provider level (`level_rows`, #508). For Microsoft, `registration` says whose app: the Pantalytics app (default, nothing to register, §9.20) or the customer's own |
 | `pan.mail.domain` | One row per internal domain; the one definition of "is this address ours?". Has its own list under Settings → Technical → Email → Mail Pro |
@@ -1068,7 +1068,7 @@ pan_mail_pro/
 │   ├── pan_mail_provider.py       # The application registration: one row, no toggle (§9.13)
 │   ├── pan_mail_license.py        # The link to a Pantalytics account, the heartbeat, sync_allowed()
 │   ├── pan_mail_domain.py         # Internal domains + the fail-closed gate
-│   ├── pan_mail_setup.py          # Setup vs syncing: steps 2 to 5 of the checklist
+│   ├── pan_mail_setup.py          # Setup vs syncing: the setup answers 2 to 5
 │   ├── pan_mail_fetcher.py        # Incoming processor (provider-neutral) + the gate ladder
 │   ├── pan_mail_matcher.py        # Thread matching rule ladder
 │   ├── pan_mail_thread_index.py   # pan.mail.message.ref + pan.mail.thread.link
@@ -1113,10 +1113,10 @@ condition of its own.
 | 1 | Pantalytics account | `pan.mail.license.sync_allowed()` — a gate of its own, not in `pan.mail.setup`, because its refusal names the state the link is in (§9.17). The card shows the provider row once it is answered, and keeps it after |
 | 2 | Email provider | the in-use `pan.mail.provider` row, with its application registration complete — or, for IMAP, its accounts |
 | 3 | Internal domains | at least one `pan.mail.domain` row |
-| 4 | Mailboxes | a dot, not a gate: one mailbox that is not stopped and has working credentials (`_has_working_credentials`) |
+| 4 | Mailboxes | a row, not a gate: one mailbox that is not stopped and has working credentials (`_has_working_credentials`) |
 | 5 | Notification mailbox | a mailbox with `is_notification_mailbox` ticked that can send, or while none is ticked, an administrator's own mailbox that can (#509) |
 
-Steps 1, 2, 3 and 5 are mandatory; step 4 is on the checklist and not in the
+Steps 1, 2, 3 and 5 are mandatory; step 4 is a row on the card and not in the
 phase (#415), so sync starts on the same answers as before. There is no partial service: while the phase is `setup`
 the incoming cron returns without fetching, "Try again" refuses with the step
 that is missing, and internal notifications queue with a readable reason instead
@@ -1128,9 +1128,9 @@ Three properties are worth naming, because each was a bug first:
   settings page. One card of rows (`res.config.settings._setup_rows()`, drawn
   by the `mailpro_rows` widget): Pantalytics Account, Email Provider, Internal
   Domains, Mailboxes, each a label, a grey value and a chevron, the whole row
-  the click. Red is a count badge and one short line, and only for what broke
-  after set-up (a stopped mailbox is `1 stopped syncing` on the mailboxes
-  row). During the first set-up there is no red: rows appear one step at a
+  the click. Red is a count badge in place of the value, nothing under the
+  label, and only for what broke after set-up (a stopped mailbox is a red 1
+  on the mailboxes row; why is on the page the row opens). During the first set-up there is no red: rows appear one step at a
   time, the first one not done reads "Set Up", and a row once reached never
   hides again. The Notification Mailbox is not on the card; it is a row of
   the Email Provider level (`pan.mail.provider.level_rows`), with one grey
@@ -1147,7 +1147,8 @@ Three properties are worth naming, because each was a bug first:
   IMAP the credentials belong to the address rather than to a person, so the
   owner's own connection says nothing and the constraint does not ask. An admin
   connects their own mailbox from their profile like every other user; there is
-  no second door on the settings page.
+  no second door on the settings card; the first sign-in also creates the
+  signer's personal mailbox and, while the list is empty, their internal domain.
 - **The answers are about the database, not about the reader.** "Connected"
   means *some* account on the provider is connected. A second admin opening the
   settings page must not be told the product is unconfigured because they
@@ -1162,8 +1163,7 @@ Three properties are worth naming, because each was a bug first:
 - **Inviting the team is not a step.** Mail flows with one connected
   account, so a colleague who has not signed in is a rollout task, not a gate,
   and the invite button lives on the user list, where the users are. A second
-  copy in Settings was a second front door to one action. The end of the line
-  below points at that list; it does not copy the button.
+  copy in Settings was a second front door to one action.
 - **Done is configuration only (#391, #415).** Five answers done
   (`pan.mail.setup.up_and_running`, read off `step_dots`) is the heartbeat's
   `setup.done`, and the Pantalytics app walks the person to their first mail
@@ -1376,10 +1376,10 @@ matrix, with every cell's status (documented, observed, unverified), is
 **Who reads it.** `health_status` (`_access_problem`: a `none`, `resource`
 or `alias` kind, a reader refused, a system or personal sender refused, are
 errors; a refused sender on a shared mailbox, the Emovr shape, a grant to
-reconnect, are warnings), `status_message`, step 4 of the setup checklist
-(green only once the owner's sign-in has been seen to read *and* send from
-the notification mailbox; the phase keeps reading the credentials so no
-database stops syncing at the upgrade), the alert on the mailboxes line, and
+reconnect, are warnings), `status_message`, the mailbox's Access level,
+step 4 of `pan.mail.setup.step_dots` (done only once the owner's sign-in has
+been seen to read *and* send from the notification mailbox; the phase keeps reading the credentials so no
+database stops syncing at the upgrade), the red count on the Mailboxes row, and
 the heartbeat through the `access.*` error codes. The Mailbox access list
 under Settings → Technical is the raw table.
 
@@ -2865,7 +2865,7 @@ no provider at all. `tests/test_copy.py` drives every write the contract has
 (mark read, flag, move, delete, the folders, the drafts) on every provider
 with live credentials put back, and asserts that none reaches a transport.
 
-**One line says so**, on the settings page above the checklist
+**One line says so**, on the settings page above the card
 (`res.config.settings.x_is_copy`) and in the Inbox above everything, the gate
 included (`session_info()['pan_mail_copy']`): "This is a copy. Mail is shown,
 not sent." No switch: the copy is detected the way `neutralization.py` detects
@@ -3078,31 +3078,29 @@ row, `action_sign_in`: it names a missing value, then signs in, the only
 check that covers the Redirect URI, the granted permissions and whether the
 tenant allows consent. The verify dialog and `verify_registration()` are
 gone with the provider form they belonged to.) A
-connected provider offers one secondary button, **Disconnect**, to whoever is
+signed-in level ends in one red **Disconnect** row, shown to whoever is
 signed in on it: their own sign-in, through `res.users.action_disconnect_mailbox`
 like My Preferences, behind a confirm that says the mailboxes using it stop.
-A colleague's sign-in has no button. A sign-in started on this form lands on
-Settings > Mail Pro, where the next step is, rather than back on a form with
-only a breadcrumb; every other place a sign-in starts keeps landing where it
-was pressed. The form has no New: there is one row, made by step 2.
+A colleague's sign-in has no row. A sign-in started on this level lands on
+Settings > Mail Pro, where the next step is; every other place a sign-in
+starts keeps landing where it was pressed. There is no New: there is one
+row, made when the Email Provider row is first opened.
 
-**One status, two screens.** Settings step 2 draws its dot and its answer from
-this row's `status` (`res.config.settings.x_provider_status`), the field the
-form's badge shows: green and the provider's name once somebody signed in,
-amber and "Not signed in" while the registration is there and nobody has, the
-open dot before that. It used to read `credentials_set`, which through Mail
-Pro's Microsoft app is true the moment the Odoo is paired, so the checklist
-read green "Microsoft 365" over a form that read Not Connected (3 Nov,
-19.0.33.1.2). The phase does not follow: `pan.mail.setup.answers()` keeps
-reading the credentials, because a phase that waited for a sign-in would stop
-sync on every upgraded database. The one exception on the dot is a row still on
-its own Azure app, amber whatever its status until it has moved (#369).
+**One status, two screens.** The Email Provider row of the settings card
+reads this row's `status` (`res.config.settings.x_provider_status`): the
+provider's name once somebody signed in, "Set Up" before that during the
+first setup, and a red count after it. The count is the sum of the level's
+own red counts (`level_count()`): Sign In Again, an own Azure app on Signed
+In As, a notification mailbox that broke. It used to read
+`credentials_set`, which through Mail Pro's Microsoft app is true the moment
+the Odoo is paired, so the old checklist read green "Microsoft 365" over a
+form that read Not Connected (3 Nov, 19.0.33.1.2). The phase does not
+follow: `pan.mail.setup.answers()` keeps reading the credentials, because a
+phase that waited for a sign-in would stop sync on every upgraded database.
 
-Step 5 takes the same rule (#387, #509): amber with "We recommend a dedicated
-notifications mailbox" while the notification mailbox's own Type
-(`provider_type`) is personal (`x_notification_mailbox_type`) or no mailbox is
-ticked and an administrator's own sends the system email, green once a shared
-mailbox carries the flag.
+The Notification Mailbox row of the level (#387, #509) reads "Set Up" until
+a mailbox carries the flag, with a grey footer naming the administrator's own
+mailbox that sends the system email meanwhile, and its address once one does.
 The flag itself hides and skips nothing any more: the first mailbox
 anyone adds is their own and carries the flag on its own, so its sync level,
 its owner's sync level on My Preferences, its place in the Inbox and the
@@ -3294,7 +3292,7 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   session is a page load old and an admin who has just connected has not
   reloaded anything.
 - **Usage and billing are read there, not here.** The account page behind
-  step 1 of the settings checklist carries one button (`dashboard_url()`, the
+  the Pantalytics Account row of the settings card carries one button (`dashboard_url()`, the
   workspace's Mail Pro page at mcp.pantalytics.com), and this module has no
   usage screen of its own: the
   number that decides an invoice is the one our server counted from the
@@ -3304,7 +3302,7 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   `_heartbeat_body()` and nothing else: database id, module and Odoo version,
   connected accounts, whether sync is healthy, the setup answers
   (`_setup_report`: the phase's three booleans from `pan.mail.setup.answers()`,
-  and `done`, the five checklist steps done, the one the platform reads, #415;
+  and `done`, the five setup answers done, the one the platform reads, #415;
   step 1 is the row the heartbeat is sent under), and for the last 24 hours how
   many mails were sent and received (`_mail_counts_since`: off
   `mail.message.x_direction`, so one message is one mail, counted on the day
@@ -3397,8 +3395,8 @@ releases before 19.0.22.0.0 call, stays an alias of it.
 - **The account is the first row of the card, and until it is answered it
   is the only one** (#508). The provider row appears once the link is
   connected, and stays once it has: a link that broke later is a red count
-  and one line on the account row (`Disconnected`, `No Plan`, `Incoming
-  Paused`), never rows hiding. The row is the one action: with no link, a
+  on the account row (the account page says `Disconnected`, `No Plan` or
+  `Incoming Paused`), never rows hiding. The row is the one action: with no link, a
   lapsed pairing or a refused or revoked key (`DEAD_STATUSES`) it starts the
   pairing (`action_connect_open`, the same call the Inbox's gate makes);
   while pending it collects the key if it was approved or reopens the
@@ -3713,19 +3711,18 @@ What the move guarantees is that nothing stops in between.
   row's current choice. `migrations/19.0.32.0.0` sets every existing
   Microsoft and Google account to `own`, except on a database that already
   signed in through the app on 19.0.31.0.0.
-- *The switch is one click.* **Sign in with Microsoft**, on the provider
-  form, under one line ("Your own app registration is deprecated"), while
-  the row is on its own app (`pan.mail.provider.action_switch_to_pantalytics`).
-  No confirm: it only sends the administrator to Microsoft. Settings step 2
-  only reports the state (#369): an amber dot (`o_mailpro_dot_attention`,
-  not the red of broken: the old sign-ins keep working) and one line, "Sign
-  in again to finish the move", while the row is on its own app
-  (`x_microsoft_on_own_app`), green once it has moved. Accounts still
-  refreshing through the old app do not keep the step amber: that is each
-  mailbox's status and each person's own nudge. Step 2's arrow opens the
-  row itself (`pan.mail.provider.action_open_current`, a form by `res_id`),
-  never a list that could land on a new, unsaved form. Neither screen names
-  the Pantalytics app: Pantalytics is not an email provider, so the step
+- *The switch is one click.* **Use Mail Pro's Microsoft App**, the last
+  row of the Your Azure App level (opened from Signed In As), while the row
+  is on its own app (`pan.mail.provider.action_switch_to_pantalytics`). No confirm: it only
+  sends the administrator to Microsoft. While the row is on its own app
+  (`x_microsoft_on_own_app`) the level's Signed In As row carries a red 1
+  and opens the own app's values one level down, and the settings card's
+  Email Provider row carries that count (#369). Accounts still refreshing
+  through the old app do not keep the count: that is each mailbox's status
+  and each person's own nudge. The Email Provider row opens the level
+  itself (`pan.mail.provider.action_open_current`, by `res_id`), never a
+  list that could land on a new, unsaved record. Neither screen names the
+  Pantalytics app: Pantalytics is not an email provider, so the row
   answers Microsoft 365 (19.0.33.0.1, #366). The switch needs this Odoo
   connected to Pantalytics, else the form says so. It sets `registration`
   and keeps the own app's client id, secret and tenant on the row, because
