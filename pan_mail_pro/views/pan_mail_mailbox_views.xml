@@ -51,6 +51,7 @@
             <form string="Mailbox" class="o_mailpro_mailbox_form">
                 <header>
                     <field name="sync_status" widget="badge" class="ms-auto o_mailpro_mailbox_status"
+                           invisible="not id"
                            decoration-success="sync_status in ('syncing', 'catching_up')"
                            decoration-danger="sync_status in ('failing', 'stopped')"
                            decoration-muted="sync_status in ('not_checked', 'off')"/>
@@ -64,7 +65,7 @@
 
                     <div name="button_box" class="oe_button_box">
                         <button name="action_open_routing_log" type="object"
-                                class="oe_stat_button" icon="fa-random">
+                                class="oe_stat_button" icon="fa-random" invisible="not id">
                             <field name="routing_log_count" widget="statinfo" string="Routed Here"/>
                         </button>
                     </div>
