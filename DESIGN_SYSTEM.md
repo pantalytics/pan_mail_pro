@@ -323,28 +323,39 @@ The up-and-running line and its confetti (#391) went with the dots: a card
 with no red and no "Set Up" is the end of the line. `setup.done` in the
 heartbeat still comes from `pan.mail.setup.up_and_running`.
 
-### The mailbox screens are the same rows (19.0.48.0.0)
+### The mailbox screens are the same rows (19.0.49.0.0)
 
-The Mailboxes list, the mailbox page, its Sync page, a run and My
-Preferences → Mail Pro use the same `mailpro_rows` widget and the
-`o_mailpro_level` form class as the setup page, so every rule above holds
-there too. What they add (`static/src/scss/mailbox_rows.scss`):
+The Mailboxes list, the mailbox page and its levels (Owner, Sync, Access,
+Sync Level), a run and My Preferences → Signed In As use the one
+`mailpro_rows` widget and the one `o_mailpro_level` sheet rule as the setup
+page, so every rule above holds there too. Every style of the widget lives in
+`static/src/scss/setup_status.scss`; there is no second file and no look-alike
+markup in a view.
 
-- **A setting is a row too.** A switch, a date or a many2one (Routing, Sync,
-  Import From, Notification Mailbox) is Odoo's own field in a row of the same
-  markup (`list-group-item ... o_mailpro_row o_mailpro_row_setting`), joined
-  to the widget's rows in one card (`o_mailpro_join`). The switch is the
-  theme's colour, never green.
-- **Green is never a status.** A working mailbox reads Sync On, a finished
-  run reads its numbers. The red count (#d93025, lighter in dark mode) is the
-  only mark, on the row whose level holds the problem, on the list's last
-  column, on a failed run, and on a mail in a run that waits for review.
-- **An action is a row in the link colour** (#017e84): Run Now, Catch Up,
-  Skip Missed Mail, Unarchive. Archive is a red row in a group of its own,
-  behind a confirm.
+- **A setting is a row of the widget.** A switch, a date or a many2one
+  (Owner, Routing, Sync, Import From, Notification Mailbox, Default Mailbox)
+  is a row with `control` (`toggle`, `date`, `many2one`) and `field`; the
+  widget draws Odoo's own field in it and saves the record when it changes.
+  The view only declares the field, invisible. The switch is the theme's
+  colour, never green.
+- **One way to say broken.** The red count (#d93025, lighter in dark mode,
+  with a visually hidden "to fix") is on the row that opens the level, on the
+  list's last column and on a failed run. On the level, the reason is a red
+  row of one to three words (Sign-In Expired, No Access, Could Not Connect),
+  and the fix sits under it as action rows. Never a red line under a label,
+  never a sentence; what the provider said is in Errors (`pan.mail.error`)
+  and the chatter.
+- **An action is a row in Odoo's link colour** (`$link-color`, #017e84 on
+  17-20): Sign In, Edit Server Login, Check Now, Open Admin Center, Run Now,
+  Catch Up, Skip Missed Mail, Unarchive. While it runs, a spinner takes its
+  value. No buttons in a header or a row.
+- **Destroying is a red row alone in the last card**, behind a confirm:
+  Archive, Disconnect.
+- **A row that opens nothing is not a button**: a `div`, out of the tab
+  order (Signed In As, Last Run, a run's facts).
 - **What only some need is folded.** Advanced (Notification Mailbox,
-  Access ›) is a closed `<details>` and opens by itself, with the count on
-  its title, when something in it is wrong.
+  Access ›, Errors ›) is a closed `<details>` and opens by itself, with the
+  count on its title, when something in it is wrong.
 - **A group may have a title** (`title` in the JSON, uppercase and muted):
   a run's Mails.
 

@@ -303,7 +303,7 @@ Mail Pro** tell you whether it is going where you expect:
 |--------|--------------------|
 | **All Communication** | Every mail, with the document it landed on |
 | **Link Coverage** | How much of it lands on a document at all |
-| **Mail Routing** | Which rule placed each mail, and what it rejected |
+| **Mail Log** | Which rule placed each mail, and what it rejected |
 
 The Mail Routing log flags two cases for review: mail that fell back to a
 contact's chatter (delivered, but nobody is looking there), and mail that

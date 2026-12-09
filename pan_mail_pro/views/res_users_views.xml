@@ -153,7 +153,8 @@
     </record>
 
     <!-- Signed In As, a level of My Preferences: which sign-in this is, the
-         address it sends from unless another is picked, and Disconnect. -->
+         address it sends from unless another is picked (a setting in its
+         row), and Disconnect, red and alone at the end. -->
     <record id="view_users_pan_mail_signed_in" model="ir.ui.view">
         <field name="name">res.users.pan.mail.signed.in</field>
         <field name="model">res.users</field>
@@ -161,25 +162,10 @@
         <field name="arch" type="xml">
             <form string="Signed In As" create="false" delete="false" duplicate="false" edit="1"
                   class="o_mailpro_level">
-                <header>
-                    <button type="object" name="action_disconnect_mailbox" string="Disconnect"
-                            class="btn-secondary"
-                            confirm="Odoo will stop sending and receiving mail for this account until you connect it again."/>
-                </header>
                 <sheet>
-                    <div class="list-group o_mailpro_rows o_mailpro_card">
-                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row">
-                            <span class="o_mailpro_row_label flex-grow-1">Signed In As</span>
-                            <field name="x_pan_mail_connected_as" nolabel="1" readonly="1"
-                                   class="o_mailpro_row_value text-muted"/>
-                        </div>
-                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_setting">
-                            <span class="o_mailpro_row_label flex-grow-1">Default Mailbox</span>
-                            <field name="x_default_mailbox_id" nolabel="1" class="o_mailpro_row_select"
-                                   domain="['|', ('mailbox_type', '=', 'shared'), '&amp;', ('mailbox_type', '=', 'personal'), ('owner_user_id', '=', id)]"
-                                   options="{'no_create': True, 'no_open': True}"/>
-                        </div>
-                    </div>
+                    <field name="x_default_mailbox_id" class="d-none"/>
+                    <field name="x_pan_mail_signed_in_rows" widget="mailpro_rows" nolabel="1"
+                           readonly="1"/>
                 </sheet>
             </form>
         </field>

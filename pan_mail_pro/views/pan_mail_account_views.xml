@@ -27,8 +27,6 @@
                             string="Test connection" class="btn-primary" icon="fa-plug"/>
                 </header>
                 <sheet>
-                    <widget name="web_ribbon" title="Connected" bg_color="text-bg-success"
-                            invisible="not connected"/>
                     <group>
                         <group>
                             <field name="email" placeholder="info@company.com"/>

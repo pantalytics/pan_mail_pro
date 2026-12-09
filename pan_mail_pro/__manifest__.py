@@ -175,8 +175,6 @@
         'web.assets_backend': [
             'pan_mail_pro/static/src/compat/icons.scss',
             'pan_mail_pro/static/src/scss/setup_status.scss',
-            'pan_mail_pro/static/src/scss/mailbox_form.scss',
-            'pan_mail_pro/static/src/scss/mailbox_rows.scss',
             'pan_mail_pro/static/src/scss/conversation_view.scss',
             'pan_mail_pro/static/src/scss/connect_banner.scss',
             'pan_mail_pro/static/src/scss/sync_level.scss',

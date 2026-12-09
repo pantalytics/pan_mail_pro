@@ -137,8 +137,11 @@ class ResUsers(models.Model):
         return name == 'user_writeable' or super()._valid_field_parameter(field, name)
 
     # My Preferences' Mail Pro rows (`mailpro_rows`): Signed In As and,
-    # once the user has a mailbox of their own, its Sync Level.
+    # once the user has a mailbox of their own, its Sync Level. The Signed
+    # In As level: the address, the default mailbox in its row, and
+    # Disconnect, red and alone at the end.
     x_pan_mail_rows = fields.Text(compute='_compute_pan_mail_rows')
+    x_pan_mail_signed_in_rows = fields.Text(compute='_compute_pan_mail_rows')
 
     @api.depends('x_pan_mail_connected_as', 'x_pan_mail_sync_level')
     @api.depends_context('uid')
@@ -154,11 +157,29 @@ class ResUsers(models.Model):
                     rows.append({'key': 'sync_level', 'label': _('Sync Level'),
                                  'value': levels.get(user.x_pan_mail_sync_level, '')})
             user.x_pan_mail_rows = json.dumps({'groups': [{'rows': rows}] if rows else []})
+            user.x_pan_mail_signed_in_rows = json.dumps({'groups': [
+                {'rows': [
+                    {'key': 'address', 'label': _('Signed In As'),
+                     'value': user.x_pan_mail_connected_as or '', 'chevron': False},
+                    {'key': 'default_mailbox', 'label': _('Default Mailbox'),
+                     'control': 'many2one', 'field': 'x_default_mailbox_id',
+                     'domain': "['|', ('mailbox_type', '=', 'shared'), '&', "
+                               "('mailbox_type', '=', 'personal'), ('owner_user_id', '=', id)]",
+                     'options': {'no_create': True, 'no_open': True}},
+                ]},
+                {'rows': [
+                    {'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
+                     'chevron': False,
+                     'confirm': _('Odoo will stop sending and receiving mail for this '
+                                  'account until you connect it again.')},
+                ]},
+            ]})
 
     @property
     def SELF_READABLE_FIELDS(self):
         return super().SELF_READABLE_FIELDS + [
             'x_pan_mail_rows',
+            'x_pan_mail_signed_in_rows',
             'x_default_mailbox_id',
             'x_pan_mail_connect_blocker',
             'x_pan_mail_connected',
@@ -468,6 +489,8 @@ class ResUsers(models.Model):
             return self.action_pan_mail_open_signed_in()
         if key == 'sync_level':
             return self.action_pan_mail_open_sync_level()
+        if key == 'disconnect':
+            return self.action_disconnect_mailbox()
         return False
 
     def action_pan_mail_open_sync_level(self):
@@ -520,7 +543,7 @@ class ResUsers(models.Model):
             'params': {
                 'title': _('Disconnected'),
                 'message': _('Your email account has been disconnected.'),
-                'type': 'success',
+                'type': 'info',
                 'sticky': False,
                 'next': {'type': 'ir.actions.client', 'tag': 'soft_reload'},
             },

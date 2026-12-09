@@ -2207,43 +2207,49 @@ is wrong costs a customer an answer. A daily cron drops rows past
 
 ### `pan.mail.sync.run` and the Sync page — is this mailbox being read?
 
-The mailbox form (A2, 19.0.48.0.0) is a grouped list on the drill-down
+The mailbox form (A2, 19.0.48.0.0, settings in rows 19.0.49.0.0) is a grouped list on the drill-down
 pattern of the setup page (`docs/design/15-drill-down.md`): the address as the
 title, then Owner ›, Sync (On or Off) and Routing; Mail Log › with today's
 count; a folded Advanced group with the Notification Mailbox switch and
 Access ›; and a red Archive row on its own. The chatter stays beside it as the
 mailbox's history (`mail.thread`, tracking on the settings a person changes).
 No header buttons and no buttons inside rows. Rows that open a level are JSON
-groups drawn by the `mailpro_rows` widget (`rows_main`, `rows_log`,
-`rows_advanced`, `rows_archive`); a click comes back as
-`action_open_row(key)`, which only maps a key to a method that already
-existed. Rows that are settings (Routing, Notification Mailbox) are Odoo's
-own fields in the same row markup, joined to the widget's rows in one card
-(`o_mailpro_join`).
+groups drawn by the `mailpro_rows` widget: the whole page is one field
+(`rows_main`), each level one more (`rows_owner`, `rows_access`,
+`rows_sync`); a click comes back as `action_open_row(key)`, which only maps a
+key to a method that already existed. A row that is a setting (Owner,
+Routing, Notification Mailbox, Sync, Import From) carries `control` and
+`field`, and the widget draws Odoo's own field in it.
 
 The status (`sync_status`) is never a green word. A working mailbox reads
 Sync On and counts nothing. A broken one carries the red count badge
 (#d93025) on the row whose level holds the problem: `owner_count`
 (`sign_in_problem`) on Owner, `sync_count` (Failing or Stopped, plus a
 routing problem) on Sync, `access_count` on the Advanced summary, which then
-opens by itself. The Mailboxes list is Mailbox, Owner, Sync, and the same
-count (`attention_badge`) in place of Sync when anything is wrong.
+opens by itself. On the level the problem is a red reason of one to three
+words (`_stop_words`, `_access_words`, `sign_in_problem`) with the fix as
+action rows under it; the provider's sentence is in the error ledger. The
+Mailboxes list is Mailbox, Owner, Sync, and the same count
+(`attention_count`, a cheap compute: the last runs come from one
+`_read_group`) when anything is wrong.
 
 Owner › opens the owner level (`view_pan_mail_mailbox_owner_form`,
-`action_open_owner`): the owner, Signed In As (or the red problem), and Sign
-In in its header while the sign-in is missing; `action_sign_in` picks whose
+`action_open_owner`): the owner, Signed In As, and while the sign-in is
+missing the red problem with Sign In (and Edit Server Login on IMAP) as rows; `action_sign_in` picks whose
 (the address's own on Gmail, `signs_in_as_itself`, the owner's otherwise).
 Access › opens the access level (`view_pan_mail_mailbox_access_form`,
-`action_open_access`): what the provider said, Check Again in its header.
+`action_open_access`): Access, Kind and Checked, and when the provider said
+no the kind of no in red with Open Admin Center and Check Now as rows.
 
 The Sync row opens the Sync page (A3): the same record in its second form
 (`view_pan_mail_mailbox_sync_form`, opened by `action_open_sync` with
 `pan_mail_sync_page` in the context, which makes its breadcrumb read Sync).
 One group of settings: the switch (`sync_enabled`), Sync Level ›, Import
 From. One group of runs: Last Run, Runs › and Run Now, the only run button,
-drawn as an action row in link colour. When the sync stopped, a group above
-both says why in red (`stop_reason`) with Catch Up and Skip Missed Mail as
-rows, and the provider's own line under it.
+drawn as an action row in link colour; a failed Run Now is a failed run, a
+counted failure and an `incoming.mailbox_failed` row, and the person reads
+one sentence ("Could not reach Microsoft 365."). When the sync stopped, a
+group above both says why in red with Catch Up and Skip Missed Mail as rows.
 
 Routing is a row of the mailbox page itself (19.0.44.1.0), under Sync: the
 alias a new conversation goes through (`alias_id`; `route_to_team` follows it
@@ -2264,13 +2270,11 @@ post once in the chatter to the owner and every Mailbox Manager, which mails
 them through the notification mailbox; Run Now that goes through, or the
 switch turned on again, resumes it.
 
-A mailbox has a life (`sync_phase_text`, 19.0.44.2.0), which the stop
-group on the Sync page names when the switch is off. **Catching Up** while more mail waits than
+A mailbox has a life (19.0.44.2.0), which the Sync row's value names.
+**Catching Up** while more mail waits than
 one run reads: the last run read a full batch (`FETCH_BATCH_SIZE`), oldest
 first, so the first sync from Import From and the way back after a stop both
-show how far they got. **Live** otherwise, with how often it looks, read off
-the fetch cron ("every minute"): the sync polls, there are no webhooks, and
-the screen says so rather than implying live. Stopped or Off with a cursor
+show how far they got. **On** otherwise. Stopped or Off with a cursor
 offers the way back (`can_resume`): **Catch Up** turns the switch on where it
 stopped; **Skip Missed Mail** moves the cursors to now first, so what arrived
 meanwhile stays in the mailbox. Both say in the chatter who chose which.
@@ -2279,11 +2283,11 @@ A mailbox saved on its form is checked with the provider at once
 (`_verify_on_save`, set by the Mailboxes action's context, so the cron, the
 consent callback and every other create keep deciding when to ask). The page
 answers on Access › (`access_state`: Read, Send As, No Access or Not
-Checked), with `_access_sentence` under it and a link to where the fix is
-made (`admin_console_url`, a constant on each provider's client: Exchange
-admin center, Google Admin, none for IMAP). The access level carries Check
-Again (`action_check_access`) in its header; the mailbox form keeps no
-header buttons. Catch Up and Skip Missed Mail are rows of the Sync page's
+Checked), with Open Admin Center where the fix is made
+(`admin_console_url`, a constant on each provider's client: Exchange admin
+center, Google Admin, none for IMAP) and Check Now (`action_check_access`)
+as rows; no screen keeps header buttons. The same save refuses a team
+mailbox outside the internal domains (`_check_team_address_is_internal`). Catch Up and Skip Missed Mail are rows of the Sync page's
 stop group after a stop. Brand rule:
 Odoo's own badge, alert and header, Title Case labels, no hand-made controls. That is the team mailbox flow: the address is named
 in Odoo first, created at the provider when the alert says so, and checked

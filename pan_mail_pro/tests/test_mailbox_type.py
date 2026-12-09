@@ -248,7 +248,6 @@ class TestTypeIsTheProviders(MailProTestCase):
         mailbox.write({'address_kind': 'shared',
                        'access_checked_date': fields.Datetime.now()})
         self.assertEqual(mailbox.provider_type, 'shared')
-        self.assertIn('Shared mailbox', mailbox.subtitle)
 
     def test_the_provider_wins_over_the_owner_rule(self):
         """A person's mailbox owned in Odoo by somebody else is still Personal."""
@@ -279,7 +278,6 @@ class TestTypeIsTheProviders(MailProTestCase):
         for kind in ('account', 'none'):
             mailbox.address_kind = kind
             self.assertFalse(mailbox.provider_type, kind)
-            self.assertNotIn('Personal mailbox', mailbox.subtitle)
 
 
 @tagged('post_install', '-at_install', 'pan_mail_pro')
