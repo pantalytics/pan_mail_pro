@@ -149,21 +149,13 @@
         </field>
     </record>
 
-    <!-- Menu: Settings → Technical → Email → Email Accounts -->
+    <!-- Menu: Settings → Technical → Email → Email Accounts. Like
+         Providers: administrators only, in developer mode through the
+         Technical menu above it. -->
     <menuitem id="menu_pan_mail_account"
               name="Email Accounts"
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_account"
               sequence="30"
-              groups="-base.group_system,base.group_no_one"/>
-
-    <!-- Providers is declared with its views, and is a developer-mode entry
-         like Email Accounts: in day-to-day use the setup checklist reaches it.
-         Set here, after that file, rather than in it. -->
-    <menuitem id="pan_mail_pro.menu_pan_mail_provider"
-              name="Providers"
-              parent="pan_mail_pro.menu_pan_mail_root"
-              action="pan_mail_pro.action_pan_mail_provider"
-              sequence="10"
-              groups="-base.group_system,base.group_no_one"/>
+              groups="-base.group_no_one,base.group_system"/>
 </odoo>

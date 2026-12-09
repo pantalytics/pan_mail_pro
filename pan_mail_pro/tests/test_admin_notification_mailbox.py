@@ -94,7 +94,9 @@ class TestAdminNotificationMailbox(TransactionCase):
         # mailbox sends meanwhile (#508).
         Provider = self.env['pan.mail.provider']
         row = Provider.current() or Provider.create({'provider': 'outlook'})
-        notification = row._signed_in_groups()[1]
+        # Read by the administrator, whose own mailbox is set up: the
+        # notification mailbox is the first row not done, so it says Set Up.
+        notification = row.with_user(self.admin).sudo()._signed_in_groups()[1]
         self.assertEqual(notification['rows'][0]['value'], 'Set Up')
         self.assertEqual(notification['footer'],
                          'Notifications go out from admin@fallback.test for now.')

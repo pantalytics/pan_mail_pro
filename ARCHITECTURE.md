@@ -3056,13 +3056,12 @@ nonsense alike, so the form had no feedback until the consent screen -- where
 an admin arrives after emailing their users to go and sign in. It then grew
 two header buttons, Test Credentials and Sign In Myself, which stayed on the
 form even once the provider was connected. Now the check runs when the fields
-change: a save that touches the registration opens one dialog
-(`static/src/js/provider_form.js`), which calls `verify_registration()` --
-Microsoft's client-credentials grant, no user, token thrown away, AADSTS code
-translated into the field to fix -- and ends in a verdict. On success its one
-button is the next step, **Sign in**, the only check that also covers the
-Callback URL, the granted permissions and whether the tenant allows consent.
-Google has no user-less check, so its dialog goes straight to the sign-in. A
+change. (Since #508 the registration's values sit one level down, Google
+Workspace's or the own Azure app's, and the check is the level's Sign In
+row, `action_sign_in`: it names a missing value, then signs in, the only
+check that covers the Redirect URI, the granted permissions and whether the
+tenant allows consent. The verify dialog and `verify_registration()` are
+gone with the provider form they belonged to.) A
 connected provider offers one secondary button, **Disconnect**, to whoever is
 signed in on it: their own sign-in, through `res.users.action_disconnect_mailbox`
 like My Preferences, behind a confirm that says the mailboxes using it stop.

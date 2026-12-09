@@ -45,7 +45,9 @@
 
     <!-- Google Workspace, one level down: the OAuth client's two values,
          where to make them, the address Google sends the sign-in back to,
-         and Sign In with Google under the group. -->
+         and Sign In with Google as the group's last row. Nothing is marked
+         required: a fresh level is not red before anybody typed, and Sign
+         In names a missing value (`action_sign_in`). -->
     <record id="view_pan_mail_provider_google_form" model="ir.ui.view">
         <field name="name">pan.mail.provider.form.google</field>
         <field name="model">pan.mail.provider</field>
@@ -59,13 +61,11 @@
                     <div class="list-group o_mailpro_rows o_mailpro_google mb-3" role="list">
                         <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
                             <label for="client_id" class="o_form_label mb-0 o_mailpro_row_label">Client ID</label>
-                            <field name="client_id" nolabel="1" required="1" class="flex-grow-1"
-                                   placeholder="Required"/>
+                            <field name="client_id" nolabel="1" class="flex-grow-1"/>
                         </div>
                         <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
                             <label for="client_secret" class="o_form_label mb-0 o_mailpro_row_label">Client Secret</label>
-                            <field name="client_secret" nolabel="1" password="True" required="1"
-                                   class="flex-grow-1" placeholder="Required"/>
+                            <field name="client_secret" nolabel="1" password="True" class="flex-grow-1"/>
                         </div>
                         <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
                             <label for="redirect_uri" class="o_form_label mb-0 o_mailpro_row_label">Redirect URI</label>
@@ -73,14 +73,64 @@
                                    class="flex-grow-1"/>
                         </div>
                         <a class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_google_console"
-                           role="listitem" href="https://console.cloud.google.com/apis/credentials"
+                           href="https://console.cloud.google.com/apis/credentials"
                            target="_blank" rel="noopener">
                             <span class="flex-grow-1">Create in Google Cloud</span>
                             <i class="fa fa-external-link text-muted" title="Opens Google Cloud" role="img"/>
                         </a>
+                        <a name="action_sign_in" type="object" role="button"
+                           class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_sign_in">
+                            <span class="o_mailpro_row_label flex-grow-1">Sign In with Google</span>
+                        </a>
                     </div>
-                    <button name="action_connect_myself" type="object" string="Sign In with Google"
-                            class="btn-primary o_mailpro_provider_sign_in"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- A customer's own Azure app registration (#369), one level down from
+         Signed In As: its three values, so an expiring secret can be
+         rotated; the address Microsoft sends the sign-in back to; Sign In;
+         and the move to Mail Pro's own app. Same shape as Google's. -->
+    <record id="view_pan_mail_provider_azure_form" model="ir.ui.view">
+        <field name="name">pan.mail.provider.form.azure</field>
+        <field name="model">pan.mail.provider</field>
+        <field name="priority">21</field>
+        <field name="arch" type="xml">
+            <form string="Your Azure App" create="0" delete="0" duplicate="0" class="o_mailpro_level">
+                <sheet>
+                    <div class="oe_title">
+                        <h1>Your Azure App</h1>
+                    </div>
+                    <div class="list-group o_mailpro_rows o_mailpro_google o_mailpro_azure mb-3" role="list">
+                        <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
+                            <label for="client_id" class="o_form_label mb-0 o_mailpro_row_label">Client ID</label>
+                            <field name="client_id" nolabel="1" class="flex-grow-1"/>
+                        </div>
+                        <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
+                            <label for="client_secret" class="o_form_label mb-0 o_mailpro_row_label">Client Secret</label>
+                            <field name="client_secret" nolabel="1" password="True" class="flex-grow-1"/>
+                        </div>
+                        <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
+                            <label for="tenant_id" class="o_form_label mb-0 o_mailpro_row_label">Tenant ID</label>
+                            <field name="tenant_id" nolabel="1" class="flex-grow-1"/>
+                        </div>
+                        <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
+                            <label for="redirect_uri" class="o_form_label mb-0 o_mailpro_row_label">Redirect URI</label>
+                            <field name="redirect_uri" nolabel="1" readonly="1" widget="CopyClipboardChar"
+                                   class="flex-grow-1"/>
+                        </div>
+                        <a name="action_sign_in" type="object" role="button"
+                           class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_sign_in">
+                            <span class="o_mailpro_row_label flex-grow-1">Sign In with Microsoft</span>
+                        </a>
+                    </div>
+                    <div class="list-group o_mailpro_rows o_mailpro_google mb-3" role="list">
+                        <a name="action_switch_to_pantalytics" type="object" role="button"
+                           class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_switch">
+                            <span class="o_mailpro_row_label flex-grow-1">Use Mail Pro's Microsoft App</span>
+                        </a>
+                    </div>
                 </sheet>
             </form>
         </field>
@@ -96,11 +146,17 @@
         </field>
     </record>
 
-    <!-- Menu: Settings → Technical → Email → Providers -->
+    <!-- Menu: Settings → Technical → Email → Providers. Declared here
+         only. Administrators only, and in developer mode only through the
+         Technical menu above it (`base.group_no_one`). The minus takes off
+         the developer-mode group an older version put on the menu itself:
+         the loader adds groups and removes only what is named so, and
+         `base.group_no_one` here would open it to a Mailbox Manager in
+         developer mode. -->
     <menuitem id="menu_pan_mail_provider"
               name="Providers"
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_provider"
               sequence="10"
-              groups="base.group_system"/>
+              groups="-base.group_no_one,base.group_system"/>
 </odoo>
