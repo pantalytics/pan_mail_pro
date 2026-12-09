@@ -20,8 +20,10 @@ Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the arrow
 
 - **Purpose:** Team email addresses (sales@, support@, info@)
 - **Visibility:** All users
-- **Credentials (Microsoft 365):** each sender uses their own token, and needs
-  SendAs permission in Microsoft 365
+- **Credentials (Microsoft 365):** the owner's sign-in reads and sends it, so
+  the owner needs **Full Access** and **Send As** on the mailbox in the
+  Microsoft 365 admin center. Give both before you add the mailbox; Exchange
+  can take up to an hour to apply them
 - **Credentials (Gmail):** the address is its own Workspace user, so the
   mailbox needs no owner. Open it and press **Sign in as this address**, then
   sign in to Google as that address
@@ -72,7 +74,8 @@ account.
      Send From dropdown shows, so there is no separate display name
    - **Owner:** The user whose credentials the mailbox sends with (Personal,
      and Shared on Microsoft 365). The type follows from it: an owner on their
-     own address is personal, no owner is shared
+     own address is personal, no owner is shared. A new mailbox starts with
+     you as owner
 3. Save
 
 Once saved, a personal mailbox no longer shows its owner: whoever connected
