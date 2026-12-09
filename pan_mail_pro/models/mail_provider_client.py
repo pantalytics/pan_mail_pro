@@ -284,6 +284,10 @@ ERROR_ACCESS_DENIED = 'access_denied'
 # What a provider says an address is (`pan.mail.mailbox.address_kind`).
 ADDRESS_KINDS = [
     ('unknown', 'Not checked yet'),
+    # A mailbox answers at the address and the sign-in reads it, but the
+    # provider was not asked which kind: Microsoft says user or shared only
+    # to a grant with the optional inspection scope (19.0.28.1.0).
+    ('mailbox', 'Mailbox'),
     ('user', 'User mailbox'),
     ('shared', 'Shared mailbox'),
     ('alias', 'Alias'),

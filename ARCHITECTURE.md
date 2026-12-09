@@ -1284,8 +1284,11 @@ who may send from here, with whose credentials, derived from the owner, and
 not on screen. `address_kind` is the provider's factual one -- what is at
 this address, and what the Type column reads (`provider_type`) --
 and is written by the check, never typed: `user`, `shared`, `alias`,
-`resource`, `none`, `account` (IMAP: a login that opens a mailbox is one), or
-`unknown` until asked. Read together they name the Emovr shape: a `user`
+`resource`, `none`, `account` (IMAP: a login that opens a mailbox is one),
+`mailbox` (Microsoft without the inspection scope: the inbox answered, so a
+mailbox exists, and which kind was not asked), or `unknown` until asked.
+`mailbox` never overwrites a more specific kind an earlier check found, and
+does replace `none` once the address has been created. Read together they name the Emovr shape: a `user`
 kind on a `shared` type is a person's mailbox owned in Odoo by a sign-in on
 another address, which Exchange will not let near it without rights admins
 rarely grant on a user mailbox, and the status line says so with both ways
@@ -1309,7 +1312,10 @@ would put an HTTP call where the ORM expects none. At the consent callback,
 for every mailbox the new sign-in serves, so the person who just consented
 sees the answer on the screen they land on. Once an hour per mailbox under
 the sync cron, in a savepoint of its own, and before the sync when Try again
-is pressed. The form asks nobody to check anything (#420): a refusal reaches
+is pressed. The hourly check covers every active mailbox, sync on or off
+(`pan.mail.fetcher._verify_unsynced_mailboxes` for the ones the sync loop
+does not read): a team mailbox is usually named before its sync goes on,
+and it is the one nobody has seen exist yet. The form asks nobody to check anything (#420): a refusal reaches
 the status line with what to do about it (`_access_sentence`).
 
 **The probes, per provider.** Microsoft: `GET /users/{address}/mailFolders/inbox`
@@ -1323,8 +1329,11 @@ the customer's registration does not hold turns every reconnect into an
 admin-approval screen, so by default the request is the sending grant and
 nothing more. The check reads `granted_scopes` and does not make a call that
 would 403 for want of consent, because that refusal cannot be told from one
-of rights; without the scope the two rungs are skipped in silence and the
-kind stays `unknown`, which no screen colours. Gmail: the profile call is
+of rights; without the scope (an empty `granted_scopes`, a grant older than
+the field, included) the two rungs are skipped in silence and the kind stays
+`mailbox`, which no screen colours: the Type falls back to the owner rule and
+the Verified badge says the rest. Nothing a sending grant holds tells shared
+from user (getMailTips was checked; provider-probes.md). Gmail: the profile call is
 the read (a mailbox is read by its own sign-in or not at all), `sendAs.list`
 is the kind and the send answer. IMAP: `SELECT INBOX` read-only, then `MAIL
 FROM` and `RSET`: a 5xx is a refusal with the server's line. The response

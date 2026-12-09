@@ -127,6 +127,17 @@ class PanMailFetcher(models.AbstractModel):
     _description = 'Incoming Mail Fetcher'
 
     @api.model
+    def _verify_unsynced_mailboxes(self):
+        """The access check, once an hour, for every active mailbox whose
+        sync is off: it asks whether the address is a mailbox and whether
+        its sign-in may read it, and reads no mail."""
+        unsynced = self.env['pan.mail.mailbox'].search([
+            ('sync_enabled', '=', False),
+        ]).filtered(lambda m: m._access_check_due() and m._has_working_credentials())
+        for mailbox in unsynced:
+            with self.env.cr.savepoint():
+                mailbox._verify_access()
+
     def _cron_fetch_incoming_mail(self):
         """
         Cron method to fetch emails from all enabled mailboxes.
@@ -212,6 +223,13 @@ class PanMailFetcher(models.AbstractModel):
             _logger.info('[License] %s', reason)
             mailboxes.write({'state': 'error', 'error_message': reason})
             return
+
+        # The hourly access check reaches past the sync switch. A team mailbox
+        # is usually named in Odoo before its sync goes on, and until then it
+        # is exactly the one whose existence and rights nobody has seen: the
+        # loop below only checks the mailboxes it reads. Reading nothing, so
+        # no gate above it is about these; each in a savepoint of its own.
+        self._verify_unsynced_mailboxes()
 
         _logger.info(f"[Incoming Mail] Starting sync for {len(mailboxes)} mailbox(es)")
 

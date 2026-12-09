@@ -29,7 +29,7 @@ Every call below is `GET`, with the sign-in's own token, against
 
 | `error.code` | HTTP | Meaning | Status |
 |--------------|------|---------|--------|
-| (none) | 200 | Full Access, or the sign-in's own mailbox | observed |
+| (none) | 200 | Full Access, or the sign-in's own mailbox. A mailbox exists at the address: `address_kind = mailbox` until rung 3 says which kind | observed; Juffermans `facturen@` 2-12-2026, own tenant info@/support@ |
 | `ErrorAccessDenied` | 403 | a mailbox exists; this sign-in may not read it | documented (outlook-share-messages-folders: "return an error"); the code is what the send path has seen on the draft |
 | `ErrorItemNotFound` | 404 | "The specified object was not found in the store": the same refusal, phrased by the store rather than by the permission check | observed at Emovr 2026-10-05 on `POST /users/info@emovr.nl/messages` with robert@stalero.nl's token: 17 mails. The message text is confirmed; that the code is `ErrorItemNotFound` is the module's reading of the message and is **unverified** |
 | `ErrorInvalidUser` | 404 | "The requested user 'x' is invalid": no mailbox at this address | observed at Emovr on `info@ticomit.nl`, 2116 sync failures (`fetch_messages`, same shape of URL) |
@@ -46,8 +46,22 @@ Every call below is `GET`, with the sign-in's own token, against
 | `{"value": "linked"}` | `user` | documented |
 | `{"value": "shared"}` | `shared` | documented |
 | `room`, `equipment`, `others` | `resource` | documented |
-| the grant lacks `MailboxSettings.Read` | `unknown`, no sentence | by construction: the module reads `granted_scopes` and does not make the call. The scope is requested only when `pan_mail_pro.graph_inspect_scopes` is set |
+| a value not in the list | `mailbox` (rung 2 already proved one) | by construction |
+| the grant lacks `MailboxSettings.Read`, or `granted_scopes` is empty (a grant from before it was recorded) | `mailbox` from rung 2, no sentence | by construction: the module reads `granted_scopes` and does not make the call. The scope is requested only when `pan_mail_pro.graph_inspect_scopes` is set |
 | 403 `ErrorAccessDenied` with the scope held | the rung-2 refusal again; `kind` is left as it was | unverified |
+
+### Shared, user or group with a sending grant only: no call answers it
+
+Researched 9 Dec 2026 against learn.microsoft.com, for the customers whose
+grant is the default one (`Mail.ReadWrite`, `Mail.ReadWrite.Shared`,
+`Mail.Send`, `Mail.Send.Shared`, `User.Read`, `offline_access`). Verdict:
+nothing ships; `mailbox` is what can be said without a new scope.
+
+| Call | Scope | What it tells | Status |
+|------|-------|---------------|--------|
+| `GET /users/{address}/mailboxSettings/userPurpose` | `MailboxSettings.Read` (least), `MailboxSettings.ReadWrite` | user / shared / room / equipment / linked | documented (user-get-mailboxsettings); the scope is not in the sending grant, so this is rung 3 behind the opt-in |
+| `POST /me/getMailTips`, `MailTipsOptions: totalMemberCount, externalMemberCount, recipientScope, mailboxFullStatus` | `Mail.Read` (least), `Mail.Read.Shared`, `MailTips.ReadBasic.Shared` | `totalMemberCount` / `externalMemberCount` "if the recipient is a distribution list"; `recipientScope` internal / external; `mailboxFull`. No property names shared against user | documented (user-getmailtips, mailtips resource). That `Mail.ReadWrite` satisfies a call whose least scope is `Mail.Read` is unverified. A group or list is already told by rung 2 (`ErrorInvalidUser`), so the call adds nothing the ladder lacks |
+| `GET /users/{address}` | `User.ReadBasic.All` | a principal, not its mailbox type | documented; rung 4 behind the opt-in |
 
 ### Rung 4: is the address a principal or an alias
 
