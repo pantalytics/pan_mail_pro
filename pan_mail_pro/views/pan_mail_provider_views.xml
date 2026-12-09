@@ -13,9 +13,7 @@
             <list string="Providers" create="0">
                 <field name="provider"/>
                 <field name="status" widget="badge"
-                       decoration-success="status == 'connected'"
-                       decoration-warning="status == 'not_connected'"
-                       decoration-danger="status == 'not_configured'"/>
+                       decoration-danger="status != 'connected'"/>
                 <field name="client_id" optional="hide"/>
             </list>
         </field>
