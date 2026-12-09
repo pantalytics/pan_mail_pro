@@ -65,6 +65,14 @@ export class MailProRows extends Component {
             return;
         }
         const action = await this.orm.call(record.resModel, "action_open_row", [ids, row.key]);
+        // A button's action is cleaned by the server (`clean_action`); an
+        // orm call's is not, and doAction wants the views spelled out.
+        if (action && action.type === "ir.actions.act_window" && !action.views) {
+            action.views = (action.view_mode || "list,form").split(",").map((mode) => [
+                false,
+                mode === "tree" ? "list" : mode,
+            ]);
+        }
         if (action) {
             await this.action.doAction(action, { onClose: () => record.load() });
         } else {
