@@ -229,7 +229,7 @@ class TestMailboxRouting(MailProTestCase):
         mail = self._make_mail(author_id=self.company_partner.id)
         with self.assertRaises(RoutingError) as ctx:
             mail._resolve_route()
-        self.assertIn('Notification mailbox', str(ctx.exception))
+        self.assertIn('No mailbox to send system email from', str(ctx.exception))
 
     # ------------------------------------------------------------------ #
     # The record names the mailbox that actually sent it

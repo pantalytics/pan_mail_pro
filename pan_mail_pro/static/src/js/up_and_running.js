@@ -83,7 +83,7 @@ export class UpAndRunning extends Component {
         return this.props.record.data.x_unconnected_count;
     }
 
-    /** Step 5 is amber: a personal mailbox carries the system email (#387). */
+    /** Step 5 is amber: a personal mailbox carries the system email (#387, #509). */
     get personalNotification() {
         return this.props.record.data.x_notification_dot === "attention";
     }

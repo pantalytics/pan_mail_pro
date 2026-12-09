@@ -13,7 +13,7 @@
                  flag (#387). -->
             <button t-if="this.personalNotification" type="button"
                     class="btn btn-link o_mailpro_running_msg o_mailpro_msg_attention"
-                    t-on-click="this.openMailboxes">Personal mailbox</button>
+                    t-on-click="this.openMailboxes">We recommend a dedicated notifications mailbox</button>
             <div class="o_mailpro_running_actions">
                 <button t-if="this.unconnected" type="button" class="btn btn-primary o_mailpro_invite"
                         t-on-click="this.invite">Invite Colleagues</button>

@@ -112,7 +112,8 @@ class ResConfigSettings(models.TransientModel):
     # Step 4, the mailboxes. Done when one of them works (`pan.mail.setup.
     # _mailboxes_dot`); the answer is how many there are.
     # Step 5, the notification mailbox, the one Odoo's own email goes out
-    # from. Done when one is ticked and can send; the answer is its address.
+    # from. Done when one is ticked and can send, or while none is, when an
+    # administrator's own mailbox can (#509); the answer is its address.
     # -------------------------------------------------------------------------
     x_mailboxes_summary = fields.Char(compute='_compute_setup_status')
     x_notification_mailbox_email = fields.Char(compute='_compute_setup_status')
