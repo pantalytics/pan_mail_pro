@@ -645,6 +645,26 @@ After every `/compact`, update the **Lessons Learned** section below with new in
 
 ## Lessons Learned
 
+### The row that keeps a copy quiet also hides its catcher
+
+- **Odoo's neutralization beats the host's catcher.** Base's `neutralize.sql`
+  inserts an active server on host `invalid`, and an active row wins over
+  odoo.conf, so Cloudpepper's `smtp_port = 1025` (MailHog) was never asked
+  and every staging mail failed unseen. Under the copy-send context key that
+  row steps aside when odoo.conf names a catcher, and Odoo's own fallback to
+  odoo.conf does the rest (`models/ir_mail_server.py`). No model, no field:
+  one decision in the server choice.
+- **A catcher is told from a relay by the login.** odoo.conf on a copy may be
+  production's own; a port of its own and no `smtp_user` is the shape of
+  MailHog and Mailpit, and not of a relay that delivers to the world.
+- **Test the socket, not the session.** `let_smtp_send` stands in for
+  `_connect__` and `send_email`, so it could see neither which host Odoo
+  opens nor that `_prepare_email_message__` rewrites the From to the
+  session's `smtp_from` (the record's From) after our builder set the
+  mailbox. Every copy test was green on a From no catcher ever showed. The
+  catcher tests patch `smtplib.SMTP` in base's module and let Odoo choose,
+  open and prepare.
+
 ### A trust question is not a feature (19.0.44.2.0)
 
 - **"How do we trust the sync before it goes on" got a Test Run**: a button,

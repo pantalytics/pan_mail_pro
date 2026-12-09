@@ -2706,11 +2706,31 @@ read-only through Cloudpepper's API (odoo.conf, the installed modules, the last
   MailHog convention. Production's odoo.conf has neither line.
 - Odoo's own `neutralize.sql` also inserts an active `ir_mail_server` named
   "neutralization - disable emails" on host `invalid`, port 1025, and an
-  active row wins over the command-line fallback. Whether Cloudpepper leaves
-  that row, points it at its catcher or deletes it is not visible from the
-  API, and the log shows no outgoing mail at all in that window. So where a
-  copy's mail lands on Cloudpepper, a catcher or a refusal at `invalid`, is
-  still to be measured with a real send after release.
+  active row wins over the command-line fallback. Cloudpepper leaves that
+  row in place (measured 2026-12-09: id 2, host `invalid`, active, beside
+  Mail Pro's own placeholder, archived), so a copy's mail failed at
+  `invalid` and never reached MailHog: a tester saw nothing.
+
+  So under `pan_mail_on_copy`, and only there, `ir.mail_server
+  ._find_mail_server` lets that one row step aside when odoo.conf names a
+  catcher (`_config_catcher`: an `smtp_port` other than Odoo's default 25,
+  and no `smtp_user`). Odoo then takes its own step 5, "SMTP config in
+  odoo-bin arguments": `_find_mail_server` returns no server and
+  `_connect__` opens `tools.config`'s `smtp_server` (default `localhost`)
+  and `smtp_port`, the copy's MailHog. Nothing else changes: a server the
+  copy's admin switched on still wins, a bare restore with no catcher in
+  odoo.conf still fails at `invalid`, a copy whose chosen server is any
+  other row (Odoo.sh's Mails tab catches at its own) is not touched, and
+  production never sets the context key. The login rule is the safety: a
+  catcher takes mail from anyone, a relay that delivers to the world asks
+  who you are, and odoo.conf on a copy can be production's own.
+
+  A real session also showed what the stood-in one hid: Odoo's
+  `_prepare_email_message__` rewrites the From to the session's
+  `smtp_from`, which is the record's own From, so the mailbox
+  `_build_email__` had put in was gone at send. Under the same key
+  `ir.mail_server` puts it back after Odoo's last word, where the server's
+  from filter takes it (`_keep_copy_from`).
 - Crons are not all stopped. Mail Pro's fetch cron and Connector Pro's three
   run every minute; Odoo's mail queue does not appear once in 2h45m of log.
   That is what a later `-u` of a module does when its cron records are
