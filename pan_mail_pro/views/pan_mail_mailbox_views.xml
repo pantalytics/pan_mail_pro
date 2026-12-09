@@ -116,6 +116,10 @@
                   create="false" delete="false" duplicate="false">
                 <sheet>
                     <field name="sync_level_editable" invisible="1"/>
+                    <!-- Read-only for the reader: Set By names the owner,
+                         who sets it on My Preferences (§9.19). -->
+                    <field name="rows_sync_level" widget="mailpro_rows" nolabel="1" readonly="1"
+                           invisible="sync_level_editable"/>
                     <field name="sync_level" widget="mailpro_sync_level" nolabel="1"
                            readonly="not sync_level_editable"/>
                 </sheet>

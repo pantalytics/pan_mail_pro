@@ -8,9 +8,12 @@ mailbox carries `is_notification_mailbox`, an administrator's own mailbox sends
 the system email, the phase can finish, and step 5 is amber with a
 recommendation. Ticking a mailbox later is the whole switch.
 """
+import json
+from unittest.mock import patch
+
 from odoo.tests import TransactionCase, tagged
 
-from odoo.addons.pan_mail_pro.models.mail_mail import RoutingError
+from odoo.addons.pan_mail_pro.models.mail_mail import NOTIFICATION_PENDING_REASON, RoutingError
 
 from .common import groups_field
 
@@ -159,6 +162,78 @@ class TestAdminNotificationMailbox(TransactionCase):
         })
         with self.assertRaises(RoutingError):
             mail._resolve_route()
+
+    def test_mail_with_no_author_waits_rather_than_failing(self):
+        """Held with a sentence, like a held invitation, so it goes out once
+        a notification mailbox is ticked instead of failing for good."""
+        mail = self.env['mail.mail'].create({
+            'subject': 'Thank you', 'body_html': '<p>We received it</p>',
+            'author_id': False, 'email_from': 'company@fallback.test',
+            'email_to': 'sender@elsewhere.test',
+        })
+        self.assertTrue(mail._is_awaiting_notification_mailbox())
+        mail.send()
+        self.assertEqual(mail.state, 'outgoing')
+        self.assertEqual(mail.failure_reason, NOTIFICATION_PENDING_REASON)
+
+    def fake_send(self, sends):
+        def send_message(client_self, mail_record, mailbox, account, reply_context=None):
+            sends.append((mailbox.email, sorted(mail_record.recipient_ids.mapped('email'))))
+            return {'success': True, 'message_id': '<m%s@test>' % len(sends), 'thread_id': 'T'}
+        return patch.object(type(self.env['microsoft.graph.client']), 'send_message', send_message)
+
+    def test_a_colleague_s_copy_goes_and_the_customer_s_waits(self):
+        """One notification to a colleague and a customer who both follow:
+        the fallback sends the colleague's copy and only the customer's
+        waits, rather than the one outside address holding both."""
+        customer = self.env['res.partner'].create(
+            {'name': 'Customer', 'email': 'customer@elsewhere.test'})
+        mail = self.env['mail.mail'].create({
+            'subject': 'New message', 'body_html': '<p>An update</p>',
+            'author_id': False, 'email_from': 'company@fallback.test',
+            'is_notification': True,
+            'recipient_ids': [(6, 0, [self.colleague.partner_id.id, customer.id])],
+        })
+        message = mail.mail_message_id
+        sends = []
+        with self.fake_send(sends):
+            mail.send()
+        self.assertEqual(sends, [('admin@fallback.test', ['colleague@fallback.test'])])
+        held = self.env['mail.mail'].search([('mail_message_id', '=', message.id),
+                                             ('state', '=', 'outgoing')])
+        self.assertEqual(held.recipient_ids, customer)
+        self.assertEqual(held.failure_reason, NOTIFICATION_PENDING_REASON)
+
+    def test_mail_waiting_on_the_fallback_is_red_up_to_settings(self):
+        """The administrator's mailbox stands in and mail waits that it may
+        not send: a red count on the Notification Mailbox row, and on
+        Settings' Email Provider row, which sums the level."""
+        Provider = self.env['pan.mail.provider']
+        row = Provider.current() or Provider.create({'provider': 'outlook'})
+        row.write({'provider': 'outlook', 'registration': 'pantalytics',
+                   'pantalytics_client_id': 'fallback-test'})
+        level = row.with_user(self.admin)
+        self.assertEqual(level.status, 'connected')
+        self.assertFalse(level.level_count())
+        self.env['mail.mail'].create({
+            'subject': 'Thank you', 'body_html': '<p>We received it</p>',
+            'author_id': False, 'email_to': 'sender@elsewhere.test',
+        }).send()
+        self.assertEqual(self.env['pan.mail.setup'].fallback_holds_mail(), 1)
+        level.invalidate_recordset(['level_rows'])
+        self.assertEqual(level.level_count(), 1)
+        provider_row = next(r for r in self.settings().with_user(self.admin)._setup_rows()
+                            if r['key'] == 'provider')
+        self.assertEqual(provider_row.get('count'), 1)
+        notification = json.loads(level.level_rows)['groups'][1]
+        self.assertEqual(notification['rows'][0].get('count'), 1)
+        self.assertNotIn('value', notification['rows'][0])
+        self.assertEqual(notification['footer'],
+                         'Notifications go out from admin@fallback.test for now.')
+        self.assertEqual(self.env['pan.mail.setup'].step_dots()['notification'], 'warn')
+        # A ticked mailbox is the whole switch: nothing waits on the fallback.
+        self.dedicated.is_notification_mailbox = True
+        self.assertFalse(self.env['pan.mail.setup'].fallback_holds_mail())
 
     # -- which administrator ------------------------------------------------
 

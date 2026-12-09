@@ -263,9 +263,12 @@ class TestNotificationGapQueuesMail(TransactionCase):
         and must never leak out over SMTP behind the admin's back. An
         unroutable one raises, as before.
         """
+        # Written by a person: mail with no user behind it is the
+        # notification mailbox's, and waits for it.
         mail = self.env['mail.mail'].create({
             'subject': 'Quotation',
             'body_html': '<p>Here you go</p>',
+            'author_id': self.colleague.partner_id.id,
             'email_to': 'customer@example.com',
         })
 

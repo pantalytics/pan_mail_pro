@@ -37,9 +37,28 @@ PARAM_DOMAINS = 'pan_mail_pro.internal_domains'
 _SPLIT_RE = re.compile(r'[\s,;]+')
 # A host name: labels of letters, digits and inner hyphens, at most 63 each,
 # a top-level label of letters, 253 characters in all (RFC 1035, 1123).
+# An internationalised name is matched in its ASCII form (`ascii_host`), so
+# the top-level label may also be punycode: `xn--p1ai` is .рф.
 _LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
-HOST_RE = re.compile(r'^(?:%s\.)+[a-z]{2,63}$' % _LABEL)
+HOST_RE = re.compile(r'^(?:%s\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$' % _LABEL)
 MAX_DOMAIN_LENGTH = 253
+
+
+def ascii_host(host):
+    """`host` lower-cased, in its ASCII (punycode) form: `bücher.de` is
+    `xn--bcher-kva.de`, which is how it travels in a mail header and the
+    one form the list stores and compares on. '' when it cannot be one: a
+    label that is no letters or digits (an emoji), an empty or overlong
+    label. Whether the result is a host name is `HOST_RE`'s question."""
+    host = (host or '').strip().lower()
+    if host.isascii():
+        return host
+    if not all(ch.isalnum() or ch in '.-' for ch in host):
+        return ''
+    try:
+        return host.encode('idna').decode('ascii')
+    except UnicodeError:
+        return ''
 
 # Domains that belong to a mail provider rather than to a company.
 #
@@ -146,6 +165,7 @@ class PanMailDomain(models.Model):
         chunk = chunk.split('/', 1)[0].split(':', 1)[0].strip('.')
         if chunk.startswith('www.') and chunk.count('.') > 1:
             chunk = chunk[4:]
+        chunk = ascii_host(chunk)
         if len(chunk) > MAX_DOMAIN_LENGTH or not HOST_RE.match(chunk):
             return ''
         return chunk
@@ -239,7 +259,9 @@ class PanMailDomain(models.Model):
         """
         if not email or '@' not in email:
             return False
-        domain = email.rsplit('@', 1)[1].strip().lower().strip('.')
+        # The list is stored in ASCII form, so an address whose domain
+        # arrives in Unicode (SMTPUTF8) is compared in the same form.
+        domain = ascii_host(email.rsplit('@', 1)[1].strip().strip('.'))
         if domains is None:
             domains = self.get_domains()
         return bool(domain) and domain in domains

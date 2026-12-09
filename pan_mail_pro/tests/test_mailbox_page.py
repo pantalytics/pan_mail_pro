@@ -13,8 +13,10 @@ from unittest.mock import patch
 import requests
 
 from odoo import fields
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tests import tagged
+
+from odoo.addons.pan_mail_pro.models.pan_mail_sync_run import failure_words
 
 from .common import MailProTestCase
 
@@ -48,6 +50,29 @@ class TestInternalDomainsFailClosed(MailProTestCase):
         domain = Domain.search([], limit=1)
         with self.assertRaises(ValidationError):
             domain.write({'name': 'not a domain'})
+
+    def test_an_internationalised_domain_is_stored_as_it_travels(self):
+        """IDN: stored in its ASCII form, the one a mail header carries, and
+        an address in either form is internal to it."""
+        Domain = self.env['pan.mail.domain']
+        self.assertEqual(Domain._clean_one('Bücher.de'), 'xn--bcher-kva.de')
+        self.assertEqual(Domain._clean_one('example.xn--p1ai'), 'example.xn--p1ai')
+        self.assertEqual(Domain._clean_one('пример.рф'), 'xn--e1afmkfd.xn--p1ai')
+        self.assertEqual(Domain._clean_one('sub.company.co.uk'), 'sub.company.co.uk')
+        for raw in ('my company.com', '📧.com', 'bü cher.de'):
+            with self.subTest(raw=raw):
+                with self.assertRaisesRegex(ValidationError, 'Enter a domain such as company.com.'):
+                    Domain._clean_one(raw)
+        domains = ['xn--bcher-kva.de']
+        self.assertTrue(Domain.is_internal('anna@bücher.de', domains=domains))
+        self.assertTrue(Domain.is_internal('anna@xn--bcher-kva.de', domains=domains))
+        self.assertFalse(Domain.is_internal('anna@bucher.de', domains=domains))
+
+    def test_a_mailbox_on_an_internationalised_domain_is_an_address(self):
+        Mailbox = self.env['pan.mail.mailbox']
+        self.assertTrue(Mailbox.create({'email': 'info@bücher-fixture.de'}))
+        with self.assertRaisesRegex(ValidationError, 'Invalid email address'):
+            Mailbox.create({'email': 'info@📧.com'})
 
     def test_the_list_parser_leaves_out_what_is_no_host(self):
         Domain = self.env['pan.mail.domain']
@@ -127,6 +152,29 @@ class TestRunNowFailure(MailProTestCase):
         self.assertEqual(ledger.call_args.args[0], 'incoming.mailbox_failed')
         self.assertEqual(json.loads(run.rows)['groups'][0]['rows'][0]['label'],
                          'Could Not Connect')
+
+    def test_the_kind_is_read_off_what_the_provider_said_not_the_sentence(self):
+        """In Dutch the sentence reads "Kon ... niet bereiken": the row's
+        words must come from the failure itself, never from a translation."""
+        mailbox = self.shared_mailbox
+        mailbox.sync_enabled = True
+        error = UserError('Kon de mailserver niet bereiken.')
+        error.__cause__ = requests.ConnectionError('Max retries exceeded with url: /v1.0/me')
+        with patch.object(type(mailbox), '_run_failed_sentence',
+                          return_value='Kon Microsoft 365 niet bereiken.'):
+            result, _ledger = self._press(error)
+        self.assertEqual(result['params']['message'], 'Kon Microsoft 365 niet bereiken.')
+        self.assertNotIn('Kon Microsoft 365', mailbox.error_message)
+        self.assertEqual(failure_words(mailbox.error_message), 'Could Not Connect')
+        run = self.env['pan.mail.sync.run'].search(
+            [('mailbox_id', '=', mailbox.id)], order='id desc', limit=1)
+        self.assertEqual(json.loads(run.rows)['groups'][0]['rows'][0]['label'],
+                         'Could Not Connect')
+        mailbox.sudo().write({'sync_failure_count': 99, 'sync_enabled': False, 'state': 'error'})
+        mailbox.invalidate_recordset()
+        if mailbox.sync_status in ('failing', 'stopped') and not mailbox.sign_in_problem \
+                and not mailbox.access_count:
+            self.assertEqual(mailbox._stop_words(), 'Could Not Connect')
 
     def test_a_refusal_is_said_as_a_refusal(self):
         result, _ledger = self._press(RuntimeError('ErrorAccessDenied: no'))
@@ -235,6 +283,20 @@ class TestMailboxRows(MailProTestCase):
             action = mailbox.action_open_row('admin_center')
             self.assertEqual((action['type'], action['url']),
                              ('ir.actions.act_url', mailbox.admin_console_url))
+
+    def test_a_warning_is_not_red(self):
+        """Red is for what the count says is broken. A user mailbox on a
+        shared one is a warning: said muted, and counted nowhere."""
+        mailbox = self.shared_mailbox
+        mailbox.sudo().write({'address_kind': 'user', 'owner_user_id': self.other_user.id,
+                              'access_checked_date': fields.Datetime.now()})
+        mailbox.invalidate_recordset()
+        self.assertEqual(mailbox.mailbox_type, 'shared')
+        self.assertEqual(mailbox.access_message_level, 'warning')
+        self.assertFalse(mailbox.access_count)
+        reason, = [r for r in _rows(mailbox, 'rows_access') if r['key'] == 'reason']
+        self.assertEqual(reason['label'], 'User Mailbox')
+        self.assertEqual(reason['tone'], 'muted')
 
     def test_disconnect_is_a_red_row_alone_at_the_end(self):
         user = self.salesperson.with_user(self.salesperson)

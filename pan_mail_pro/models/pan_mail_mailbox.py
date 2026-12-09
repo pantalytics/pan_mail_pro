@@ -19,8 +19,8 @@ from .mail_provider_client import (
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .pan_mail_mailbox_cursor import SYNC_STATE_FIELDS
-from .pan_mail_domain import HOST_RE, MAX_DOMAIN_LENGTH
-from .pan_mail_sync_run import failure_words, unreachable
+from .pan_mail_domain import HOST_RE, MAX_DOMAIN_LENGTH, ascii_host
+from .pan_mail_sync_run import error_text, failure_words, unreachable
 
 _logger = logging.getLogger(__name__)
 
@@ -1396,6 +1396,7 @@ class PanMailMailbox(models.Model):
     rows_owner = fields.Text(compute='_compute_rows_owner')
     rows_access = fields.Text(compute='_compute_rows_access')
     rows_sync = fields.Text(compute='_compute_rows_sync')
+    rows_sync_level = fields.Text(compute='_compute_rows_sync_level')
 
     @api.depends('owner_user_id', 'is_notification_mailbox', 'alias_id', 'sync_enabled',
                  'active', 'email')
@@ -1491,7 +1492,10 @@ class PanMailMailbox(models.Model):
             fix = []
             words = record._access_words()
             if words:
-                fix.append({'key': 'reason', 'label': words, 'tone': 'danger',
+                # Red only for what is broken, which is what the count says;
+                # a warning (a user mailbox on a shared one) is said muted.
+                tone = 'danger' if record.access_message_level == 'error' else 'muted'
+                fix.append({'key': 'reason', 'label': words, 'tone': tone,
                             'chevron': False})
                 if record.admin_console_url:
                     fix.append(record._action_row('admin_center', _('Open Admin Center')))
@@ -1536,6 +1540,19 @@ class PanMailMailbox(models.Model):
                 record._action_row('run_now', _('Run Now')),
             ]})
             record.rows_sync = json.dumps({'groups': groups})
+
+    @api.depends_context('uid')
+    @api.depends('owner_user_id', 'sync_level_editable')
+    def _compute_rows_sync_level(self):
+        """The Sync Level level, above the slider: who sets it, while the
+        reader may not (the owner does, on My Preferences, §9.19). A fact,
+        not a sentence: the slider below it is read-only for that reason."""
+        for record in self:
+            groups = []
+            if not record.sync_level_editable and record.owner_user_id:
+                groups.append({'rows': [record._row(
+                    'set_by', _('Set By'), record.owner_user_id.name, chevron=False)]})
+            record.rows_sync_level = json.dumps({'groups': groups})
 
     def action_open_row(self, key):
         """What a row of the mailbox page or one of its levels opens
@@ -1852,7 +1869,9 @@ class PanMailMailbox(models.Model):
             _logger.warning('[Incoming Mail] Run Now on %s failed: %s', self.email, error)
             sentence = self._run_failed_sentence(error)
             run._finish(error=error)
-            self._record_sync_failure(sentence)
+            # What the provider said, not the sentence: the sentence is in
+            # the reader's language, and the row's words are read off this.
+            self._record_sync_failure(error_text(error))
             self.env['pan.mail.error']._record('incoming.mailbox_failed', error, mailbox=self)
             return {
                 'type': 'ir.actions.client',
@@ -2205,13 +2224,15 @@ class PanMailMailbox(models.Model):
     @api.constrains('email')
     def _check_email_format(self):
         """An address a mail server would take: a local part of at most 64
-        characters (RFC 5321) and a domain that is a host name."""
-        email_pattern = r'^[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+        characters (RFC 5321) and a domain that is a host name, an
+        internationalised one (`bücher.de`) judged in its ASCII form."""
+        local_pattern = r'^[a-zA-Z0-9._%+-]{1,64}$'
         for record in self:
             if not record.email:
                 continue
-            domain = record.email.rsplit('@', 1)[-1].lower()
-            if len(record.email) > 254 or not re.match(email_pattern, record.email) \
+            local, _at, domain = record.email.rpartition('@')
+            domain = ascii_host(domain)
+            if len(record.email) > 254 or not _at or not re.match(local_pattern, local) \
                     or len(domain) > MAX_DOMAIN_LENGTH or not HOST_RE.match(domain):
                 raise ValidationError(_('Invalid email address format: %s') % record.email)
 
@@ -2225,10 +2246,13 @@ class PanMailMailbox(models.Model):
         """
         for record in self:
             if record.email:
+                # `=ilike` reads `_` and `%` as wildcards: a_b@ would find
+                # axb@. Narrow in SQL, then compare the whole address.
+                wanted = record.email.strip().lower()
                 existing = self.with_context(active_test=False).search([
                     ('email', '=ilike', record.email),
                     ('id', '!=', record.id)
-                ], limit=1)
+                ]).filtered(lambda other: (other.email or '').strip().lower() == wanted)
                 if existing:
                     raise ValidationError(_('This email address is already registered!'))
 

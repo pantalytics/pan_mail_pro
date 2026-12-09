@@ -103,6 +103,30 @@ class TestMailboxTypeIsDerived(MailProTestCase):
 
 
 @tagged('post_install', '-at_install', 'pan_mail_pro')
+class TestClaimComparesTheWholeAddress(MailProTestCase):
+    """The connect flow's mailbox lookup: an `_` in the address is a
+    letter, not a wildcard that finds somebody else's mailbox."""
+
+    def test_an_underscore_is_not_a_wildcard(self):
+        from types import SimpleNamespace
+        from odoo.addons.pan_mail_pro.controllers.main import MailProOAuthController
+        user = self._silent('res.users').create({
+            'name': 'Ann', 'login': 'a_b@gate-fixture.test', 'email': 'a_b@gate-fixture.test',
+        })
+        self.connect(user, email='a_b@gate-fixture.test')
+        other = self.env['pan.mail.mailbox'].create({
+            'email': 'axb@gate-fixture.test', 'provider': 'outlook'})
+        with patch('odoo.addons.pan_mail_pro.controllers.main.request',
+                   SimpleNamespace(env=self.env)):
+            MailProOAuthController()._claim_personal_mailbox(
+                user, 'outlook', 'A_B@gate-fixture.test')
+        mine = self.env['pan.mail.mailbox'].search(
+            [('owner_user_id', '=', user.id), ('id', '!=', other.id)])
+        self.assertEqual(mine.email.lower(), 'a_b@gate-fixture.test')
+        self.assertFalse(other.owner_user_id, 'the other mailbox is left alone')
+
+
+@tagged('post_install', '-at_install', 'pan_mail_pro')
 class TestAnAliasIsTheOwnersOwn(MailProTestCase):
     """#506, Qubic CNC: Fabio signs in as fabio@qubiccnc.com and his mailbox
     is fabio@qubiccnc.nl, a second domain of the same Exchange mailbox. The

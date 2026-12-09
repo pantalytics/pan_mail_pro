@@ -26,7 +26,7 @@ from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .ir_http import warn_if_schema_behind
 from .pan_mail_mailbox import idle_write_due
-from .pan_mail_sync_run import RUN_CTX
+from .pan_mail_sync_run import RUN_CTX, error_text
 
 _logger = logging.getLogger(__name__)
 
@@ -290,7 +290,7 @@ class PanMailFetcher(models.AbstractModel):
                 # error write below won't hit "current transaction is aborted".
                 _logger.exception(f"[Incoming Mail] Error processing mailbox {mailbox.email}")
                 run._finish(error=e)
-                mailbox._record_sync_failure(str(e))
+                mailbox._record_sync_failure(error_text(e))
                 self.env['pan.mail.error']._record(
                     'incoming.mailbox_failed', e, mailbox=mailbox)
 

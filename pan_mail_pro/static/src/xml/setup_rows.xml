@@ -58,6 +58,8 @@
                             </t>
                         </t>
                     </div>
+                    <div t-if="group.footer and group === this.footerGroup"
+                         class="o_mailpro_rows_footer text-muted small" t-esc="group.footer"/>
                 </t>
             </t>
         </div>

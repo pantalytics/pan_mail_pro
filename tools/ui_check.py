@@ -311,7 +311,7 @@ class Checks:
         page = self.page
         self.click_row(row)
         try:
-            page.wait_for_selector('.o_field_widget[name=connected_by_name]', timeout=30000)
+            page.wait_for_selector(self.ACCOUNT_PAGE_ROW, timeout=30000)
         except Exception:
             self.fail('the connected account row does not open the account page: '
                       + (self.dialog_in_the_way() or page.url))
@@ -320,16 +320,33 @@ class Checks:
         self.shot('settings-account.png')
         form = page.query_selector('.o_form_view')
         text = form.inner_text()
-        for wanted in ('Connected by', 'seed@pantalytics.test', 'Valid Until'):
+        for wanted in ('Connected By', 'seed@pantalytics.test', 'Valid Until'):
             if wanted not in text:
                 self.fail(f'the account page does not show "{wanted}"')
-        for wanted in ('Usage and billing', 'Disconnect'):
-            if not any(b.is_visible() and b.inner_text().strip() == wanted
-                       for b in form.query_selector_all('button')):
-                self.fail(f'the account page offers no "{wanted}"')
+        # Rows, not buttons: the actions in the link colour, Disconnect red
+        # and alone in the last card.
+        if [b for b in form.query_selector_all('.o_form_sheet button:not(.o_mailpro_row)')
+                if b.is_visible()] or form.query_selector('.o_statusbar_buttons button'):
+            self.fail('the account page still carries a button outside its rows')
+        actions = self.account_actions(form)
+        if 'Usage and Billing' not in actions:
+            self.fail(f'the account page offers {actions}, no "Usage and Billing"')
+        groups = form.query_selector_all('.o_mailpro_rows_group')
+        last = groups[-1].query_selector_all('.o_mailpro_row') if groups else []
+        if len(last) != 1 or last[0].get_attribute('data-key') != 'disconnect' \
+                or 'text-danger' not in (last[0].get_attribute('class') or ''):
+            self.fail('Disconnect is not a red row alone in the last card of the account page')
         if form.query_selector('.o_form_editable'):
             self.fail('the account page opened editable')
         self.error_free('the Pantalytics account page')
+
+    ACCOUNT_PAGE_ROW = '.o_mailpro_license .o_mailpro_row[data-key=connected_by]'
+
+    @staticmethod
+    def account_actions(form):
+        """The labels of the account page's action rows, as shown."""
+        return [r.inner_text().strip() for r in form.query_selector_all(
+            '.o_mailpro_row.o_mailpro_row_action') if r.is_visible()]
 
     def improve_toggle(self, block):
         """The Help improve Mail Pro switch, or None while it is not on the page."""
@@ -446,7 +463,7 @@ class Checks:
         """Over the month's included mails with no card on the workspace:
         the account row is a red count and nothing more, every other
         row stays, and the row opens the account page whose one primary
-        button is Add a card. The signature is the test file's
+        button is Add a Card. The signature is the test file's
         (test_mail_limit.py)."""
         page = self.page
         link = self.call('pan.mail.license', 'search', [])
@@ -464,18 +481,14 @@ class Checks:
                 self.fail(f'the account row over the mail limit reads {card[0]}')
             self.rows_only_report(rows, 'over the mail limit')
             self.click_row(rows[0])
-            page.wait_for_selector('.o_field_widget[name=connected_by_name]', timeout=30000)
+            page.wait_for_selector(self.ACCOUNT_PAGE_ROW, timeout=30000)
             page.wait_for_timeout(800)
             self.shot('settings-mail-limit-account.png')
             form = page.query_selector('.o_form_view')
-            primary = [b.inner_text().strip() for b in form.query_selector_all('button.btn-primary')
-                       if b.is_visible()]
-            if primary != ['Add a card']:
-                self.fail(f'the account page over the mail limit offers {primary} as its '
-                          f'primary action, expected only "Add a card"')
-            if not any(b.is_visible() and b.inner_text().strip() == 'Check again'
-                       for b in form.query_selector_all('button')):
-                self.fail('the account page over the mail limit offers no Check again')
+            actions = self.account_actions(form)
+            if actions != ['Add a Card', 'Check Again']:
+                self.fail(f'the account page over the mail limit offers {actions}, '
+                          f'expected Add a Card, then Check Again')
             self.error_free('Settings over the month\'s mails')
         finally:
             self.call('pan.mail.license', 'write', link,

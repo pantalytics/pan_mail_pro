@@ -54,6 +54,34 @@ def unreachable(error):
     return False
 
 
+def error_text(error):
+    """What a failure says, to store: its first line, and the first line of
+    every exception under it with that exception's type.
+
+    The kind of failure (`failure_words`) is read off this later, so it
+    has to keep the words `unreachable` reads off the chain: a client
+    raises its own UserError, in the reader's language, from inside the
+    except that caught the network error, and only the cause says so in
+    the words of `requests` and `ssl`. Never a sentence translated for
+    the screen: in Dutch that read every unreachable provider as one that
+    refused (#3, improve2).
+    """
+    parts, seen, first = [], set(), True
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        text = str(error).strip()
+        line = text.splitlines()[0][:200] if text else ''
+        if first:
+            parts.append(line or type(error).__name__)
+        else:
+            parts.append('%s: %s' % (type(error).__name__, line) if line
+                         else type(error).__name__)
+        first = False
+        error = error.__cause__ or error.__context__
+    head, causes = parts[0], parts[1:]
+    return '%s (%s)' % (head, '; '.join(causes)) if causes else head
+
+
 def failure_words(message):
     """A run's failure in one to three words, for a red row: whether the
     provider could not be reached or answered no. The sentence it said is
@@ -128,8 +156,9 @@ class PanMailSyncRun(models.Model):
                 'state': 'failed' if error else 'done',
             }
             if error:
-                vals['message'] = str(error).splitlines()[0][:256] if str(error) else \
-                    type(error).__name__
+                # Raw, never translated: `failure_words` reads it later.
+                vals['message'] = error_text(error)[:256] if not isinstance(error, str) \
+                    else (error.splitlines()[0][:256] if error.strip() else error)
             run.write(vals)
 
     @api.autovacuum

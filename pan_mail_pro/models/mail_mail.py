@@ -154,7 +154,7 @@ class MailMail(models.Model):
         ))
 
     def _is_awaiting_notification_mailbox(self, on_copy=False):
-        """Is this an internal notification that Mail Pro cannot route *yet*?
+        """Is this mail for the notification mailbox, which cannot send it *yet*?
 
         Onboarding has an unavoidable window: the first mailbox exists (so
         routing is on and SMTP is off) but notifications@ is not connected yet.
@@ -162,12 +162,20 @@ class MailMail(models.Model):
         them there is the worst of the options — the admin sees nothing, and the
         mail is gone even after they finish the setup — so these are left queued
         instead and go out on the next mail-queue run.
+
+        Two kinds of mail take that route (`_resolve_route`): system email,
+        and mail with no internal user behind it (an auto-reply, a mail the
+        database writes as OdooBot). The second waits too: it is nobody's to
+        send but the notification mailbox's, and failing it for good meant it
+        never went out once one was ticked.
         """
         self.ensure_one()
         # Mirrors the order in `_resolve_route`: a mail somebody chose a sender
         # for does not take the notification route, so it is not waiting on the
         # notification mailbox either. It fails, or goes out, on its own merits.
-        if self.x_send_from_mailbox_id or not self._is_system_notification():
+        if self.x_send_from_mailbox_id:
+            return False
+        if not self._is_system_notification() and self._author_user():
             return False
         try:
             self._notification_route(on_copy=on_copy)
@@ -188,8 +196,8 @@ class MailMail(models.Model):
         - A database with no mailboxes at all has not opted in yet, so Odoo's
           own mail handling stays in charge. That is what keeps demo, QA and a
           fresh install working before anyone has been to Azure.
-        - Internal notifications during the setup window are left queued. See
-          `_is_awaiting_notification_mailbox`.
+        - Mail for the notification mailbox during the setup window is left
+          queued. See `_is_awaiting_notification_mailbox`.
         - A neutralized database routes every mail as it would here, then
           hands it to Odoo's own SMTP path, so the host's staging catcher
           shows it with the From it would have had. See `_send_on_staging`.
@@ -274,16 +282,21 @@ class MailMail(models.Model):
                 post_send_callback=post_send_callback,
             )
 
+        mails = mails._one_mail_for_the_addressees()._one_send_per_recipient()
+
+        # After the split, not before: a notification to a colleague and a
+        # customer is one send per recipient by now, and the administrator's
+        # mailbox standing in (#509) sends the colleague's while the
+        # customer's waits. Asked before the split, the one outside address
+        # held the whole mail.
         awaiting = mails.filtered(lambda m: m._is_awaiting_notification_mailbox())
         if awaiting:
             _logger.warning(
-                f"[Outgoing Mail] Holding {len(awaiting)} internal notification(s) in the "
-                f"queue — no usable notification mailbox configured yet"
+                f"[Outgoing Mail] Holding {len(awaiting)} mail(s) in the "
+                f"queue — no usable notification mailbox for them yet"
             )
             awaiting.write({'failure_reason': NOTIFICATION_PENDING_REASON})
             mails -= awaiting
-
-        mails = mails._one_mail_for_the_addressees()._one_send_per_recipient()
 
         # What the sends of one batch may share. A message split into one
         # send per follower is still one message: its reply context is built
@@ -1390,6 +1403,24 @@ class MailMail(models.Model):
         ], order='id').filtered(
             lambda mailbox: mailbox.owner_user_id.has_group('base.group_system'))
         return candidates[:1]
+
+    @api.model
+    def _waiting_for_notification_mailbox_count(self):
+        """How many mails wait, or failed, for want of a notification mailbox.
+
+        Held ones carry `NOTIFICATION_PENDING_REASON` (`send`). A mail that
+        failed on the notification route before 19.0.50.0.0 held it for good
+        and still waits for a person: counted when that route would hold it
+        today. Read by the Email Provider level's Notification Mailbox row
+        while an administrator's mailbox stands in (#509).
+        """
+        Mail = self.sudo()
+        held = Mail.search_count([('state', '=', 'outgoing'),
+                                  ('failure_reason', '=', NOTIFICATION_PENDING_REASON)])
+        failed = Mail.search([('state', '=', 'exception'),
+                              ('failure_type', '=', FAILURE_TYPES['outgoing.no_route']),
+                              ('x_send_from_mailbox_id', '=', False)], limit=100)
+        return held + len(failed.filtered(lambda mail: mail._is_awaiting_notification_mailbox()))
 
     def _author_user(self):
         """The Odoo user who wrote this mail, if there is one.

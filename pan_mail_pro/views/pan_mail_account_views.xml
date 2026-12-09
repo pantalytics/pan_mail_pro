@@ -22,10 +22,6 @@
         <field name="model">pan.mail.account</field>
         <field name="arch" type="xml">
             <form string="Email account">
-                <header>
-                    <button name="action_test_connection" type="object"
-                            string="Test connection" class="btn-primary" icon="fa-plug"/>
-                </header>
                 <sheet>
                     <group>
                         <group>
@@ -109,6 +105,9 @@
                             </group>
                         </page>
                     </notebook>
+                    <!-- Test Connection: a row in the link colour, not a
+                         header button. Saves the form first, as the button did. -->
+                    <field name="action_rows" widget="mailpro_rows" nolabel="1" readonly="1"/>
                 </sheet>
             </form>
         </field>

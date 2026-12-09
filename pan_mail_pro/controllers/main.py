@@ -602,8 +602,13 @@ class MailProOAuthController(http.Controller):
         Mailbox = request.env['pan.mail.mailbox'].sudo()
         # Archived rows included: the address is unique across them, so an
         # archived mailbox would make the create below fail on its constraint.
+        # Compared whole, lower case, as `_claim_alias_mailbox` does: `=ilike`
+        # reads an `_` in the address as a wildcard, and a_b@ would claim
+        # (or stop at) axb@.
+        wanted = email.strip().lower()
         existing = Mailbox.with_context(active_test=False).search(
-            [('email', '=ilike', email)], limit=1)
+            [('email', 'ilike', wanted)]).filtered(
+            lambda m: (m.email or '').strip().lower() == wanted)[:1]
         if not existing and self._claim_alias_mailbox(user, provider, email):
             return
         if not existing:

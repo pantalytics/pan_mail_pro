@@ -138,9 +138,22 @@ class PanMailSetup(models.AbstractModel):
         purpose: the verified answer below can only be known after a probe
         and a send, and a phase that waited for those would stop every
         existing database's sync at the upgrade until both had happened.
+        An administrator's own mailbox standing in (#509) is usable here:
+        it sends the system email. What it may not send waits, and that is
+        `fallback_holds_mail`'s red count, not a phase that stops the sync.
         """
         mailbox = self.env['mail.mail']._notification_mailbox()
         return bool(mailbox) and mailbox._has_working_credentials()
+
+    @api.model
+    def fallback_holds_mail(self):
+        """No mailbox ticked, an administrator's sends meanwhile (#509), and
+        mail waits (or failed) that only a ticked one may send: the count on
+        the Email Provider level's Notification Mailbox row."""
+        Mail = self.env['mail.mail']
+        if Mail._flagged_notification_mailbox() or not Mail._admin_notification_mailbox():
+            return 0
+        return Mail._waiting_for_notification_mailbox_count()
 
     @api.model
     def notification_mailbox_verified(self):
@@ -377,12 +390,16 @@ class PanMailSetup(models.AbstractModel):
         notification mailbox, amber while a personal mailbox carries the
         system email (#387) -- an administrator's own while none is ticked
         (#509) -- green once the owner's sign-in was seen to read and send
-        from a shared one."""
+        from a shared one. Red too while the administrator's stands in and
+        mail waits that it may not send (`fallback_holds_mail`): the step
+        is not done for the mail that needs it."""
         access, _sentence = self.notification_mailbox_verified()
         if access == 'broken':
             return 'warn'
         if not self.notification_mailbox_usable():
             return 'todo'
+        if self.fallback_holds_mail():
+            return 'warn'
         mailbox = self.env['mail.mail']._notification_mailbox()
         if not mailbox.is_notification_mailbox or mailbox.provider_type == 'personal':
             return 'attention'

@@ -11,6 +11,8 @@ The field lives on `res.users`, reads and writes the mailbox's own
 `sync_level`, and is aimable at any user id over RPC — which is what
 `_check_mailbox_is_mine` is for.
 """
+import json
+
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
 
@@ -109,6 +111,15 @@ class TestManagerCannotSetSyncLevel(MailProTestCase):
         with self.assertRaises(AccessError):
             mailbox.write({'sync_level': 'everyone'})
         self.assertEqual(self.personal_mailbox.sync_level, 'replies')
+
+    def test_a_read_only_slider_says_who_sets_it(self):
+        """A row, not a sentence: Set By, the owner's name, no chevron."""
+        groups = json.loads(self.personal_mailbox.with_user(self.manager).rows_sync_level)['groups']
+        row, = [row for group in groups for row in group['rows']]
+        self.assertEqual((row['key'], row['label'], row['value'], row['chevron']),
+                         ('set_by', 'Set By', self.salesperson.name, False))
+        own = json.loads(self.manager_mailbox.with_user(self.manager).rows_sync_level)
+        self.assertEqual(own['groups'], [], 'the owner moves it: nothing to say')
 
     def test_the_owner_sets_their_own(self):
         mailbox = self.manager_mailbox.with_user(self.manager)

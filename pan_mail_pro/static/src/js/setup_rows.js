@@ -29,8 +29,12 @@
  *   called for those rows.
  * A row that opens nothing is a plain `div`, not a button. A group with
  * `section: "advanced"` is folded under Advanced, open by itself with the
- * summed count on its title when a row in it waits. `line` and `footer` are
- * ignored: the rows say what is wrong with the count alone.
+ * summed count on its title when a row in it waits. `line` is ignored: the
+ * rows say what is wrong with the count alone. `footer` is the one sentence
+ * a screen may carry when its owner asked for it (the Email Provider level
+ * while an administrator's mailbox sends the notifications, #509): muted,
+ * small, under its card, and only the first group's that has one.
+ * `tone: "muted"` greys a row's label: a warning, not something broken.
  */
 
 import { Component, markup } from "@odoo/owl";
@@ -71,6 +75,10 @@ export class MailProRows extends Component {
         return raw ? JSON.parse(raw).groups || [] : [];
     }
 
+    get footerGroup() {
+        return this.groups.find((group) => group.footer) || null;
+    }
+
     get controlFields() {
         const names = [];
         for (const group of this.groups) {
@@ -96,7 +104,7 @@ export class MailProRows extends Component {
             return;
         }
         const changed = Object.keys(values).some((name) => name in seen && seen[name] !== values[name]);
-        if (changed && record.isDirty) {
+        if (changed && (await record.isDirty())) {
             await record.save();
         }
     }
@@ -111,7 +119,7 @@ export class MailProRows extends Component {
     rowClass(row) {
         return {
             "list-group-item-action": this.opens(row),
-            "text-muted": row.disabled,
+            "text-muted": row.disabled || row.tone === "muted",
             o_mailpro_row_static: !this.opens(row),
             "o_mailpro_row_destructive text-danger": row.destructive,
             o_mailpro_row_action: row.action,
@@ -179,11 +187,16 @@ export class MailProRows extends Component {
 
     async execute(row) {
         const record = this.props.record;
-        // A settings page is not saved for a click; a level is, if it changed.
-        const ids = record.resModel === "res.config.settings" ? [] : [record.resId];
-        if (ids.length && record.isDirty && !(await record.save())) {
+        // A settings page is not saved for a click; a level is, if it changed
+        // or was never saved (an account form's Test Connection).
+        // `isDirty()` is a method on 17 to 20, and it flushes the field
+        // being typed in first.
+        const settings = record.resModel === "res.config.settings";
+        if (!settings && (!record.resId || (await record.isDirty()))
+                && !(await record.save())) {
             return;
         }
+        const ids = settings ? [] : [record.resId];
         const action = await this.orm.call(record.resModel, "action_open_row", [ids, row.key]);
         // A button's action is cleaned by the server (`clean_action`) and its
         // help made markup by the action service; an orm call's is neither,

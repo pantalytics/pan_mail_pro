@@ -172,6 +172,19 @@ class TestSetupRowsFirstSetUp(TransactionCase):
         self.assertEqual(action['context']['default_email'], 'ivy@acme.test')
         self.assertEqual(action['context']['default_user_id'], user.id)
 
+    def test_my_mailbox_on_imap_opens_the_account_i_already_have(self):
+        """A second account form would be refused at Save (one account per
+        provider): the reader's own opens instead."""
+        provider = self.env['pan.mail.provider'].create({'provider': 'imap'})
+        admin = self.env.ref('base.user_admin')
+        mine = self.env['pan.mail.account'].sudo().create({
+            'email': 'admin@acme.test', 'provider': 'imap', 'user_id': admin.id,
+            'imap_host': 'imap.acme.test', 'smtp_host': 'smtp.acme.test',
+            'password': 'secret'})
+        action = provider.with_user(admin).action_open_row('my_mailbox')
+        self.assertEqual((action['res_model'], action['view_mode'], action.get('res_id')),
+                         ('pan.mail.account', 'form', mine.id))
+
     def test_google_sign_in_names_what_is_missing(self):
         """Nothing on the Google level is marked required, so a fresh level
         is not red; Sign In says which value is missing instead."""
@@ -341,8 +354,37 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
         self.assertEqual((action['res_model'], action['view_mode']), ('pan.mail.mailbox', 'form'))
         self.assertFalse(action.get('res_id'), 'nothing ticked: a new one')
         self.assertTrue(action['context']['default_is_notification_mailbox'])
-        self.assertIs(action['context']['default_owner_user_id'], False,
-                      'no owner: the new mailbox is shared')
+        self.assertEqual(action['context']['default_owner_user_id'], self.env.uid,
+                         'a notification mailbox needs an owner to send with')
+
+    def test_the_new_notification_mailbox_saves_as_it_opens(self):
+        """Set Up's defaults are a mailbox that saves: an owner, which
+        `_check_owner_required` wants of a notification mailbox."""
+        self.env.cr.execute('UPDATE pan_mail_mailbox SET is_notification_mailbox = false '
+                            'WHERE id = %s', [self.notification_mailbox.id])
+        self.notification_mailbox.invalidate_recordset()
+        provider = self.provider.with_user(self.notif_owner)
+        self.notif_owner.sudo().write({
+            groups_field(self.env): [(4, self.env.ref('base.group_system').id)]})
+        action = provider.action_open_row('notification')
+        Mailbox = self.env['pan.mail.mailbox'].with_user(self.notif_owner).with_context(
+            **action['context'])
+        with patch.object(type(Mailbox), '_verify_access', return_value=None):
+            mailbox = Mailbox.create({'email': 'alerts@gate-fixture.test'})
+        self.assertTrue(mailbox.is_notification_mailbox)
+        self.assertEqual(mailbox.owner_user_id, self.notif_owner)
+
+    def test_sign_in_again_with_a_value_gone_opens_the_level_that_names_it(self):
+        """An own Azure app or Google client whose value went missing: the
+        level that asks for it, not a sign-in the provider would refuse."""
+        self.provider.write({'registration': 'own', 'client_id': 'app', 'tenant_id': False})
+        self.provider.invalidate_recordset()
+        self.assertEqual(self.provider.status, 'not_configured')
+        with patch.object(type(self.provider), 'action_connect_myself',
+                          side_effect=AssertionError('no sign-in round')):
+            action = self.provider.action_open_row('sign_in')
+        self.assertEqual(action['views'][0][0],
+                         self.env.ref('pan_mail_pro.view_pan_mail_provider_azure_form').id)
 
     def test_a_link_without_a_key_is_not_connected_anywhere(self):
         """One definition of connected (`_pantalytics_connected`): the
@@ -419,3 +461,56 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
         groups = self._groups()
         self.assertEqual(len(groups), 2)
         self.assertEqual(_by_key(groups[0]['rows'])['my_mailbox']['value'], 'Set Up')
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestAccountPagesAreRows(TransactionCase):
+    """The Pantalytics account page and the IMAP account form: rows, no
+    buttons. Actions in the link colour, Disconnect red and alone at the
+    end behind a confirm, each row calling the method its button did."""
+
+    def test_the_pantalytics_account_page_is_rows(self):
+        arch = self.env.ref('pan_mail_pro.view_pan_mail_license_form').arch
+        self.assertNotIn('<button', arch)
+        self.assertNotIn('<header', arch)
+        self.env['pan.mail.license'].sudo().search([]).unlink()
+        link = self.env['pan.mail.license'].sudo().create(
+            {'status': 'active', 'key_encrypted': 'stored-key', 'plan': 'Pro',
+             'connected_account': 'boss@acme.test'})
+        groups = json.loads(link.rows)['groups']
+        facts = _by_key(groups[0]['rows'])
+        self.assertEqual(facts['connected_by']['value'], 'boss@acme.test')
+        self.assertEqual(facts['plan']['value'], 'Pro')
+        self.assertEqual(facts['status']['value'], 'Active')
+        self.assertTrue(all(row['chevron'] is False for row in facts.values()))
+        dashboard = groups[-2]['rows'][0]
+        self.assertEqual((dashboard['key'], dashboard['label'], dashboard['action']),
+                         ('dashboard', 'Usage and Billing', True))
+        disconnect, = groups[-1]['rows']
+        self.assertEqual(disconnect['key'], 'disconnect')
+        self.assertTrue(disconnect['destructive'])
+        self.assertTrue(disconnect['confirm'])
+        link.status = 'canceled'
+        link.invalidate_recordset(['rows'])
+        self.assertEqual(json.loads(link.rows)['groups'][-2]['rows'][0]['label'], 'Choose a Plan')
+        License = type(link)
+        with patch.object(License, 'dashboard_url', return_value='https://x.test/d'):
+            self.assertEqual(link.action_open_row('dashboard')['url'], 'https://x.test/d')
+        with patch.object(License, 'action_check_approval', return_value=False) as check:
+            link.action_open_row('check_again')
+        check.assert_called_once()
+        self.assertEqual(link.action_open_row('disconnect')['res_model'], 'res.config.settings')
+        self.assertEqual(link.status, 'not_connected')
+
+    def test_the_imap_account_form_tests_from_a_row(self):
+        arch = self.env.ref('pan_mail_pro.view_pan_mail_account_form').arch
+        self.assertNotIn('<button', arch)
+        account = self.env['pan.mail.account'].sudo().create({
+            'email': 'imap-row@acme.test', 'provider': 'imap',
+            'imap_host': 'imap.acme.test', 'smtp_host': 'smtp.acme.test', 'password': 's'})
+        row, = json.loads(account.action_rows)['groups'][0]['rows']
+        self.assertEqual((row['key'], row['label'], row['action']),
+                         ('test_connection', 'Test Connection', True))
+        with patch.object(type(account), 'action_test_connection',
+                          return_value={'tested': True}):
+            self.assertEqual(account.action_open_row('test_connection'), {'tested': True})

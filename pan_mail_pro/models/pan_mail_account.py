@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import json
 import logging
 
 from odoo import fields, models, api, _
@@ -265,6 +266,25 @@ class PanMailAccount(models.Model):
         'A user can only have one account per provider.',
     )
 
+
+    # The account form's one action, as a row (`mailpro_rows`): Test
+    # Connection in the link colour, under the fields. No header button.
+    action_rows = fields.Text(compute='_compute_action_rows')
+
+    @api.depends_context('lang')
+    def _compute_action_rows(self):
+        rows = json.dumps({'groups': [{'rows': [{
+            'key': 'test_connection', 'label': _('Test Connection'), 'action': True,
+            'chevron': False}]}]})
+        for account in self:
+            account.action_rows = rows
+
+    def action_open_row(self, key):
+        """What a row of the account form does: the method its button called."""
+        self.ensure_one()
+        if key == 'test_connection':
+            return self.action_test_connection()
+        return False
 
     def action_test_connection(self):
         """Verify these credentials against the provider, from the account form."""

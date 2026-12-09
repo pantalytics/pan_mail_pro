@@ -710,6 +710,10 @@ class PanMailProvider(models.Model):
             notification_row['count'] = 1
         elif ticked:
             notification_row['value'] = ticked.email
+        elif notification and self.env['pan.mail.setup'].fallback_holds_mail():
+            # The administrator's mailbox stands in, and mail waits that it
+            # may not send: red, here and summed onto Settings' row.
+            notification_row['count'] = 1
         else:
             notification_row['todo'] = True
         notifications = {'rows': [notification_row]}
@@ -756,6 +760,10 @@ class PanMailProvider(models.Model):
         if key == 'sign_in':
             if not self.uses_oauth:
                 return self._open_imap_account()
+            if self.status == 'not_configured' and not self.uses_pantalytics_app():
+                # A value of the registration is gone: the level that names
+                # it, rather than a sign-in the provider would refuse.
+                return self._open_registration_level()
             return self.action_connect_myself()
         if key == 'signed_in':
             if self.provider == 'outlook' and self.registration == 'own':
@@ -773,14 +781,17 @@ class PanMailProvider(models.Model):
             notification = self.env['mail.mail']._notification_mailbox()
             if notification.is_notification_mailbox:
                 return self._open_mailbox(notification)
-            # None ticked: a new shared mailbox, ticked already. No owner
-            # is what makes it shared.
+            # None ticked: a new mailbox, ticked already. A notification
+            # mailbox needs an owner whose sign-in sends with it
+            # (`_check_owner_required`): the person setting it up, which
+            # they can change before saving. It is shared all the same,
+            # since it is not an address they signed in with.
             action = self.env['ir.actions.act_window']._for_xml_id(
                 'pan_mail_pro.action_pan_mail_mailbox')
             action.update({'view_mode': 'form', 'views': [(False, 'form')],
                            'context': {'pan_mail_verify_on_save': True,
                                        'default_is_notification_mailbox': True,
-                                       'default_owner_user_id': False}})
+                                       'default_owner_user_id': self.env.uid}})
             return action
         if key == 'disconnect':
             return self.action_disconnect_myself()
@@ -818,6 +829,14 @@ class PanMailProvider(models.Model):
         action = self.env['ir.actions.act_window']._for_xml_id(
             'pan_mail_pro.action_pan_mail_account')
         action['context'] = {'default_provider': 'imap'}
+        own = self._imap_accounts().filtered(lambda a: a.user_id == self.env.user)[:1] \
+            if mine else None
+        if own:
+            # Already there: their account, not a second one the one-per-
+            # provider rule would refuse at Save.
+            action.update({'res_id': own.id, 'view_mode': 'form',
+                           'views': [(False, 'form')]})
+            return action
         if mine:
             action['context'].update(default_email=self.env.user.email or False,
                                      default_user_id=self.env.uid)

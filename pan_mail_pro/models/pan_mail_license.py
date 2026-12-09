@@ -113,6 +113,7 @@ import requests
 
 from odoo import _, api, fields, models, release
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tools import format_date, format_datetime
 from odoo.http import request
 
 from . import encryption_utils
@@ -409,6 +410,79 @@ class PanMailLicense(models.Model):
             link.check_again = bool(
                 link.sudo().key_encrypted and link.status in ENTITLED_STATUSES
                 and (not link.is_entitled() or paused))
+
+    # The account page as rows (`mailpro_rows`): what Pantalytics last said
+    # and who connected, the actions in the link colour, Disconnect red and
+    # alone in the last card. A click is `action_open_row(key)`.
+    rows = fields.Text(compute='_compute_rows')
+
+    @api.depends_context('uid', 'lang', 'tz')
+    def _compute_rows(self):
+        statuses = dict(self._fields['status']._description_selection(self.env))
+        for link in self:
+            when = link._when
+            facts = [
+                {'key': 'status', 'label': _('Status'),
+                 'value': statuses.get(link.status, ''), 'chevron': False},
+                {'key': 'plan', 'label': _('Plan'), 'value': link.plan or '',
+                 'chevron': False},
+                {'key': 'valid_until', 'label': _('Valid Until'),
+                 'value': when(link.valid_until, date_only=True), 'chevron': False},
+                {'key': 'connected_by', 'label': _('Connected By'),
+                 'value': link.connected_by_name or '', 'chevron': False},
+                {'key': 'connected_on', 'label': _('Connected On'),
+                 'value': when(link.connected_on), 'chevron': False},
+                {'key': 'last_check', 'label': _('Last Check'),
+                 'value': when(link.last_check), 'chevron': False},
+            ]
+            if link.message:
+                facts.append({'key': 'message', 'label': _('From Pantalytics'),
+                              'value': link.message, 'chevron': False})
+            groups = [{'rows': facts}]
+            if link.last_error:
+                groups.insert(0, {'rows': [{'key': 'last_error', 'label': link.last_error,
+                                            'tone': 'danger', 'chevron': False}]})
+            # Usage and the invoice live at Pantalytics: a row out, named for
+            # what is wrong when something is (no plan, the month's mails
+            # used without a card), not a copy of the numbers.
+            if link.status == 'canceled':
+                dashboard = _('Choose a Plan')
+            elif link.mail_paused:
+                dashboard = _('Add a Card')
+            else:
+                dashboard = _('Usage and Billing')
+            actions = [{'key': 'dashboard', 'label': dashboard, 'action': True,
+                        'chevron': False}]
+            if link.check_again:
+                actions.append({'key': 'check_again', 'label': _('Check Again'),
+                                'action': True, 'chevron': False})
+            groups.append({'rows': actions})
+            groups.append({'rows': [{
+                'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
+                'chevron': False,
+                'confirm': _('This Odoo instance forgets its Pantalytics key. You can '
+                             'connect again at any time.')}]})
+            link.rows = json.dumps({'groups': groups})
+
+    def _when(self, value, date_only=False):
+        """A moment as the reader's language and time zone write it."""
+        if not value:
+            return ''
+        if date_only:
+            return format_date(self.env, fields.Datetime.context_timestamp(self, value).date())
+        return format_datetime(self.env, value, dt_format='medium')
+
+    def action_open_row(self, key):
+        """What a row of the account page does: the same three methods its
+        buttons called."""
+        self.ensure_one()
+        if key == 'dashboard':
+            return self.action_open_dashboard()
+        if key == 'check_again':
+            return self.action_check_approval()
+        if key == 'disconnect':
+            return self.action_disconnect()
+        return False
 
     @api.depends('status')
     def _compute_display_name(self):
