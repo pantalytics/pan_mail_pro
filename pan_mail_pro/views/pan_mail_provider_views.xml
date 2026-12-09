@@ -115,11 +115,6 @@
                            class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_sign_in">
                             <span class="o_mailpro_row_label flex-grow-1">Sign In with Microsoft</span>
                         </a>
-                        <a name="action_switch_to_pantalytics" type="object" role="button" data-key="switch"
-                           invisible="registration_fix != 'switch'"
-                           class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_switch">
-                            <span class="o_mailpro_row_label flex-grow-1">Use Mail Pro's Microsoft App</span>
-                        </a>
                     </div>
                     <div class="list-group o_mailpro_rows o_mailpro_google o_mailpro_azure mb-3" role="list">
                         <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
@@ -145,8 +140,7 @@
                             <span class="o_mailpro_row_label flex-grow-1">Sign In with Microsoft</span>
                         </a>
                     </div>
-                    <div class="list-group o_mailpro_rows o_mailpro_google mb-3" role="list"
-                         invisible="registration_fix == 'switch'">
+                    <div class="list-group o_mailpro_rows o_mailpro_google mb-3" role="list">
                         <a name="action_switch_to_pantalytics" type="object" role="button"
                            class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_switch">
                             <span class="o_mailpro_row_label flex-grow-1">Use Mail Pro's Microsoft App</span>

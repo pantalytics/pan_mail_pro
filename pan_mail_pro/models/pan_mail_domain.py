@@ -118,6 +118,35 @@ def normalize_address(email: str) -> str:
         return email
     return '%s@%s' % (local, ascii_host(domain) or domain.translate(_IDNA_DOTS).lower())
 
+
+def address_key(email: str) -> str:
+    """The key two addresses are compared on: `normalize_address`, then
+    lower case whole. `jan@bücher.de` and `JAN@xn--bcher-kva.de` are one
+    key; a comparison on `.strip().lower()` alone told them apart, and an
+    owner signed in on the Unicode spelling then read as somebody else."""
+    return normalize_address(email).lower()
+
+
+def address_spellings(email: str) -> list:
+    """The spellings one address may be stored under: as given, in the
+    ASCII form and in the Unicode form, for an `=ilike` pre-filter before
+    `address_key` decides in Python."""
+    email = (email or '').strip()
+    if not email:
+        return []
+    ascii_form = normalize_address(email)
+    local, at, domain = ascii_form.rpartition('@')
+    unicode_form = '%s@%s' % (local, display_host(domain)) if at else ascii_form
+    return list(dict.fromkeys((email, ascii_form, unicode_form)))
+
+
+def address_domain(field: str, email: str) -> list:
+    """A search domain matching `field` against every spelling of `email`."""
+    spellings = address_spellings(email)
+    if not spellings:
+        return [(field, '=', False)]
+    return ['|'] * (len(spellings) - 1) + [(field, '=ilike', s) for s in spellings]
+
 # Domains that belong to a mail provider rather than to a company.
 #
 # A colleague whose Odoo login is a personal address would otherwise put one of

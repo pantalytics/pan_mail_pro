@@ -16,8 +16,9 @@ same as the error ledger.
 """
 import json
 import logging
+import re
 
-from babel.dates import format_skeleton
+from babel.dates import format_skeleton, format_time
 
 from odoo import api, fields, models, _
 from odoo.tools.misc import babel_locale_parse
@@ -32,8 +33,14 @@ def short_stamp(record, value):
     if not value:
         return ''
     when = fields.Datetime.context_timestamp(record, value)
-    lang = record.env.lang or 'en_US'
-    return format_skeleton('MMMdjmm', when, locale=babel_locale_parse(lang))
+    locale = babel_locale_parse(record.env.lang or 'en_US')
+    # Day and time apart, joined the locale's way: the combined `MMMdjmm`
+    # skeleton is unknown to the CLDR the Odoo images ship (babel 2.10
+    # matches it to nothing and raises KeyError: None).
+    day = format_skeleton('MMMd', when, locale=locale)
+    clock = format_time(when, 'short', tzinfo=when.tzinfo, locale=locale)
+    joined = str(locale.datetime_formats.get('short') or '{1} {0}')
+    return joined.replace('{1}', day).replace('{0}', clock)
 
 # How long a run that read nothing and failed nothing is kept.
 EMPTY_RUN_RETENTION_DAYS = 1
@@ -108,7 +115,7 @@ _APP_REFUSED = ('invalid_client', 'unauthorized_client', 'application credential
 _NO_SIGN_IN = ('no usable credentials', 'has no connected', 'no connected',
                'nobody is connected', 'has no owner', 'has no credentials', 'sign in to ')
 _LOGIN_REFUSED = ('authentication failed', 'authenticationfailed', 'login failed',
-                  'invalid credentials', '535 ', 'auth failed')
+                  'invalid credentials', '535', 'auth failed')
 _NO_MAILBOX = ('mailboxnotenabled', 'resourcenotfound', 'no mailbox at',
                'mailbox not found', 'mailboxnotfound')
 _ACCESS_DENIED = ('erroraccessdenied', 'access denied', 'accessdenied', 'forbidden',
@@ -121,18 +128,36 @@ _BUSY = ('503', '502', '504', '429', 'service unavailable', 'too many requests',
 FIX_KEYS = ('sign_in', 'pick_owner', 'check_access', 'run_now', 'server_login', 'provider')
 
 
+def _pattern(words):
+    """One regex for a list of words. A status code is a whole token: a
+    `403` inside a GUID or a trace id (`Trace ID: 4031a2b3-...-503c`) is
+    no answer from the provider, so a digit, letter or dash on either side
+    keeps it from matching. The other words match anywhere, as before."""
+    parts = []
+    for word in words:
+        if word.isdigit():
+            parts.append(r'(?<![\w-])%s(?![\w-])' % word)
+        else:
+            parts.append(re.escape(word))
+    return re.compile('|'.join(parts))
+
+
+_KINDS = tuple((kind, _pattern(words)) for kind, words in (
+    ('sign_in_expired', _SIGN_IN_EXPIRED),
+    ('app_refused', _APP_REFUSED),
+    ('no_sign_in', _NO_SIGN_IN),
+    ('login_refused', _LOGIN_REFUSED),
+    ('no_mailbox', _NO_MAILBOX),
+    ('access_denied', _ACCESS_DENIED),
+    ('unreachable', _UNREACHABLE),
+    ('busy', _BUSY)))
+
+
 def failure_kind(message):
     """The kind of a stored failure, one of the keys of `FAILURE_TEXT`."""
     text = (message or '').lower()
-    for kind, words in (('sign_in_expired', _SIGN_IN_EXPIRED),
-                        ('app_refused', _APP_REFUSED),
-                        ('no_sign_in', _NO_SIGN_IN),
-                        ('login_refused', _LOGIN_REFUSED),
-                        ('no_mailbox', _NO_MAILBOX),
-                        ('access_denied', _ACCESS_DENIED),
-                        ('unreachable', _UNREACHABLE),
-                        ('busy', _BUSY)):
-        if any(word in text for word in words):
+    for kind, pattern in _KINDS:
+        if pattern.search(text):
             return kind
     return 'refused'
 
@@ -294,6 +319,7 @@ class PanMailSyncRun(models.Model):
             run.started_text = short_stamp(run, run.started)
             run.failed_count = (run.error_count or 1) if run.state == 'failed' else 0
 
+    @api.depends_context('uid')
     @api.depends('run_label', 'took_text', 'read_count', 'linked_count', 'state', 'message',
                  'log_ids.needs_review', 'log_ids.landed_on')
     def _compute_rows(self):

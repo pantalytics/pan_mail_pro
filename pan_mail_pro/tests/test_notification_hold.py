@@ -196,6 +196,20 @@ class TestHeldMailIsCheap(TransactionCase):
                 self.assertEqual(mail.state, 'exception')
         self.assertEqual(self.env['mail.mail']._waiting_for_notification_mailbox_count(), 3)
 
+    def test_an_old_failure_stays_failed(self):
+        """A password reset from weeks ago is not sent right after the upgrade."""
+        reason = ('No mailbox to send system email from yet. Connect your own mailbox '
+                  'under My Preferences → Mail Pro.')
+        recent, old = self.failed(reason), self.failed(reason)
+        self.env.flush_all()
+        self.env.cr.execute(
+            "UPDATE mail_mail SET create_date = now() - interval '4 days' WHERE id = %s",
+            [old.id])
+        self.migrate()
+        self.assertEqual(recent.state, 'outgoing')
+        self.assertEqual(old.state, 'exception')
+        self.assertEqual(old.failure_reason, reason)
+
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestTheNotificationTickHidesNoMail(MailProTestCase):
@@ -225,3 +239,20 @@ class TestTheNotificationTickHidesNoMail(MailProTestCase):
         opened = self.env['mail.message'].with_user(self.other_user).search(
             reader._base_domain(mailbox_id=self.shared_mailbox.id))
         self.assertIn(message, opened, 'and when the mailbox itself is opened')
+
+    def test_the_ticked_team_mailbox_refreshes_its_unread_mirror(self):
+        """The list shows it through `_listed_team_notification_mailbox`;
+        the read-state refresh asks the same helper, or the team's unread
+        counts never move while the mailbox is ticked."""
+        self.shared_mailbox.write({'owner_user_id': self.notif_owner.id,
+                                   'is_notification_mailbox': True})
+        asked = []
+        Mailbox = type(self.env['pan.mail.mailbox'])
+        with patch.object(Mailbox, 'refresh_read_state',
+                          lambda records: asked.extend(records.ids) or 0):
+            reader = self.env['pan.mail.conversation'].with_user(self.other_user)
+            reader.refresh_read_state(self.shared_mailbox.id)
+            self.assertEqual(asked, [self.shared_mailbox.id])
+            asked.clear()
+            reader.refresh_read_state()
+            self.assertIn(self.shared_mailbox.id, asked)

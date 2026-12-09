@@ -251,10 +251,12 @@ class Checks:
             self.fail(f'a set-up database still shows Set Up: {card}')
         if by['account']['value'] != 'Connected' or by['account']['count']:
             self.fail(f'the account row reads {by["account"]}, not "Connected"')
-        # The seed signs in through its own Azure app (#369): broken after
-        # set-up, a count and nothing under the label (the level says why).
-        if not by['provider']['count'] or by['provider']['line'] or by['provider']['value']:
-            self.fail(f'the provider row on an own app reads {by["provider"]}')
+        # The seed signs in through its own Azure app (#369), which works:
+        # no fault, so the provider's name and no red. A sign-in through it
+        # that ran out is red (`provider_level_own_app`).
+        if (by['provider']['count'] or by['provider']['line']
+                or by['provider']['value'] != 'Microsoft 365'):
+            self.fail(f'the provider row on a working own app reads {by["provider"]}')
         if not by['domains']['value']:
             self.fail('the domains row has no value')
         # The seed has two stopped mailboxes: the count, no red line.
@@ -493,6 +495,41 @@ class Checks:
         finally:
             self.call('pan.mail.license', 'write', link,
                       {'entitlement_json': False, 'key_encrypted': 'ui-check'})
+
+    def account_page_past_due(self):
+        """A failed payment: the account row on the card carries the red
+        count, and the page it opens says why in a red row with the fix
+        under it. The Status fact there is grey and counts nothing: one way
+        to say broken, and the count belongs to the row that opens the page."""
+        page = self.page
+        link = self.call('pan.mail.license', 'search_read', [], fields=['status'])
+        if not link:
+            return
+        before = link[0]['status']
+        self.call('pan.mail.license', 'write', [link[0]['id']], {'status': 'past_due'})
+        try:
+            rows = self.open_card()
+            card = [self.read_row(r) for r in rows]
+            if not card or card[0]['count'] != '1':
+                self.fail(f'a failed payment leaves the account row without a count: {card[:1]}')
+            self.click_row(rows[0])
+            page.wait_for_selector(self.ACCOUNT_PAGE_ROW, timeout=30000)
+            page.wait_for_timeout(800)
+            self.shot('account-past-due.png')
+            form = page.query_selector('.o_form_view')
+            counts = [c for c in form.query_selector_all('.o_mailpro_row_count') if c.is_visible()]
+            if counts:
+                self.fail(f'the account page carries {len(counts)} red count(s); the '
+                          'reason row says it, the count is the card\'s')
+            status = form.query_selector('.o_mailpro_row[data-key=status]')
+            if status and 'o_mailpro_row_danger' in (status.get_attribute('class') or ''):
+                self.fail('the Status fact on the account page is red beside the reason row')
+            reason = form.query_selector('.o_mailpro_row[data-key=status_reason]')
+            if not reason or not reason.is_visible():
+                self.fail('a failed payment has no reason row on the account page')
+            self.error_free('the account page of a failed payment')
+        finally:
+            self.call('pan.mail.license', 'write', [link[0]['id']], {'status': before})
 
     def copy_marker(self):
         """A copy says so in one line, on the settings page and in the Inbox.
@@ -3809,12 +3846,13 @@ class Checks:
         return True
 
     def provider_level_own_app(self):
-        """The seed's own Azure app (#369): Signed In As states who, and a
-        row named after the level it opens, Your Azure App, carries the red
-        count. That level leads with the reason in plain words and the one
-        fix under it, so the count is never a riddle; the Azure values sit
-        below, with Sign In as a row. A sign-in that ran out says so there
-        and offers Sign In first."""
+        """The seed's own Azure app (#369), working: Signed In As states who,
+        and a row named after the level it opens, Your Azure App, shows its
+        client id and no red, because a working own app is not a fault. That
+        level shows the Azure values with Sign In as a row, and the move to
+        Mail Pro's app as an ordinary action row. A sign-in that ran out is
+        red: the level leads with Sign-In Expired and Sign In under it, and
+        the Your Azure App row carries the count."""
         page = self.page
         if not self.open_provider_row():
             return
@@ -3826,9 +3864,9 @@ class Checks:
             self.fail(f'Signed In As on an own app reads {who}; the count belongs '
                       'on the row of the level that explains it')
         app = rows.get('azure_app', {})
-        if (app.get('label'), app.get('count'), app.get('line'), app.get('chevron')) != (
-                'Your Azure App', '1', '', True):
-            self.fail(f'the own app has no red "Your Azure App" row: {app}')
+        if (app.get('label'), app.get('line'), app.get('chevron')) != (
+                'Your Azure App', '', True) or app.get('count'):
+            self.fail(f'a working own app reads {app}; a plain "Your Azure App" row, no red')
         text = page.inner_text('.o_form_view')
         for gone in ('Application (client) ID', 'Directory (tenant) ID', 'Pantalytics app',
                      'deprecated', 'Sign in through', 'Client Secret'):
@@ -3863,12 +3901,13 @@ class Checks:
             return reason, [' '.join(r.inner_text().split()) for r in visible[1:]]
 
         reason, fix = reason_and_fix()
-        if reason != 'Uses Your Own App' or fix != ["Use Mail Pro's Microsoft App"]:
-            self.fail(f'the own Azure app level leads with {reason!r} {fix}, not the '
-                      "reason and Use Mail Pro's Microsoft App under it")
+        if reason or fix:
+            self.fail(f'a working own Azure app leads with {reason!r} {fix}; nothing broke')
+        if page.query_selector('.o_form_view .o_mailpro_row_danger:visible'):
+            self.fail('a working own Azure app shows a red row')
         actions = [' '.join(a.inner_text().split()) for a in
                    page.query_selector_all('.o_form_view .o_mailpro_row_action') if a.is_visible()]
-        if actions != ["Use Mail Pro's Microsoft App", 'Sign In with Microsoft']:
+        if actions != ['Sign In with Microsoft', "Use Mail Pro's Microsoft App"]:
             self.fail(f'the own Azure app level offers {actions}')
         if self.sheet_buttons():
             self.fail(f'the own Azure app level has a button {self.sheet_buttons()}; '
@@ -3896,6 +3935,16 @@ class Checks:
             if reason != 'Sign-In Expired' or fix != ['Sign In with Microsoft']:
                 self.fail(f'an own app whose sign-in ran out leads with {reason!r} {fix}, '
                           'not "Sign-In Expired" and Sign In under it')
+            provider_rows = self.call('pan.mail.provider', 'search_read',
+                                      [('provider', '=', 'outlook')], fields=['level_rows'])
+            # Your Azure App while another sign-in still works, Sign In
+            # Again when none does: either way the level is red.
+            counted = [row for group in json.loads(
+                (provider_rows or [{}])[0].get('level_rows') or '{}').get('groups', [])
+                for row in group.get('rows', []) if row.get('count')]
+            if not counted:
+                self.fail('an own app whose sign-in ran out leaves the Email Provider '
+                          'level without a red count')
             actions = [' '.join(a.inner_text().split()) for a in
                        page.query_selector_all('.o_form_view .o_mailpro_row_action')
                        if a.is_visible()]
@@ -4313,10 +4362,42 @@ class Checks:
             rows = picker()
             if rows is not None:
                 choose(rows, carrier)
+            self.shot('notification-picker-back.png')
+            # Alone on the stack (a reload, a link): no level to go back
+            # to, and a choice opens the Email Provider level in its place
+            # rather than throwing ControllerNotFoundError.
+            provider = self.call('pan.mail.provider', 'search', [('provider', '!=', False)],
+                                 limit=1)
+            action = self.call('pan.mail.provider', 'action_open_row', provider, 'notification')
+            page.evaluate(
+                "(action) => odoo.__WOWL_DEBUG__.root.env.services.action.doAction("
+                "action, {clearBreadcrumbs: true})", action)
+            try:
+                page.wait_for_selector('.o_form_view .o_mailpro_row[data-key^="notify:"]',
+                                       timeout=30000)
+            except Exception:
+                self.fail('the Notification Mailbox level does not open on its own: '
+                          + (self.dialog_in_the_way() or page.url))
+                return
+            page.wait_for_timeout(800)
+            alone = [r for r in page.query_selector_all('.o_form_view .o_mailpro_row')
+                     if r.is_visible()]
+            if len(page.query_selector_all('.o_breadcrumb .breadcrumb-item')) > 1:
+                self.fail('the picker opened alone still has a crumb to go back to')
+            choose(alone, other)
+            self.error_free('the Notification Mailbox picker opened on its own')
         finally:
             self.call('pan.mail.mailbox', 'write', [carrier['id']],
                       {'is_notification_mailbox': True})
         self.error_free('the Notification Mailbox picker')
+        # The stored host reads back in Unicode, and a label that decodes to
+        # nothing a host could be stays as stored.
+        decoded = page.evaluate(
+            "() => { const m = odoo.loader.modules.get('@pan_mail_pro/js/host_field');"
+            " return ['xn--bcher-kva.de', 'xn--.de', 'xn--abc.de', 'company.test']"
+            ".map((h) => m.unicodeHost(h)); }")
+        if decoded != ['bücher.de', 'xn--.de', 'xn--abc.de', 'company.test']:
+            self.fail(f'unicodeHost reads {decoded}')
 
     def breadcrumb_back_to_mail_pro(self):
         """A level opened from the Mail Pro card says Settings in its
@@ -5933,6 +6014,7 @@ def main():
         checks.settings_not_connected()
         checks.settings_key_refused()
         checks.settings_mail_limit()
+        checks.account_page_past_due()
         checks.copy_marker()
         checks.inbox_tour()
         checks.inbox_not_connected()

@@ -51,6 +51,19 @@ class TestFailureKinds(MailProTestCase):
                 self.assertNotIn('HTTPSConnectionPool', sentence)
 
 
+    def test_a_number_inside_a_trace_id_is_no_status(self):
+        """Azure ends every error_description in ids; a 403 or a 503 in
+        their hex is not an answer from the provider."""
+        message = ('AADSTS50000: There was an error issuing a token. Trace ID: '
+                   '4031a2b3-5030-4c42-9e5d-429f8a1b503c Correlation ID: '
+                   'a502b504-0000-4000-8000-000000000429 Timestamp: 2026-12-09')
+        self.assertEqual(failure_kind(message), 'refused')
+        self.assertEqual(failure_kind('HTTP 403: Forbidden'), 'access_denied')
+        self.assertEqual(failure_kind('Graph answered 429'), 'busy')
+        self.assertEqual(failure_kind('(535, b"5.7.8 Error: authentication")'),
+                         'login_refused')
+
+
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestSyncReason(MailProTestCase):
     """The Sync page of a mailbox whose runs fail: the reason in plain
@@ -63,6 +76,19 @@ class TestSyncReason(MailProTestCase):
                        'error_message': message})
         mailbox.invalidate_recordset()
         return mailbox
+
+    def test_open_email_provider_is_offered_to_an_administrator_only(self):
+        """The Email Provider level is an administrator's; anybody else who
+        clicked Open Email Provider met an AccessError. They see the red
+        words and no row that cannot open."""
+        mailbox = self._failing('invalid_client: AADSTS7000215 secret refused')
+        keys = [row['key'] for row in _groups(mailbox, 'rows_sync')[0]['rows']]
+        self.assertEqual(keys, ['reason', 'provider'])
+        as_owner = mailbox.with_user(self.salesperson)
+        self.assertFalse(self.salesperson.has_group('base.group_system'))
+        first = _groups(as_owner, 'rows_sync')[0]['rows']
+        self.assertEqual([row['key'] for row in first], ['reason'])
+        self.assertEqual(first[0]['label'], 'App Sign-In Refused')
 
     def test_unreachable_is_said_plainly_with_run_now_under_it(self):
         mailbox = self._failing(UNREACHABLE)
@@ -152,14 +178,38 @@ class TestOwnAzureApp(MailProTestCase):
         rows = self._level()
         self.assertIs(rows['signed_in']['chevron'], False)
         self.assertNotIn('count', rows['signed_in'])
-        self.assertEqual((rows['azure_app']['label'], rows['azure_app']['count']),
-                         ('Your Azure App', 1))
+        self.assertEqual(rows['azure_app']['label'], 'Your Azure App')
         action = self.provider.action_open_row('azure_app')
         self.assertEqual(action['name'], 'Your Azure App')
 
-    def test_working_it_says_it_is_the_own_app_and_offers_the_move(self):
-        self.assertEqual((self.provider.registration_reason, self.provider.registration_fix),
-                         ('Uses Your Own App', 'switch'))
+    def test_a_working_own_app_is_not_red(self):
+        """Red only for what broke: an own app that works shows its client id,
+        and the move to Mail Pro's app is an ordinary row on its level."""
+        self.assertFalse(self.provider.registration_reason)
+        self.assertFalse(self.provider.registration_fix)
+        rows = self._level()
+        self.assertNotIn('count', rows['azure_app'])
+        self.assertEqual(rows['azure_app']['value'], 'app')
+        self.assertEqual(self.provider.level_count(), 0)
+        arch = self.env.ref('pan_mail_pro.view_pan_mail_provider_azure_form').arch
+        self.assertNotIn("registration_fix == 'switch'", arch)
+        self.assertNotIn("registration_fix != 'switch'", arch)
+
+    def test_nothing_is_red_before_the_first_mailbox(self):
+        self.env['pan.mail.account'].sudo().search([('provider', '=', 'outlook')]).write(
+            {'registration': 'own', 'refresh_token_encrypted': False})
+        with patch.object(type(self.env['pan.mail.mailbox']), 'search_count',
+                          lambda *args, **kwargs: 0):
+            self.provider.invalidate_recordset()
+            self.assertFalse(self.provider.registration_reason)
+
+    def test_a_dead_sign_in_through_it_puts_the_count_on_the_row(self):
+        accounts = self.env['pan.mail.account'].sudo().search([('provider', '=', 'outlook')])
+        still = accounts.filtered(lambda a: a.user_id == self.other_user)
+        (accounts - still).write({'registration': 'own', 'refresh_token_encrypted': False})
+        still.write({'registration': 'pantalytics'})
+        rows = self._level()
+        self.assertEqual(rows['azure_app'].get('count'), 1)
 
     def test_a_sign_in_through_it_that_died_is_sign_in_expired(self):
         self.env['pan.mail.account'].sudo().search([('provider', '=', 'outlook')]).write(
@@ -252,8 +302,12 @@ class TestPantalyticsAccountPage(MailProTestCase):
         groups = _groups(self.link, 'rows')
         self.assertEqual([(r['key'], r['label']) for r in groups[0]['rows']],
                          [('status_reason', 'Payment Failed'), ('dashboard', 'Update Payment')])
+        # One way to say broken: the red reason row. The Status fact stays
+        # grey, and the count is on the Settings row that opens this page.
         status = {row['key']: row for row in _rows(self.link, 'rows')}['status']
-        self.assertEqual((status['tone'], status['count']), ('danger', 1))
+        self.assertNotIn('count', status)
+        self.assertNotIn('tone', status)
+        self.assertEqual(sum(row.get('count') or 0 for row in _rows(self.link, 'rows')), 0)
         settings = self.env['res.config.settings'].create({})
         account = json.loads(settings.x_setup_rows)['groups'][0]['rows'][0]
         self.assertEqual(account.get('count'), 1)

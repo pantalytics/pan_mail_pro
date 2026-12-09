@@ -19,7 +19,9 @@ from .mail_provider_client import (
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .pan_mail_mailbox_cursor import SYNC_STATE_FIELDS
-from .pan_mail_domain import HOST_RE, MAX_DOMAIN_LENGTH, ascii_host, normalize_address
+from .pan_mail_domain import (
+    HOST_RE, MAX_DOMAIN_LENGTH, address_key, ascii_host, normalize_address,
+)
 from .pan_mail_sync_run import short_stamp, error_text, failure_kind, failure_text, unreachable
 
 
@@ -452,9 +454,9 @@ class PanMailMailbox(models.Model):
         # grant that never named its aliases still matches its own address.
         own = owner.sudo().x_pan_mail_account_ids._own_address_set()
         own.update(filter(None, (owner.email, owner.login)))
-        address = (email or '').strip().lower()
+        address = address_key(email)
         return 'personal' if address and address in {
-            a.strip().lower() for a in own} else 'shared'
+            address_key(a) for a in own} else 'shared'
 
     @api.depends('owner_user_id', 'owner_user_id.email', 'owner_user_id.login',
                  'owner_user_id.x_pan_mail_account_ids.email',
@@ -656,14 +658,14 @@ class PanMailMailbox(models.Model):
                 record.signs_in_as_itself = False
                 continue
             signed_in = record._owner_provider_addresses()
-            address = (record.email or '').strip().lower()
+            address = address_key(record.email)
             record.signs_in_as_itself = address not in signed_in and bool(
                 signed_in or record._owner_rule_type() == 'shared')
 
     def _owner_provider_addresses(self):
         """The addresses the owner is signed in to this mailbox's provider as."""
         self.ensure_one()
-        return {(account.email or '').strip().lower()
+        return {address_key(account.email)
                 for account in self.owner_user_id.x_pan_mail_account_ids
                 if account.provider == self.provider and account.email}
 
@@ -1412,6 +1414,10 @@ class PanMailMailbox(models.Model):
                   'provider': _('Open Email Provider')}
         if fix not in labels:
             return None
+        if fix == 'provider' and not self.env.user.has_group('base.group_system'):
+            # The Email Provider level is an administrator's: anybody else
+            # would open it into an AccessError. The red words stay.
+            return None
         return self._action_row(fix, labels[fix])
 
     def _access_words(self):
@@ -1551,6 +1557,7 @@ class PanMailMailbox(models.Model):
             fix.append(record._action_row('check_access', _('Check Now')))
             record.rows_access = json.dumps({'groups': [{'rows': facts}, {'rows': fix}]})
 
+    @api.depends_context('uid')
     @api.depends('sync_enabled', 'sync_level', 'sync_start_date', 'sync_failure_count',
                  'error_message')
     def _compute_rows_sync(self):
@@ -2214,8 +2221,7 @@ class PanMailMailbox(models.Model):
             owner = record.owner_user_id if new_owner is None else new_owner
             email = vals.get('email', record.email)
             if (owner == record.owner_user_id
-                    and (email or '').strip().lower()
-                    == (record.email or '').strip().lower()):
+                    and address_key(email) == address_key(record.email)):
                 continue
             if (record._sync_level_refused()
                     or record._ownership_refused(owner, email)):

@@ -13,10 +13,10 @@ from unittest.mock import patch
 from odoo.tests import tagged
 
 from odoo.addons.pan_mail_pro.models.pan_mail_domain import (
-    ascii_host, display_host, normalize_address,
+    address_key, ascii_host, display_host, normalize_address,
 )
 
-from .common import MailProTestCase
+from .common import MailProTestCase, groups_field
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
@@ -67,3 +67,55 @@ class TestAddressForms(MailProTestCase):
         rows = Mailbox.search([('email', 'ilike', 'jan@')]).filtered(
             lambda m: normalize_address(m.email) == 'jan@xn--bcher-kva.test')
         self.assertEqual(rows, mine, 'one mailbox, not a second in the other spelling')
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestOneAddressAcrossModels(MailProTestCase):
+    """The mailbox stores the ASCII form; an account, a login and a user's
+    email may carry the Unicode one. Every comparison between them is on
+    `address_key`, so `jan@bücher.de` is one person wherever it is written."""
+
+    IMAP = {
+        'provider': 'imap',
+        'imap_host': 'imap.example.test', 'imap_port': 993, 'imap_security': 'ssl',
+        'smtp_host': 'smtp.example.test', 'smtp_port': 465, 'smtp_security': 'ssl',
+        'password': 'hunter2',
+    }
+
+    def jan(self):
+        return self._silent('res.users').create({
+            'name': 'Jan', 'login': 'jan@bücher.de', 'email': 'jan@bücher.de',
+            groups_field(self.env): [(6, 0, [self.env.ref('base.group_user').id])],
+        })
+
+    def test_address_key(self):
+        self.assertEqual(address_key('JAN@Bücher.de'), address_key('jan@xn--bcher-kva.de'))
+        self.assertEqual(address_key(None), '')
+
+    def test_a_personal_imap_mailbox_on_a_unicode_login_stays_personal(self):
+        jan = self.jan()
+        mailbox = self.env['pan.mail.mailbox'].create({
+            'email': 'jan@bücher.de', 'provider': 'imap', 'owner_user_id': jan.id})
+        self.assertEqual(mailbox.email, 'jan@xn--bcher-kva.de')
+        self.assertEqual(mailbox.mailbox_type, 'personal',
+                         'the owner is jan@bücher.de: his own mailbox, not a shared one')
+
+    def test_an_account_is_stored_in_the_mailbox_spelling(self):
+        account = self.env['pan.mail.account'].sudo().create(
+            dict(self.IMAP, email='info@bücher.de', user_id=False))
+        self.assertEqual(account.email, 'info@xn--bcher-kva.de')
+        mailbox = self.env['pan.mail.mailbox'].create(
+            {'email': 'info@bücher.de', 'provider': 'imap'})
+        self.assertEqual(mailbox._get_client().resolve_receiving_account(mailbox), account)
+
+    def test_the_imap_client_finds_an_account_stored_in_unicode(self):
+        """A row written before the account normalised its address."""
+        account = self.env['pan.mail.account'].sudo().create(
+            dict(self.IMAP, email='info@bücher.de', user_id=False))
+        self.env.flush_all()
+        self.env.cr.execute("UPDATE pan_mail_account SET email = %s WHERE id = %s",
+                            ['info@bücher.de', account.id])
+        self.env.invalidate_all()
+        mailbox = self.env['pan.mail.mailbox'].create(
+            {'email': 'info@xn--bcher-kva.de', 'provider': 'imap'})
+        self.assertEqual(mailbox._get_client().resolve_receiving_account(mailbox), account)

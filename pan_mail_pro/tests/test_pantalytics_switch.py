@@ -393,8 +393,9 @@ class TestTheNudgeAndTheCleanup(TransactionCase):
 
     def test_step_two_reports_and_does_not_act(self):
         """The overview shows the status, the provider level holds the action
-        (#369, #508): on an own app the provider row is a count and one red
-        line, and the row is the only thing to press. Pantalytics is not an
+        (#369, #508): a working own app is no fault, so the provider row is
+        never red for it, before or after set-up; the move to Mail Pro's app
+        is a row on the level, and the row is the only thing to press. Pantalytics is not an
         email provider, so its app has no name on the settings page (#366)."""
         app, page = self._arch_text('res.config.settings',
                                     'pan_mail_pro.res_config_settings_view_form',
@@ -412,7 +413,8 @@ class TestTheNudgeAndTheCleanup(TransactionCase):
             'email': 'nora@company.test', 'provider': 'outlook',
             'owner_user_id': self.nora.id, 'sync_enabled': False})
         row = provider_row()
-        self.assertEqual(row['count'], 1, 'after set-up an own app is red, a count only')
+        self.assertNotIn('count', row, 'a working own app is not red after set-up either')
+        self.assertEqual(row['value'], 'Microsoft 365')
         self.assertNotIn('line', row)
         action = self.env['res.config.settings'].action_open_row('provider')
         self.assertEqual((action['res_model'], action['res_id']),

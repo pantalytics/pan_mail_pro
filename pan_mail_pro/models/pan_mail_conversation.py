@@ -56,6 +56,7 @@ from odoo.tools.translate import LazyTranslate
 
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_neutralized
+from .pan_mail_domain import address_key
 from .mail_provider_client import (
     FOLDER_ARCHIVE, FOLDER_INBOX, FOLDER_SENT, FOLDER_TRASH, interactive,
 )
@@ -970,8 +971,15 @@ class PanMailConversation(models.AbstractModel):
         # this reader may ask about, and a `browse()` would step around it.
         Mailbox = self.env['pan.mail.mailbox']
         domain = [('id', '=', int(mailbox_id))] if mailbox_id else []
+        mailboxes = list(Mailbox.search(domain))
+        # The ticked team mailbox the list shows past the rule
+        # (`inbox_mailboxes`): its mirror is refreshed the same way.
+        team = self._listed_team_notification_mailbox()
+        if (team and team.active and team.id not in {m.id for m in mailboxes}
+                and (not mailbox_id or team.id == int(mailbox_id))):
+            mailboxes.append(team)
         with interactive():
-            return sum(mailbox.refresh_read_state() for mailbox in Mailbox.search(domain))
+            return sum(mailbox.refresh_read_state() for mailbox in mailboxes)
 
     @api.model
     def record_conversations(self, model, res_id):
@@ -1420,7 +1428,7 @@ class PanMailConversation(models.AbstractModel):
     def _is_own_address(self, mailbox, message):
         """Did this mailbox write the message? Which decides Inbox or Sent."""
         sender = (message.get('from') or {}).get('email') or ''
-        return sender.strip().lower() == (mailbox.email or '').strip().lower()
+        return address_key(sender) == address_key(mailbox.email)
 
     def _links_for_live(self, messages):
         """Message-ID -> the record it is filed on, for a page of live rows.

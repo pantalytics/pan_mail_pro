@@ -234,8 +234,14 @@ export class MailProRows extends Component {
             // A choice in a picker: back to the level it was made for.
             if (this.env.inDialog) {
                 await this.action.doAction({ type: "ir.actions.act_window_close" });
-            } else {
+            } else if ((this.env.config?.breadcrumbs || []).length > 1) {
                 await this.action.restore();
+            } else {
+                // Nothing to go back to (the picker opened on its own, after
+                // a reload): `restore()` would throw ControllerNotFoundError.
+                // The level it was made for, in its place.
+                const level = await this.orm.call("pan.mail.provider", "action_open_current", []);
+                await this.action.doAction(level, { stackPosition: "replaceCurrentAction" });
             }
             return;
         }

@@ -15,6 +15,11 @@ there to send from. A failure with a mailbox's own reason (an expired
 sign-in) is not one of them and stays failed. They wait under the held
 reason, which the count reads, and leave once a mailbox can send them.
 
+Only the last three days. A password reset, an invitation or an auto-reply
+from weeks ago is no longer the mail anybody is waiting for, and sending it
+right after the upgrade would surprise its reader more than its absence did:
+older failures stay failed, where Errors shows them.
+
 One UPDATE. The mail-queue cron, which keeps running during `-u`, writes
 `outgoing` rows and never touches an `exception` one, so the two do not meet
 on a row (CLAUDE.md, *Upgrades run next to live crons*).
@@ -45,6 +50,7 @@ def migrate(cr, version):
            AND failure_type = 'mail_from_missing'
            AND x_send_from_mailbox_id IS NULL
            AND failure_reason LIKE ANY(%s)
+           AND create_date > now() - interval '3 days'
     """, [NOTIFICATION_PENDING_REASON, list(NO_NOTIFICATION_MAILBOX)])
     if cr.rowcount:
         _logger.info('[Outgoing Mail] Put %s mail(s) that failed for want of a '

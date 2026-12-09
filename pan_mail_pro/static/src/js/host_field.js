@@ -76,7 +76,15 @@ function decodeLabel(input) {
     return String.fromCodePoint(...output);
 }
 
-/** `xn--bcher-kva.de` as `bücher.de`; a label that does not decode stays. */
+/** Is `decoded` what an `xn--` label can stand for? Not empty, not plain
+ * ASCII (that would have been written as is), no dot or control character. */
+function plausibleLabel(decoded) {
+    return Boolean(decoded) && /[^\x00-\x7f]/.test(decoded)
+        && !/[\x00-\x20.\x7f-\x9f]/.test(decoded);
+}
+
+/** `xn--bcher-kva.de` as `bücher.de`; a label that does not decode, or
+ * decodes to nothing a host could be, stays as stored (`xn--.de` is not `.de`). */
 export function unicodeHost(host) {
     return (host || "")
         .split(".")
@@ -85,7 +93,8 @@ export function unicodeHost(host) {
                 return label;
             }
             try {
-                return decodeLabel(label.slice(4));
+                const decoded = decodeLabel(label.slice(4));
+                return plausibleLabel(decoded) ? decoded : label;
             } catch {
                 return label;
             }

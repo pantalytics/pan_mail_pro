@@ -7,6 +7,7 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 
 from . import encryption_utils
 from .mail_provider_client import PROVIDER_SELECTION, get_provider_client
+from .pan_mail_domain import address_domain, address_key, normalize_address
 from ..compat import Constraint
 
 _logger = logging.getLogger(__name__)
@@ -360,7 +361,7 @@ class PanMailAccount(models.Model):
                                   identity, scopes, registration)
 
         if account:
-            if email and account.email and email.lower() != account.email.lower():
+            if email and account.email and address_key(email) != address_key(account.email):
                 if account.connected:
                     # The person consented as somebody else while A still
                     # works. Writing B's tokens onto A's row splits one
@@ -399,8 +400,8 @@ class PanMailAccount(models.Model):
         """
         account = self.sudo().with_context(active_test=False).search([
             ('provider', '=', provider), ('user_id', '=', False),
-            ('email', '=ilike', email),
-        ], limit=1)
+        ] + address_domain('email', email)).filtered(
+            lambda a: address_key(a.email) == address_key(email))[:1]
         vals = self._sign_in_vals(access_token, refresh_token, token_expiry,
                                   identity, scopes, registration='own')
         if account:
@@ -443,9 +444,9 @@ class PanMailAccount(models.Model):
         row and every one the provider listed as the same mailbox."""
         addresses = set()
         for account in self:
-            addresses.update((account.own_addresses or '').split())
+            addresses.update(address_key(a) for a in (account.own_addresses or '').split())
             if account.email:
-                addresses.add(account.email.strip().lower())
+                addresses.add(address_key(account.email))
         return addresses
 
     def _refresh_own_addresses(self):
@@ -485,14 +486,14 @@ class PanMailAccount(models.Model):
         if not self.user_id:
             return addresses
         before = self.sudo()._own_address_set()
-        new = {address.strip().lower() for address in addresses} - before
+        new = {address_key(address) for address in addresses} - before
         if not new:
             return addresses
         Mailbox = self.env['pan.mail.mailbox'].sudo()
         held = set()
         for mailbox in Mailbox.search([('owner_user_id', '=', self.user_id.id),
                                        ('mailbox_type', '=', 'shared')]):
-            address = (mailbox.email or '').strip().lower()
+            address = address_key(mailbox.email)
             if address not in new:
                 continue
             users = self.env['res.users'].sudo().search([
@@ -512,7 +513,7 @@ class PanMailAccount(models.Model):
                 'have %(owner)s sign in again.',
                 provider_account=self.email, address=mailbox.email,
                 owner=self.user_id.name, users=', '.join(users.mapped('name'))))
-        return [address for address in addresses if address.strip().lower() not in held]
+        return [address for address in addresses if address_key(address) not in held]
 
     @api.model
     def _retire_personal_mailbox(self, user, email):
@@ -520,9 +521,10 @@ class PanMailAccount(models.Model):
         longer sign in with, and forget it as their default."""
         Mailbox = self.env['pan.mail.mailbox'].sudo()
         old = Mailbox.search([
-            ('owner_user_id', '=', user.id), ('email', '=ilike', email),
+            ('owner_user_id', '=', user.id),
             ('mailbox_type', '=', 'personal'), ('is_notification_mailbox', '=', False),
-        ])
+        ] + address_domain('email', email)).filtered(
+            lambda m: address_key(m.email) == address_key(email))
         if old:
             old.write({'active': False})
             if user.x_default_mailbox_id in old:
@@ -544,6 +546,10 @@ class PanMailAccount(models.Model):
         # holds what the row's app issued, which is the row's choice now.
         Provider = self.env['pan.mail.provider']
         for vals in vals_list:
+            if vals.get('email'):
+                # One spelling per address, the mailbox's: the domain as the
+                # mail system knows it (`normalize_address`).
+                vals['email'] = normalize_address(vals['email'])
             provider = vals.get('provider') or Provider.current_code()
             if provider == 'outlook' and not vals.get('registration'):
                 row = Provider.sudo().search([('provider', '=', 'outlook')], limit=1)
@@ -576,6 +582,8 @@ class PanMailAccount(models.Model):
         manager's own account and a service account start out with the right
         values on them, and a row that never had them has nothing to take.
         """
+        if vals.get('email'):
+            vals = dict(vals, email=normalize_address(vals['email']))
         moved = [name for name in self.IDENTITY_FIELDS if name in vals]
         if moved and not self.env.su and not self.env.user.has_group('base.group_system'):
             for account in self:
@@ -624,7 +632,7 @@ class PanMailAccount(models.Model):
             return False
         if name == 'user_id':
             return (value or False) != (self.user_id.id or False)
-        return (value or '').strip().lower() != (self.email or '').strip().lower()
+        return address_key(value) != address_key(self.email)
 
     @api.model
     def _for_users(self, users, provider):

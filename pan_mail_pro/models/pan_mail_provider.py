@@ -279,7 +279,7 @@ class PanMailProvider(models.Model):
     # one that sends, a red count on one that could not; a click moves it.
     notification_rows = fields.Text(compute='_compute_notification_rows')
     # A customer's own Azure app, when its row counts: why, in one to three
-    # words, and the key of the row that fixes it (`sign_in`, `switch`).
+    # words, and the key of the row that fixes it (`sign_in`). Only what broke.
     registration_reason = fields.Char(compute='_compute_registration_reason')
     registration_fix = fields.Char(compute='_compute_registration_reason')
 
@@ -712,9 +712,10 @@ class PanMailProvider(models.Model):
     def _compute_registration_reason(self):
         """Why a customer's own Azure app needs somebody, from what the
         module saw: Microsoft refused its secret (`pan.mail.error`, since
-        the row last changed), a sign-in through it died, or, when nothing
-        broke, that it is the customer's own app at all, which Mail Pro's
-        app replaces (#369)."""
+        the row last changed), or a sign-in through it died. Only what broke
+        after the first set-up (a mailbox exists) is a reason: a working own
+        app is no fault, and the move to Mail Pro's app is an ordinary row
+        on its level (#369, DESIGN_SYSTEM.md *Red only for what broke*)."""
         for record in self:
             record.registration_reason = False
             record.registration_fix = False
@@ -726,6 +727,8 @@ class PanMailProvider(models.Model):
 
     def _registration_problem(self):
         self.ensure_one()
+        if not self.env['pan.mail.mailbox'].sudo().search_count([], limit=1):
+            return None
         errors = self.env['pan.mail.error'].sudo().search([
             ('provider', 'in', ('outlook', False)),
             ('create_date', '>=', self.write_date or fields.Datetime.now()),
@@ -741,10 +744,7 @@ class PanMailProvider(models.Model):
             ('provider', '=', 'outlook'), ('registration', '=', 'own')])
         if own and not any(own.mapped('connected')):
             return _('Sign-In Expired'), 'sign_in'
-        if not self.env['pan.mail.account'].sudo().search_count(
-                [('provider', '=', 'outlook'), ('connected', '=', True)], limit=1):
-            return _('Not Signed In'), 'sign_in'
-        return _('Uses Your Own App'), 'switch'
+        return None
 
     def _in_use(self):
         """Does anything already belong to this provider: a sign-in, or a

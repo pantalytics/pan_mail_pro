@@ -426,10 +426,10 @@ class PanMailLicense(models.Model):
         for link in self:
             when = link._when
             broken = link.status in BROKEN_STATUSES
+            # A fact, grey like the others: the red is the reason row below,
+            # and the count is on the Settings row that opens this page.
             status = {'key': 'status', 'label': _('Status'),
                       'value': statuses.get(link.status, ''), 'chevron': False}
-            if broken:
-                status.update(count=1, tone='danger')
             facts = [
                 status,
                 {'key': 'plan', 'label': _('Plan'), 'value': link.plan or '',

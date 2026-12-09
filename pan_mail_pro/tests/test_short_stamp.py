@@ -17,6 +17,8 @@ class TestShortStamp(TransactionCase):
         self.assertEqual(stamp.replace('\u202f', ' '), 'Dec 9, 6:16 PM')
 
     def test_dutch_uses_its_own_order_and_clock(self):
+        # `env.lang` refuses a language the database has not installed.
+        self.env['res.lang']._activate_lang('nl_NL')
         user = self.env.user.with_context(lang='nl_NL', tz='UTC')
         stamp = short_stamp(user, datetime(2026, 12, 9, 18, 16))
         self.assertIn('18:16', stamp)
