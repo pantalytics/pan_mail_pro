@@ -4,7 +4,7 @@ Mailboxes define which email addresses can be used to send and receive emails in
 
 ## Accessing Mailbox Configuration
 
-Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the arrow on step 4 of the checklist)
+Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the **Mailboxes** row of Settings, Mail Pro)
 
 ## Mailbox Types
 
@@ -37,10 +37,10 @@ that sends the system email (user invitations, password resets, activity
 reminders). It sends with its owner's credentials.
 
 You do not need one to finish setup. While no mailbox is ticked, the system
-email goes out from the administrator's own connected mailbox, and the
-**Notification Mailbox** step on Settings → Mail Pro shows that address with
-"We recommend a dedicated notifications mailbox". Replies to that email then
-land in the administrator's inbox.
+email goes out from the administrator's own connected mailbox. On Settings,
+Mail Pro, open **Email Provider**: the **Notification Mailbox** row reads
+**Set Up**, and the line under it says "Notifications go out from
+<address> for now." Replies to that email land in the administrator's inbox.
 
 To switch later, create the mailbox (for example `notifications@`, which has
 to exist at Microsoft or Google first) and tick **Notification Mailbox** on

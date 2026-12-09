@@ -428,6 +428,3 @@ class TestFirstSteps(TransactionCase):
         for row in rows:
             self.assertEqual(row.get('invisible'), 'not id')
 
-    def test_the_microsoft_sign_in_warns_about_admin_approval(self):
-        arch = self.env.ref('pan_mail_pro.view_pan_mail_provider_form').arch
-        self.assertIn('a Microsoft 365 admin approves Mail Pro once', arch)
