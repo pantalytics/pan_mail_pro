@@ -645,6 +645,43 @@ After every `/compact`, update the **Lessons Learned** section below with new in
 
 ## Lessons Learned
 
+### The row that keeps a copy quiet also hides its catcher (19.0.45.0.0)
+
+- **Odoo's neutralization beats the host's catcher.** Base's `neutralize.sql`
+  inserts an active server on host `invalid`, and an active row wins over
+  odoo.conf, so Cloudpepper's `smtp_port = 1025` (MailHog) was never asked
+  and every staging mail failed unseen. Under the copy-send context key that
+  row steps aside when odoo.conf names a catcher, and Odoo's own fallback to
+  odoo.conf does the rest (`models/ir_mail_server.py`). No model, no field:
+  one decision in the server choice.
+- **A catcher is told from a relay by the login.** odoo.conf on a copy may be
+  production's own; a port of its own and no `smtp_user` is the shape of
+  MailHog and Mailpit, and not of a relay that delivers to the world.
+- **Test the socket, not the session.** `let_smtp_send` stands in for
+  `_connect__` and `send_email`, so it could see neither which host Odoo
+  opens nor that `_prepare_email_message__` rewrites the From to the
+  session's `smtp_from` (the record's From) after our builder set the
+  mailbox. Every copy test was green on a From no catcher ever showed. The
+  catcher tests patch `smtplib.SMTP` in base's module and let Odoo choose,
+  open and prepare.
+
+### A check that hides behind the switch it is meant to precede (19.0.45.0.0)
+
+- **The hourly access check lived inside the sync loop**, so it asked only
+  about mailboxes whose sync was on. A team mailbox is named in Odoo before
+  its sync goes on, which made it the one mailbox nobody had seen exist:
+  `administratie@` at Juffermans had no access row after weeks.
+  `_verify_unsynced_mailboxes` reaches the rest, once an hour each.
+- **A positive answer stored as "unknown" reads as no answer.** Without the
+  inspection scope the inbox probe still answered 200, and the form said
+  "Kind: Not checked yet" on a mailbox checked that hour. A 200 proves a
+  mailbox exists; `mailbox` says that and nothing more, and never overwrites
+  a `shared` a wider grant found. Say what the evidence proves, not what it
+  fails to prove.
+- **Research a scope-free call before asking for a scope.** getMailTips
+  needs only `Mail.Read` but tells a list from a recipient, never shared
+  from user; the research is in `docs/research/provider-probes.md`.
+
 ### A trust question is not a feature (19.0.44.2.0)
 
 - **"How do we trust the sync before it goes on" got a Test Run**: a button,

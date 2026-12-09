@@ -1284,8 +1284,11 @@ who may send from here, with whose credentials, derived from the owner, and
 not on screen. `address_kind` is the provider's factual one -- what is at
 this address, and what the Type column reads (`provider_type`) --
 and is written by the check, never typed: `user`, `shared`, `alias`,
-`resource`, `none`, `account` (IMAP: a login that opens a mailbox is one), or
-`unknown` until asked. Read together they name the Emovr shape: a `user`
+`resource`, `none`, `account` (IMAP: a login that opens a mailbox is one),
+`mailbox` (Microsoft without the inspection scope: the inbox answered, so a
+mailbox exists, and which kind was not asked), or `unknown` until asked.
+`mailbox` never overwrites a more specific kind an earlier check found, and
+does replace `none` once the address has been created. Read together they name the Emovr shape: a `user`
 kind on a `shared` type is a person's mailbox owned in Odoo by a sign-in on
 another address, which Exchange will not let near it without rights admins
 rarely grant on a user mailbox, and the status line says so with both ways
@@ -1309,7 +1312,10 @@ would put an HTTP call where the ORM expects none. At the consent callback,
 for every mailbox the new sign-in serves, so the person who just consented
 sees the answer on the screen they land on. Once an hour per mailbox under
 the sync cron, in a savepoint of its own, and before the sync when Try again
-is pressed. The form asks nobody to check anything (#420): a refusal reaches
+is pressed. The hourly check covers every active mailbox, sync on or off
+(`pan.mail.fetcher._verify_unsynced_mailboxes` for the ones the sync loop
+does not read): a team mailbox is usually named before its sync goes on,
+and it is the one nobody has seen exist yet. The form asks nobody to check anything (#420): a refusal reaches
 the status line with what to do about it (`_access_sentence`).
 
 **The probes, per provider.** Microsoft: `GET /users/{address}/mailFolders/inbox`
@@ -1323,8 +1329,11 @@ the customer's registration does not hold turns every reconnect into an
 admin-approval screen, so by default the request is the sending grant and
 nothing more. The check reads `granted_scopes` and does not make a call that
 would 403 for want of consent, because that refusal cannot be told from one
-of rights; without the scope the two rungs are skipped in silence and the
-kind stays `unknown`, which no screen colours. Gmail: the profile call is
+of rights; without the scope (an empty `granted_scopes`, a grant older than
+the field, included) the two rungs are skipped in silence and the kind stays
+`mailbox`, which no screen colours: the Type falls back to the owner rule and
+the Verified badge says the rest. Nothing a sending grant holds tells shared
+from user (getMailTips was checked; provider-probes.md). Gmail: the profile call is
 the read (a mailbox is read by its own sign-in or not at all), `sendAs.list`
 is the kind and the send answer. IMAP: `SELECT INBOX` read-only, then `MAIL
 FROM` and `RSET`: a 5xx is a refusal with the server's line. The response
@@ -2706,11 +2715,31 @@ read-only through Cloudpepper's API (odoo.conf, the installed modules, the last
   MailHog convention. Production's odoo.conf has neither line.
 - Odoo's own `neutralize.sql` also inserts an active `ir_mail_server` named
   "neutralization - disable emails" on host `invalid`, port 1025, and an
-  active row wins over the command-line fallback. Whether Cloudpepper leaves
-  that row, points it at its catcher or deletes it is not visible from the
-  API, and the log shows no outgoing mail at all in that window. So where a
-  copy's mail lands on Cloudpepper, a catcher or a refusal at `invalid`, is
-  still to be measured with a real send after release.
+  active row wins over the command-line fallback. Cloudpepper leaves that
+  row in place (measured 2026-12-09: id 2, host `invalid`, active, beside
+  Mail Pro's own placeholder, archived), so a copy's mail failed at
+  `invalid` and never reached MailHog: a tester saw nothing.
+
+  So under `pan_mail_on_copy`, and only there, `ir.mail_server
+  ._find_mail_server` lets that one row step aside when odoo.conf names a
+  catcher (`_config_catcher`: an `smtp_port` other than Odoo's default 25,
+  and no `smtp_user`). Odoo then takes its own step 5, "SMTP config in
+  odoo-bin arguments": `_find_mail_server` returns no server and
+  `_connect__` opens `tools.config`'s `smtp_server` (default `localhost`)
+  and `smtp_port`, the copy's MailHog. Nothing else changes: a server the
+  copy's admin switched on still wins, a bare restore with no catcher in
+  odoo.conf still fails at `invalid`, a copy whose chosen server is any
+  other row (Odoo.sh's Mails tab catches at its own) is not touched, and
+  production never sets the context key. The login rule is the safety: a
+  catcher takes mail from anyone, a relay that delivers to the world asks
+  who you are, and odoo.conf on a copy can be production's own.
+
+  A real session also showed what the stood-in one hid: Odoo's
+  `_prepare_email_message__` rewrites the From to the session's
+  `smtp_from`, which is the record's own From, so the mailbox
+  `_build_email__` had put in was gone at send. Under the same key
+  `ir.mail_server` puts it back after Odoo's last word, where the server's
+  from filter takes it (`_keep_copy_from`).
 - Crons are not all stopped. Mail Pro's fetch cron and Connector Pro's three
   run every minute; Odoo's mail queue does not appear once in 2h45m of log.
   That is what a later `-u` of a module does when its cron records are

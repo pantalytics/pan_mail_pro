@@ -19,10 +19,14 @@ import imaplib
 import os
 import smtplib
 from contextlib import ExitStack
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import requests
 
+import odoo
+
+from odoo import tools
+from odoo.addons.base.models import ir_mail_server as base_mail_server
 from odoo.exceptions import UserError
 from odoo.tests import HttpCase, tagged
 
@@ -224,6 +228,114 @@ class TestCopyOutgoing(MailProTestCase):
         self.assertEqual(build_email(
             on_copy, email_from='odoo@company.test', email_to=['b@example.com'], subject='s',
             body='b')['From'], 'odoo@company.test')
+
+
+def neutralize_servers(env):
+    """Odoo base's half of the neutralization (`base/data/neutralize.sql`):
+    every server switched off, and one active row on host `invalid`."""
+    env.flush_all()
+    env.cr.execute("UPDATE ir_mail_server SET active = false, smtp_user = NULL, smtp_pass = NULL")
+    env.cr.execute("""
+        INSERT INTO ir_mail_server(name, smtp_port, smtp_host, smtp_encryption, active,
+                                   smtp_authentication, sequence)
+        VALUES ('neutralization - disable emails', 1025, 'invalid', 'none', true, 'login', 10)
+    """)
+    env.invalidate_all()
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestCopyCatcher(MailProTestCase):
+    """Where a copy's mail lands: the host's catcher, never the world.
+
+    Cloudpepper writes `smtp_port = 1025` and no `smtp_server` into a copy's
+    odoo.conf (MailHog on localhost), and Odoo's own neutralization leaves an
+    active server on host `invalid`, which wins over odoo.conf. These tests
+    stand in for the SMTP socket only: Odoo picks the server, opens the
+    session and builds the message for real.
+    """
+
+    def setUp(self):
+        super().setUp()
+        neutralize(self.env)
+        neutralize_servers(self.env)
+
+    def _send(self, config=None):
+        """Send one reply on the copy with odoo.conf saying `config`; hand
+        back (host, port) of every SMTP session opened and the messages."""
+        config = config or {}
+        real_get = tools.config.get
+
+        def config_get(key, default=None):
+            return config[key] if key in config else real_get(key, default)
+
+        opened, sent = [], []
+
+        def smtp(host, port, *args, **kwargs):
+            opened.append((host, port))
+            session = MagicMock()
+            session.send_message.side_effect = lambda msg, *a, **k: sent.append(msg)
+            return session
+
+        mail = self.env['mail.mail'].sudo().create({
+            'subject': 'Re: A question',
+            'body_html': '<p>An answer</p>',
+            'email_to': 'customer@example.com',
+            'author_id': self.salesperson.partner_id.id,
+            'model': 'res.partner',
+            'res_id': self.external_partner.id,
+        })
+        mail_server = type(self.env['ir.mail_server'])
+        with ExitStack() as stack:
+            if hasattr(mail_server, '_disable_send'):
+                stack.enter_context(patch.object(mail_server, '_disable_send', return_value=False))
+            else:
+                stack.enter_context(patch.object(odoo.modules.module, 'current_test', False))
+            stack.enter_context(patch.object(tools.config, 'get', side_effect=config_get))
+            stack.enter_context(patch.object(base_mail_server.smtplib, 'SMTP', side_effect=smtp))
+            send_and_capture(mail)
+        return opened, sent
+
+    def test_a_catcher_in_odoo_conf_gets_the_mail(self):
+        """Cloudpepper's copy: the `invalid` row steps aside, MailHog gets
+        the mail, and the From is still the mailbox."""
+        opened, sent = self._send({'smtp_port': 1025})
+        self.assertEqual(opened, [('localhost', 1025)])
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]['From'], 'info@company.test')
+
+    def test_no_catcher_keeps_failing_at_invalid(self):
+        """A bare restore: odoo.conf names nothing, Odoo's row stays."""
+        opened, sent = self._send({'smtp_port': 25})
+        self.assertEqual(opened, [('invalid', 1025)])
+
+    def test_a_relay_with_a_login_is_not_a_catcher(self):
+        """A server that asks who you are delivers to the world."""
+        opened, _sent = self._send({'smtp_port': 587, 'smtp_server': 'smtp.example.com',
+                                    'smtp_user': 'odoo@example.com'})
+        self.assertEqual(opened, [('invalid', 1025)])
+
+    def test_a_server_the_admin_set_up_on_the_copy_wins(self):
+        """A copy whose admin switched a real server on sends through it,
+        even behind the `invalid` row in sequence, never through odoo.conf."""
+        self.env['ir.mail_server'].sudo().create({
+            'name': 'Staging catcher', 'smtp_host': 'mailpit.staging.test',
+            'smtp_port': 1025, 'sequence': 20,
+        })
+        opened, sent = self._send({'smtp_port': 1025})
+        self.assertEqual(opened, [('mailpit.staging.test', 1025)])
+        self.assertEqual(sent[0]['From'], 'info@company.test')
+
+    def test_outside_a_copy_send_odoos_choice_stands(self):
+        """The row only steps aside inside `_send_on_staging`."""
+        Server = self.env['ir.mail_server']
+        real_get = tools.config.get
+        with patch.object(tools.config, 'get', side_effect=lambda k, d=None: (
+                1025 if k == 'smtp_port' else real_get(k, d))):
+            server, _from = Server._find_mail_server('info@company.test')
+            on_copy, _from = Server.with_context(**{ON_COPY: True})._find_mail_server(
+                'info@company.test')
+        self.assertEqual(server.smtp_host, 'invalid')
+        self.assertFalse(on_copy)
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

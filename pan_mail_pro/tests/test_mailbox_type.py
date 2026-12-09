@@ -115,7 +115,7 @@ class TestTypeIsTheProviders(MailProTestCase):
             mailbox.write({'address_kind': kind,
                            'access_checked_date': fields.Datetime.now()})
             expected = ADDRESS_KIND_TYPES.get(kind) or (
-                'personal' if kind == 'unknown' else False)
+                'personal' if kind in ('unknown', 'mailbox') else False)
             self.assertEqual(mailbox.provider_type, expected, 'address_kind %s' % kind)
 
     def test_the_owner_rule_stands_in_before_the_first_check(self):
@@ -145,13 +145,16 @@ class TestTypeIsTheProviders(MailProTestCase):
         self.assertEqual(mailbox.mailbox_type, 'shared')
 
     def test_checked_without_the_scope_keeps_the_owner_rule(self):
-        """A grant without MailboxSettings.Read leaves the kind unknown after
-        the check; the Type must not go blank for an own-app customer."""
-        mailbox = self.personal_mailbox
-        mailbox.write({'address_kind': 'unknown',
-                       'access_checked_date': fields.Datetime.now()})
-        self.assertEqual(mailbox.provider_type, 'personal')
-        self.assertEqual(self.shared_mailbox.provider_type, 'shared')
+        """A grant without MailboxSettings.Read leaves the kind `mailbox`
+        after the check (unknown before it); the Type must not go blank for
+        an own-app customer."""
+        for kind in ('unknown', 'mailbox'):
+            with self.subTest(kind=kind):
+                for mailbox in (self.personal_mailbox, self.shared_mailbox):
+                    mailbox.write({'address_kind': kind,
+                                   'access_checked_date': fields.Datetime.now()})
+                self.assertEqual(self.personal_mailbox.provider_type, 'personal')
+                self.assertEqual(self.shared_mailbox.provider_type, 'shared')
 
     def test_an_imap_login_or_no_mailbox_is_empty(self):
         mailbox = self.personal_mailbox

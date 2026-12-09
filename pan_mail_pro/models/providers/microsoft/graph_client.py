@@ -66,7 +66,7 @@ GRAPH_SCOPES = (
 # only when `INSPECT_SCOPES_PARAM` is set, because a scope in the request that
 # the customer's registration does not carry turns every reconnect into a
 # "needs admin approval" screen on a tenant without user consent. Off, the
-# two rungs are skipped in silence and `address_kind` stays `unknown`; rung 2
+# two rungs are skipped in silence and `address_kind` stays `mailbox`; rung 2
 # and the send outcomes need nothing a sending grant lacks. Each is checked
 # against the account's `granted_scopes` before the call is made: a probe
 # that would 403 for want of consent is not a refusal of rights.
@@ -656,7 +656,13 @@ class MicrosoftGraphClient(models.AbstractModel):
         # Rung 2: Full Access, or the sign-in's own mailbox.
         status, code, _payload = self._probe(token, f'/users/{target}/mailFolders/inbox?$select=id')
         if status == 200:
-            answer['can_read'] = 'yes'
+            # An inbox that answers is a mailbox that exists, whatever the
+            # grant: `mailbox` until rung 3 may say user or shared. Exchange
+            # also answers for an alias (a proxy address on some mailbox),
+            # and only rung 4 tells the two apart, so the word claims no more
+            # than this: mail to the address lands in a mailbox this sign-in
+            # reads.
+            answer.update(kind='mailbox', can_read='yes')
         elif code in self._NO_MAILBOX_ERRORS:
             answer.update(kind='none', can_read='no', can_send='no', error=_(
                 'There is no mailbox at %s: the address is a group, a '
@@ -677,14 +683,17 @@ class MicrosoftGraphClient(models.AbstractModel):
         # once the database opted in (`INSPECT_SCOPES_PARAM`) and the person
         # reconnected; a probe that would 403 for want of consent cannot be
         # told from a refusal of rights, so without it the rung is skipped
-        # and the kind stays `unknown`. Nothing is said about it: a grant
-        # that lacks an optional permission is not a fault of the setup.
+        # and the kind stays `mailbox` from rung 2. Nothing is said about it:
+        # a grant that lacks an optional permission is not a fault of the
+        # setup. Nothing a sending grant holds
+        # answers it either: getMailTips (Mail.Read) reports member counts of
+        # a list, never shared against user (docs/research/provider-probes.md).
         if answer['can_read'] == 'yes' and account.has_scope(SCOPE_MAILBOX_SETTINGS):
             status, code, payload = self._probe(
                 token, f'/users/{target}/mailboxSettings/userPurpose')
             if status == 200:
                 answer['kind'] = self._PURPOSE_KINDS.get(
-                    (payload.get('value') or '').lower(), 'unknown')
+                    (payload.get('value') or '').lower(), 'mailbox')
                 if answer['kind'] == 'resource':
                     answer.update(can_send='no', error=_(
                         '%s is a room or equipment mailbox, not an address mail '
