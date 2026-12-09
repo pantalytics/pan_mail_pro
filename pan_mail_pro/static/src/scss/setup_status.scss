@@ -21,6 +21,13 @@ $mailpro-attention-text: if($mailpro-dark, #e8a317, #8a5a00);
     max-width: 46rem;
 }
 
+// A level is a narrow sheet in the middle of the window, the way a phone's
+// Settings shows one: not a white band across a 2000px screen.
+.o_mailpro_level .o_form_sheet {
+    max-width: 52rem;
+    margin-inline: auto;
+}
+
 .o_field_mailpro_rows {
     display: block;
     width: 100%;
