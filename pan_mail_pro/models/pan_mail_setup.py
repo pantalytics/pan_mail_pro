@@ -12,9 +12,10 @@ Three things have to be true:
                 complete, which is one answer: half a provider is no provider
 3. domains    — which domains are ours, so colleagues can be told from
                 customers (there is no opt-out; see ARCHITECTURE.md §9.12)
-4. mailboxes  — one mailbox ticked as the one system mail goes out from, and
-                able to send (on the settings page that is step 5, the
-                notification mailbox; see "The dots" below)
+4. mailboxes  — a mailbox system mail goes out from, able to send: the one
+                ticked, or an administrator's own while none is (#509; on
+                the settings page that is step 5, the notification mailbox;
+                see "The dots" below)
 
 They are numbered from 2 because step 1 on the settings page is the
 Pantalytics account, and that one is not in this tuple on purpose: it is a
@@ -73,7 +74,7 @@ ACCOUNT_STEP = 1
 STEPS = (
     ('provider', 'Email provider'),
     ('domains', 'Internal domains'),
-    ('mailboxes', 'A notification mailbox'),
+    ('mailboxes', 'A mailbox for system email'),
 )
 
 # Where each of the three sits on the settings page, which has five steps
@@ -378,14 +379,16 @@ class PanMailSetup(models.AbstractModel):
     def _notification_dot(self):
         """Step 5: red when the provider refused the owner's sign-in on the
         notification mailbox, amber while a personal mailbox carries the
-        system email (#387), green once the owner's sign-in was seen to read
-        and send from a shared one."""
+        system email (#387) -- an administrator's own while none is ticked
+        (#509) -- green once the owner's sign-in was seen to read and send
+        from a shared one."""
         access, _sentence = self.notification_mailbox_verified()
         if access == 'broken':
             return 'warn'
         if not self.notification_mailbox_usable():
             return 'todo'
-        if self.env['mail.mail']._notification_mailbox().provider_type == 'personal':
+        mailbox = self.env['mail.mail']._notification_mailbox()
+        if not mailbox.is_notification_mailbox or mailbox.provider_type == 'personal':
             return 'attention'
         return 'ok' if access == 'ok' else 'todo'
 

@@ -1277,8 +1277,9 @@ class MailMail(models.Model):
         mailbox = self._notification_mailbox(archived_ok=on_copy)
         if not mailbox:
             raise RoutingError(_(
-                'No Notification mailbox configured. Go to Settings → Mail Pro '
-                'and create the address system emails are sent from.'
+                'No mailbox to send system email from yet. Connect your own '
+                'mailbox under My Preferences → Mail Pro, or tick Notification '
+                'Mailbox on one under Settings → Mail Pro.'
             ))
         if on_copy:
             return (mailbox, None)
@@ -1290,11 +1291,45 @@ class MailMail(models.Model):
 
     @api.model
     def _notification_mailbox(self, archived_ok=False):
-        """`archived_ok` for a copy, where `data/neutralize.sql` archived it."""
-        return self.env['pan.mail.mailbox'].sudo().with_context(active_test=False).search([
-            ('is_notification_mailbox', '=', True),
+        """The mailbox Odoo's own email goes out from.
+
+        The one with `is_notification_mailbox` ticked, and while none is,
+        an administrator's own mailbox (`_admin_notification_mailbox`, #509).
+        `archived_ok` for a copy, where `data/neutralize.sql` archived it.
+        """
+        Mailbox = self.env['pan.mail.mailbox'].sudo().with_context(active_test=False)
+        active = ('active', 'in', (True, False) if archived_ok else (True,))
+        flagged = Mailbox.search([('is_notification_mailbox', '=', True), active], limit=1)
+        return flagged or self._admin_notification_mailbox(archived_ok=archived_ok)
+
+    @api.model
+    def _admin_notification_mailbox(self, archived_ok=False):
+        """An administrator's own mailbox, while no mailbox is ticked (#509).
+
+        A dedicated notifications@ is the step customers could not take
+        alone: it has to exist at Microsoft or Google first, and one that did
+        not left setup stuck on step 5 and the cron failing every minute
+        (Qubic, 09-12). The administrator who connected already has a mailbox
+        that sends, so Odoo's own mail goes out from it until one is ticked.
+        Ticking one later is the whole switch: the tick wins, nothing else
+        changes. Only while *nothing* is ticked: a ticked mailbox that cannot
+        send fails saying so, it is never quietly replaced.
+
+        The oldest one of an administrator, among those whose credentials
+        work; on a copy there are none, so simply the oldest, which is the
+        one production sends from in the usual case of one administrator.
+        """
+        Mailbox = self.env['pan.mail.mailbox'].sudo().with_context(active_test=False)
+        candidates = Mailbox.search([
+            ('mailbox_type', '=', 'personal'),
+            ('owner_user_id', '!=', False),
             ('active', 'in', (True, False) if archived_ok else (True,)),
-        ], limit=1)
+        ], order='id').filtered(
+            lambda mailbox: mailbox.owner_user_id.has_group('base.group_system'))
+        if archived_ok:
+            return candidates[:1]
+        working = candidates.filtered(lambda mailbox: mailbox._has_working_credentials())
+        return working[:1] or candidates[:1]
 
     def _author_user(self):
         """The Odoo user who wrote this mail, if there is one.
