@@ -461,11 +461,11 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 | `pan.mail.account` | Credentials for one address on one provider (nullable `user_id`), and the identity behind them as the provider reported it at consent: its stable id, the principal name, the display name, the tenant, the scope line of the grant. `registration` is the app that issued the tokens (`pantalytics` / `own`), and the one every refresh goes through (§9.20) |
 | `pan.mail.mailbox.access` | What one sign-in may do with one mailbox, as the provider last said: `can_read`, `can_send`, each yes / no / unknown, and the provider's own sentence for a refusal. One row per (mailbox, account), written by the access check and by the send path; read by health, the checklist and the heartbeat (§2 *Verified access*) |
 | `pan.mail.mailbox.cursor` | Where the fetch cron got to on one mailbox: the inbox and Sent cursors and the heartbeat (`last_check_date`). One row per mailbox, written by the cron through `pan.mail.mailbox._write_sync_state`, so the cron never writes the mailbox row and an upgrade that touches `pan_mail_mailbox` has nothing to race (#473). The mailbox shows the three as its own fields, with an inverse onto this row |
-| `pan.mail.provider` | The application registration of the provider this database runs on. One row, and the default every new mailbox and account takes; has its own list under Settings → Technical → Email → Mail Pro. For Microsoft, `registration` says whose app: the Pantalytics app (default, nothing to register, §9.20) or the customer's own |
+| `pan.mail.provider` | The application registration of the provider this database runs on. One row, and the default every new mailbox and account takes; has its own list under Settings → Technical → Email → Mail Pro, and its form is the Email Provider level (`level_rows`, #508). For Microsoft, `registration` says whose app: the Pantalytics app (default, nothing to register, §9.20) or the customer's own |
 | `pan.mail.domain` | One row per internal domain; the one definition of "is this address ours?". Has its own list under Settings → Technical → Email → Mail Pro |
 | `pan.mail.setup` | Setup steps 2 to 5 and the phase three of them add up to (abstract). Step 1, the Pantalytics account, is `pan.mail.license` |
 | `pan.mail.license` | This database's link to a Pantalytics account: the pairing, the encrypted key, who connected and when, and the last signed entitlement. One row, created on the first Connect. `sync_allowed()` gates incoming sync and new accounts, `incoming_paused()` pauses incoming over the month's mails without a card (§9.17) |
-| `res.config.settings` | The setup checklist — five lines: the account, then four each a link to the table that answers it. Holds no credentials of its own |
+| `res.config.settings` | The setup card: four rows (the account, the provider, the domains, the mailboxes), computed by `_setup_rows()` and opened by `action_open_row()`. Holds no credentials of its own |
 | `res.users` | Default mailbox + OAuth state; **no** token fields since 19.0.5.0.0 |
 | `res.partner` | Contact block list field (`x_email_sync_blocked`) |
 
@@ -1104,7 +1104,7 @@ condition of its own.
 
 | # | Step | Answered by |
 |---|------|-------------|
-| 1 | Pantalytics account | `pan.mail.license.sync_allowed()` — a gate of its own, not in `pan.mail.setup`, because its refusal names the state the link is in (§9.17). Steps 2 to 5 are hidden until it is answered |
+| 1 | Pantalytics account | `pan.mail.license.sync_allowed()` — a gate of its own, not in `pan.mail.setup`, because its refusal names the state the link is in (§9.17). The card shows the provider row once it is answered, and keeps it after |
 | 2 | Email provider | the in-use `pan.mail.provider` row, with its application registration complete — or, for IMAP, its accounts |
 | 3 | Internal domains | at least one `pan.mail.domain` row |
 | 4 | Mailboxes | a dot, not a gate: one mailbox that is not stopped and has working credentials (`_has_working_credentials`) |
@@ -1118,12 +1118,18 @@ of being cancelled. Nothing here has an opinion once the phase is `syncing`.
 
 Three properties are worth naming, because each was a bug first:
 
-- **The checklist is the status.** There is no banner at the top of the
-  settings page. Four lines, each a dot (green: answered, red: answered but
-  broken, outlined: not yet) with its answer beside it, say in one look whether
-  the module is in service — and a mailbox that stopped shows as a red dot on
-  the mailboxes line rather than as a fifth thing to read. A separate status block repeated what the
-  lines already said.
+- **The card is the status (#508).** There is no banner at the top of the
+  settings page. One card of rows (`res.config.settings._setup_rows()`, drawn
+  by the `mailpro_rows` widget): Pantalytics Account, Email Provider, Internal
+  Domains, Mailboxes, each a label, a grey value and a chevron, the whole row
+  the click. Red is a count badge and one short line, and only for what broke
+  after set-up (a stopped mailbox is `1 stopped syncing` on the mailboxes
+  row). During the first set-up there is no red: rows appear one step at a
+  time, the first one not done reads "Set Up", and a row once reached never
+  hides again. The Notification Mailbox is not on the card; it is a row of
+  the Email Provider level (`pan.mail.provider.level_rows`), with one grey
+  footer naming the mailbox that sends while none is ticked (#509).
+  `docs/plans/setup-flow.md` is the design.
 - **Half a provider is no provider.** Choosing one and filling in its
   application registration were two steps; a provider without its registration
   cannot do anything, so they are one answer. Two steps that can never be
@@ -1152,27 +1158,11 @@ Three properties are worth naming, because each was a bug first:
   and the invite button lives on the user list, where the users are. A second
   copy in Settings was a second front door to one action. The end of the line
   below points at that list; it does not copy the button.
-- **The line has an end (#391, #415).** Five steps done
-  (`pan.mail.setup.up_and_running`): the checklist folds into one
-  line, "Mail Pro is up and running", with Show setup under it. Done is green,
-  and on step 5 amber too: a personal mailbox carrying the system email works
-  and a shared one is a recommendation (#387), so the line keeps step 5's own
-  sentence under its headline, linked to Mailboxes. Red, the open dot, or
-  another step's amber keep the checklist. The checklist is configuration
-  only: the first mail on a record is an onboarding moment, not a setting, so
-  it is not waited for here. The heartbeat's `setup.done` carries this answer,
-  and the Pantalytics app walks the person to their first mail from it. The dot colours
-  are decided once, in `pan.mail.setup.step_dots`; the view draws the word and
-  the end of the line asks whether all five are done, so the two cannot
-  disagree. Not sticky: a step that turns red later unfolds the checklist,
-  because that is where the red dot is. The confetti is once per database
-  (`pan_mail_pro.up_and_running_at`, spent by `celebrate_once` from the page
-  that first draws the line) and never under `prefers-reduced-motion`. The one
-  next action, Invite your colleagues to connect their mailbox, opens the
-  internal users with no mailbox connected on Odoo's own user list, where Send
-  Mail Pro invite already is. Beside it, secondary, Take the tour opens the
-  Inbox with `pan_mail_tour` in the context, and the Inbox starts its tour
-  (#393) once the list has mail, as its "?" would, recorded as seen.
+- **Done is configuration only (#391, #415).** Five answers done
+  (`pan.mail.setup.up_and_running`, read off `step_dots`) is the heartbeat's
+  `setup.done`, and the Pantalytics app walks the person to their first mail
+  from it. The settings page drew this as an up-and-running line with
+  confetti until #508; a card with no red and no "Set Up" says the same.
 
 ---
 
@@ -3365,19 +3355,16 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   unreadable anyway because it goes through `decrypt_value`.
 - **Check Approval is a button, not a poll loop.** The admin knows when they
   approved. Dropped: the page does not refresh itself.
-- **The account is step 1 of the checklist, and until it is answered the
-  page is that step and About.** Steps 2 to 5 are hidden until step 1 is
-  green (`x_setup_account_done`, an entitled link): before connecting, and
-  after the link broke. Every one of them configures a product that will
-  not sync, and a checklist you cannot finish reads as the broken thing on
-  the screen. One screen, one action, and the action is the fix for the
-  state: Connect to Pantalytics; Connect again for a refused or revoked key
-  (`DEAD_STATUSES`, which `action_connect` clears itself, so there is no
-  Disconnect first). Those two, and Check approval while pending, stay on
-  the line because there is no page to open yet. A connected link with
-  something wrong (no plan, an answer that lapsed, the month's mails used)
-  only reports it on the line; Choose a plan, Add a card and Check again
-  are on the account page its row opens (`mail_paused`, `check_again`,
+- **The account is the first row of the card, and until it is answered it
+  is the only one** (#508). The provider row appears once the link is
+  connected, and stays once it has: a link that broke later is a red count
+  and one line on the account row (`Disconnected`, `No Plan`, `Incoming
+  Paused`), never rows hiding. The row is the one action: with no link, a
+  lapsed pairing or a refused or revoked key (`DEAD_STATUSES`) it starts the
+  pairing (`action_connect_open`, the same call the Inbox's gate makes);
+  while pending it collects the key if it was approved or reopens the
+  approval page; connected, it opens the account page, where Choose a plan,
+  Add a card, Check again and Disconnect are (`mail_paused`, `check_again`,
   #382). Step 1 is not in `pan.mail.setup`'s
   tuple: `sync_allowed()` is asked by the same callers with a refusal that
   names the exact state, which a generic "step 1 is open" would hide; the
@@ -3592,12 +3579,15 @@ moves. For the Pantalytics app `credentials_set` is "this Odoo is connected
 to Pantalytics, or holds the app's id from an earlier sign-in": step 2 then
 reads done once the row exists, and a lapsed connection never reads as a
 missing registration, because the refresh needs nothing from us. With no
-row yet, step 2's row makes one (`action_open_current`: Microsoft 365
-through the app, saved) and opens its form, whose one primary button is
-**Sign in with Microsoft** while the provider is not connected (Sign in with
-Google for a Gmail row with its client). The verify dialog is for an own
-registration only: on the app there is nothing typed to verify, and closing
-the dialog used to leave a form with nothing to press (3 Nov, #382).
+row yet, the Email Provider row makes one (`action_open_current`: Microsoft
+365 through the app, saved) and opens the Email Provider level on it (#508):
+Microsoft 365, Google Workspace and Other (IMAP/SMTP) as rows. Microsoft 365
+starts the sign-in through the app directly; Google Workspace opens a level
+with the OAuth client's two values and Sign In with Google; Other opens the
+IMAP account form. On a row still on its own app, Microsoft 365 and Signed In
+As both call `action_switch_to_pantalytics`. Nothing on the level edits an
+own registration any more: it is read by the accounts still on it and
+cleared by `_forget_unused_own_registration`.
 
 One sign-in, in order:
 
@@ -3979,7 +3969,7 @@ eight groups:
 | Providers | `test_microsoft_provider.py`, `test_google_provider.py`, `test_imap_provider.py`, `test_imap_live.py`, `test_pan_mail_provider.py`, `test_mail_account.py` | Wire-level behaviour per vendor, the application registration, and the credential rows behind them |
 | Pipeline | `test_incoming_sync.py`, `test_incoming_sync_gmail.py`, `test_incoming_mail.py`, `test_incoming_gates.py`, `test_internal_domains.py`, `test_mail_matcher.py`, `test_thread_drift.py`, `test_reply_sync.py`, `test_attachments.py`, `test_routing_log.py`, `test_mail_coverage.py`, `test_sync_sends_nothing.py` | Fetch → filter → match → post, the reply that comes back to its record, and the one invariant of the sync's outbound side |
 | Sending | `test_outgoing_mail.py`, `test_outgoing_threading.py`, `test_recipient_split.py`, `test_recipient_columns.py`, `test_no_mailbox_fallback.py`, `test_system_notifications.py`, `test_admin_notification_mailbox.py`, `test_internal_notes.py` | Routing, threading, one mail for the To line and one send per follower, what leaves when nothing is configured, the admin's own mailbox while no notification mailbox is ticked, and what a note never does |
-| Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
+| Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_setup_rows.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
 | The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_failed_reply.py`, `test_live_mailbox.py`, `test_remote_images.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py` | What the Inbox may show and to whom, every public method over RPC, read state, drafts, correcting a match and who may, a reply that failed and why, the live mailbox, remote images held until asked for, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
 | The outside | `test_oauth_routes.py`, `test_pantalytics_app.py`, `test_pantalytics_switch.py`, `test_connect_banner.py`, `test_license.py`, `test_inbox_gate.py`, `test_mail_limit.py`, `test_neutralized.py`, `test_copy.py`, `test_staging.py`, `test_hosting.py`, `test_errors.py`, `test_improve.py` | Every route this module opens and who may call it, signing in with Microsoft through the Pantalytics app and moving an own registration to it, the Pantalytics link and the Inbox's gate that connects it, the month's mails it counts and what it pauses over them, a copied database that must not talk to a provider and shows its outgoing mail in the host's catcher instead, and connects as staging of its production, where the Odoo runs and that an Odoo.sh staging branch is a copy, the error ledger, and what leaves for PostHog |
 | Migrations | `test_account_migration.py`, `test_rename_migration.py`, `test_provider_migration.py`, `test_sync_level_migration.py`, `test_session_schema_behind.py`, `test_cron_schema_behind.py`, `test_upgrade_columns.py`, `test_sync_cursor.py` | The scripts in `migrations/`, run against real rows, and the page load between a pull and the `-u` |

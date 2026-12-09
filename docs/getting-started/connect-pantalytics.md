@@ -1,8 +1,8 @@
 # Connect to Pantalytics
 
 Mail Pro works on an Odoo instance that is connected to a Pantalytics account.
-It is step 1 of the setup checklist. Until it is done, the Settings page shows
-that one step and the Inbox one button: sending through Odoo's own mail server
+It is the first row of Settings, Mail Pro, **Pantalytics Account**. Until it
+is done, the Settings page shows that one row and the Inbox one button: sending through Odoo's own mail server
 keeps working, incoming mail is not synced and no mailbox can be connected.
 
 You need a Pantalytics account. If you do not have one yet, you create it on
@@ -15,20 +15,19 @@ workspace afterwards, under **Members**.
 ## Connect
 
 1. Go to **Settings** and scroll to **Mail Pro**
-2. Press **Connect to Pantalytics**. The page moves to `mcp.pantalytics.com`,
-   with a short code already filled in
+2. Click the **Pantalytics Account** row, which reads **Set Up**. The page
+   moves to `mcp.pantalytics.com`, with a short code already filled in
 3. Sign in with your Pantalytics account, or create one
 4. Check that the page names this Odoo instance, and press **Approve**
-5. You land back in Odoo. Step 1 now shows the name of your Pantalytics
-   workspace (or **Connected**) and steps 2 to 5 appear below it. The arrow on step 1 opens the account page:
+5. You land back in Odoo. The row now reads **Connected** and the
+   **Email Provider** row appears below it. The Pantalytics Account row opens the account page:
    who connected it and when, the plan and its valid-until date, **Usage and
    billing**, and **Disconnect**
 
-Came back without approving? The Settings page shows the code and a link to
-the Pantalytics page. Approved but
-Odoo still says it is waiting? Press **Check approval**. Connected, but the
-page still says incoming mail is not synced? Open step 1 and press **Check
-again** on the account page: the instance asks Pantalytics once more, which
+Came back without approving? Click the row again: it opens the Pantalytics
+page once more, or picks up the approval if you gave it. Connected, but the
+row shows a red **1** and **Incoming Paused**? Open the row and press
+**Check again** on the account page: the instance asks Pantalytics once more, which
 it also does by itself every ten minutes.
 
 Only an administrator of the Pantalytics workspace can approve. If the page
@@ -47,7 +46,7 @@ administer, ask an administrator of that workspace to approve instead.
   Pantalytics cannot be reached, the last answer stays valid for 14 days;
   after that, incoming sync pauses until the next successful check. Sending
   never stops for a licence reason.
-- **Disconnect**, on the account page behind the arrow on step 1, forgets
+- **Disconnect**, on the account page behind the Pantalytics Account row, forgets
   the key. You can connect again at any time; the instance keeps its place in
   the workspace.
 
@@ -78,7 +77,7 @@ linked by hand. A staging copy also says that it is one, as a yes or no.
 Counts and rule names. When you connect, the Odoo URL is sent
 too so the approval page can name this instance, and the email address of the
 Pantalytics account that approved is stored in Odoo, on the account page
-behind step 1 of the Settings checklist.
+behind the Pantalytics Account row of Settings, Mail Pro.
 Never an address from your mail, a subject, a body or a name. See
 [Security](../security.md).
 

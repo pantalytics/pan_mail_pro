@@ -11,7 +11,7 @@ Before enabling incoming sync:
 
 ## Enabling Sync
 
-1. Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the arrow on step 4 of the checklist)
+1. Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the **Mailboxes** row of Settings, Mail Pro)
 2. Open a mailbox
 3. Replies in a conversation that is already in Odoo always come in, with no
    setting at all. Move the **Sync level** slider for the rest. Each stop

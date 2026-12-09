@@ -78,10 +78,10 @@ $mailpro-attention-text: if($mailpro-dark, #e8a317, #8a5a00);
     flex: none;
     width: 1.75rem;
     height: 1.75rem;
-    border: 1px solid var(--border-color, rgba(0, 0, 0, 0.12));
+    border: 1px solid var(--bs-border-color);
     border-radius: 0.375rem;
-    background: #fff;
-    color: #555;
+    background: var(--bs-body-bg);
+    color: var(--bs-secondary-color);
 
     img {
         width: 1.1rem;

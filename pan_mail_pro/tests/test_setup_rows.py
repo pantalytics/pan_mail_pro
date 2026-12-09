@@ -218,9 +218,13 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
     def test_no_notification_mailbox_names_the_admin_fallback(self):
         """#509: with none ticked, an administrator's own mailbox sends; the
         row asks for a shared one and the footer says which goes out now."""
-        self.notification_mailbox.sudo().is_notification_mailbox = False
         self.salesperson.sudo().write({
             groups_field(self.env): [(4, self.env.ref('base.group_system').id)]})
+        # Nothing ticked: the module never unticks the last one itself
+        # (`_refuse_losing_notifications`), a database from before #509 can.
+        self.env.cr.execute('UPDATE pan_mail_mailbox SET is_notification_mailbox = false '
+                            'WHERE id = %s', [self.notification_mailbox.id])
+        self.notification_mailbox.invalidate_recordset()
         notification = self._groups(self.salesperson)[1]
         self.assertEqual(notification['rows'][0]['value'], 'Set Up')
         self.assertEqual(notification['rows'][0]['tone'], 'link')
