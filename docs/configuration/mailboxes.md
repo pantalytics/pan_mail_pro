@@ -34,8 +34,17 @@ Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the arrow
 
 Not a third type: a tick box, **Notification Mailbox**, on the one mailbox
 that sends the system email (user invitations, password resets, activity
-reminders). It sends with its owner's credentials and is required before any
-mailbox may sync.
+reminders). It sends with its owner's credentials.
+
+You do not need one to finish setup. While no mailbox is ticked, the system
+email goes out from the administrator's own connected mailbox, and the
+**Notification Mailbox** step on Settings → Mail Pro shows that address with
+"We recommend a dedicated notifications mailbox". Replies to that email then
+land in the administrator's inbox.
+
+To switch later, create the mailbox (for example `notifications@`, which has
+to exist at Microsoft or Google first) and tick **Notification Mailbox** on
+it. Nothing else changes: from then on the system email goes out from there.
 
 ## Providers
 

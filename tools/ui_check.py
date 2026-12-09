@@ -448,7 +448,7 @@ class Checks:
             line = page.query_selector('.o_mailpro_running_msg')
             if not line or not line.is_visible():
                 self.fail('up and running with a personal notification mailbox shows no line for it')
-            elif ' '.join(line.inner_text().split()) != 'Personal mailbox':
+            elif ' '.join(line.inner_text().split()) != 'We recommend a dedicated notifications mailbox':
                 self.fail(f'the personal-mailbox line reads "{line.inner_text().strip()}"')
             else:
                 line.click()
@@ -4502,7 +4502,7 @@ class Checks:
             self.shot('settings-step5-personal.png')
             if len(dots) != 1 or 'o_mailpro_dot_attention' not in dots[0]:
                 self.fail(f'step 5 with a personal notification mailbox shows {dots}, not amber')
-            if 'Personal mailbox' not in msgs:
+            if 'We recommend a dedicated notifications mailbox' not in msgs:
                 self.fail(f'step 5 with a personal notification mailbox reads {msgs}')
             self.click_row(step)
             page.wait_for_selector('.o_list_view', timeout=30000)
@@ -4533,7 +4533,7 @@ class Checks:
             step, dots, msgs = step_5()
             if any('o_mailpro_dot_attention' in d for d in dots):
                 self.fail('step 5 stays amber once a shared mailbox carries the system email')
-            if 'Personal mailbox' in msgs:
+            if 'We recommend a dedicated notifications mailbox' in msgs:
                 self.fail('step 5 still says personal once a shared mailbox carries it')
         finally:
             self.call('pan.mail.mailbox', 'write', [carrier['id']],

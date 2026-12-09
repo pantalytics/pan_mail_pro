@@ -321,8 +321,8 @@
                         <field name="x_notification_access_state" invisible="1"/>
                         <field name="x_notification_mailbox_type" invisible="1"/>
                         <!-- Amber while a personal mailbox carries the system
-                             email (#387): it works, and a shared mailbox
-                             with the flag is the better way. A step that has
+                             email (#387, #509): it works, and a dedicated
+                             mailbox with the flag is the better way. A step that has
                              stopped is one dot, not two: the red wins. -->
                         <span class="o_mailpro_dot o_mailpro_dot_ok" role="img" aria-label="Done" title="Done"
                               invisible="x_notification_dot != 'ok'"/>
@@ -336,7 +336,8 @@
                             <div class="o_mailpro_step_head">
                                 <span class="o_mailpro_step_name">Notification Mailbox</span>
                                 <!-- One address: the mailbox ticked to send
-                                     Odoo's own email. -->
+                                     Odoo's own email, or the administrator's
+                                     own that sends it while none is. -->
                                 <span class="o_mailpro_step_value" invisible="not x_notification_mailbox_email">
                                     <field name="x_notification_mailbox_email" nolabel="1" readonly="1"/>
                                 </span>
@@ -353,9 +354,12 @@
                                  invisible="x_notification_access_state != 'broken'">
                                 <field name="x_notification_access_msg" nolabel="1" readonly="1"/>
                             </div>
+                            <!-- Amber is done, with a recommendation: a
+                                 person's own mailbox sends it, the ticked one
+                                 or an administrator's while none is (#509). -->
                             <div class="o_mailpro_step_msg o_mailpro_msg_attention"
-                                 invisible="x_notification_access_state == 'broken' or not x_setup_notification_done or x_notification_mailbox_type != 'personal'">
-                                Personal mailbox
+                                 invisible="x_notification_dot != 'attention'">
+                                We recommend a dedicated notifications mailbox
                             </div>
                         </div>
                         <!-- The Mailboxes list, where the notification

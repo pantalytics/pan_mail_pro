@@ -1246,7 +1246,7 @@ class PanMailMailbox(models.Model):
         if self._origin.id:
             return
         team = self.mailbox_type == 'shared' and not self.is_notification_mailbox
-        if team and self.search_count([('is_notification_mailbox', '=', True)], limit=1):
+        if team and self.env['mail.mail']._notification_mailbox():
             self.sync_level = 'everyone'
         elif not team:
             self.sync_level = 'replies'
@@ -2074,18 +2074,16 @@ class PanMailMailbox(models.Model):
 
     @api.constrains('sync_level')
     def _check_notification_mailbox_for_sync(self):
-        """Ensure notification mailbox exists before any sync is switched on."""
+        """Ensure system email has a mailbox to leave from before any sync is
+        switched on: the ticked one, or an administrator's own while none is
+        (`mail.mail._notification_mailbox`, #509)."""
         for record in self:
             if record._syncs_more_than_replies() and not record.is_notification_mailbox:
-                notification_mailbox = self.search([
-                    ('is_notification_mailbox', '=', True),
-                    ('active', '=', True),
-                ], limit=1)
-                if not notification_mailbox:
+                if not self.env['mail.mail']._notification_mailbox():
                     raise ValidationError(_(
-                        'A Notification mailbox is required before a mailbox can sync. '
-                        'Tick "Notification Mailbox" on the mailbox that should send '
-                        'system email first.'
+                        'A mailbox for system email is required before a mailbox can '
+                        'sync. Connect your own mailbox, or tick "Notification '
+                        'Mailbox" on the mailbox that should send system email.'
                     ))
 
     @api.constrains('route_to_team', 'alias_id')

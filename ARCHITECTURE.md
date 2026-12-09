@@ -1108,7 +1108,7 @@ condition of its own.
 | 2 | Email provider | the in-use `pan.mail.provider` row, with its application registration complete — or, for IMAP, its accounts |
 | 3 | Internal domains | at least one `pan.mail.domain` row |
 | 4 | Mailboxes | a dot, not a gate: one mailbox that is not stopped and has working credentials (`_has_working_credentials`) |
-| 5 | Notification mailbox | a mailbox with `is_notification_mailbox` ticked that can send |
+| 5 | Notification mailbox | a mailbox with `is_notification_mailbox` ticked that can send, or while none is ticked, an administrator's own mailbox that can (#509) |
 
 Steps 1, 2, 3 and 5 are mandatory; step 4 is on the checklist and not in the
 phase (#415), so sync starts on the same answers as before. There is no partial service: while the phase is `setup`
@@ -1198,6 +1198,22 @@ it is a property of one mailbox, and the one exception left is explicit: the
 notification mailbox is personal but sendable by any author, because that is the
 job it exists to do.
 
+**Until one is ticked, an administrator's own mailbox does the job** (#509,
+`mail.mail._admin_notification_mailbox`). A dedicated `notifications@` has to
+exist at Microsoft or Google first, and that was the step customers could not
+take alone: Qubic named one their tenant did not have, setup stood on step 5
+and the fetch cron failed every minute. So `_notification_mailbox()` answers
+the ticked mailbox, and while none is, the oldest personal mailbox of a
+`base.group_system` user, preferring one whose credentials work. Every reader
+asks that one method (the route, the phase, step 5, the sync constraint), so
+the fallback finishes setup and sync starts. Step 5 is amber, done with a
+recommendation: the address, and "We recommend a dedicated notifications
+mailbox". Ticking a mailbox later is the whole switch. Only while *nothing* is
+ticked: a ticked mailbox that cannot send fails saying so and is never quietly
+replaced, and a copy routes to the same fallback among its archived mailboxes.
+A colleague's mailbox is never the fallback: a plain user's sign-in does not
+decide where everybody's password resets come from.
+
 Which credentials a mailbox runs on is asked of the provider
 (`resolve_sending_account` / `resolve_receiving_account`), never assumed by the
 caller: only Microsoft 365 lets one person send as another with their own token.
@@ -1248,7 +1264,7 @@ no owner; nothing is borrowed from the sender.
 **Notification** — for system mail (activity reminders, mentions). Uses the
 owner's token, and only one may be active. **Required before any mailbox can
 enable incoming sync**, because mail triggered by an external author has to go
-out from somewhere.
+out from somewhere; an administrator's own mailbox counts while none is ticked.
 
 ### Connected as
 
@@ -1930,10 +1946,11 @@ mail.compose.message — x_send_from_mailbox_id = selected mailbox
 mail.mail._resolve_route()
   One answer, in this order:
     1. the composer's choice
-    2. system notification → notifications@
+    2. system notification → notifications@ (the admin's own
+       mailbox while none is ticked)
        (account mail: a password reset, an invitation, a portal
         access grant — or mail to one of our own employees)
-    3. no author at all → notifications@
+    3. no author at all → notifications@ (same)
     4. the author's default mailbox
   Anything unanswerable raises RoutingError and the mail FAILS.
   It is never rerouted to a different sender.
@@ -3052,9 +3069,11 @@ reading the credentials, because a phase that waited for a sign-in would stop
 sync on every upgraded database. The one exception on the dot is a row still on
 its own Azure app, amber whatever its status until it has moved (#369).
 
-Step 4 takes the same rule (#387): amber with "System email from a personal
-mailbox" while the notification mailbox's own Type (`provider_type`) is personal
-(`x_notification_mailbox_type`), green once a shared mailbox carries the flag.
+Step 5 takes the same rule (#387, #509): amber with "We recommend a dedicated
+notifications mailbox" while the notification mailbox's own Type
+(`provider_type`) is personal (`x_notification_mailbox_type`) or no mailbox is
+ticked and an administrator's own sends the system email, green once a shared
+mailbox carries the flag.
 The flag itself hides and skips nothing any more: the first mailbox
 anyone adds is their own and carries the flag on its own, so its sync level,
 its owner's sync level on My Preferences, its place in the Inbox and the
@@ -3959,7 +3978,7 @@ eight groups:
 | Contracts | `test_provider_contract.py` | Every provider answers the contract identically |
 | Providers | `test_microsoft_provider.py`, `test_google_provider.py`, `test_imap_provider.py`, `test_imap_live.py`, `test_pan_mail_provider.py`, `test_mail_account.py` | Wire-level behaviour per vendor, the application registration, and the credential rows behind them |
 | Pipeline | `test_incoming_sync.py`, `test_incoming_sync_gmail.py`, `test_incoming_mail.py`, `test_incoming_gates.py`, `test_internal_domains.py`, `test_mail_matcher.py`, `test_thread_drift.py`, `test_reply_sync.py`, `test_attachments.py`, `test_routing_log.py`, `test_mail_coverage.py`, `test_sync_sends_nothing.py` | Fetch → filter → match → post, the reply that comes back to its record, and the one invariant of the sync's outbound side |
-| Sending | `test_outgoing_mail.py`, `test_outgoing_threading.py`, `test_recipient_split.py`, `test_recipient_columns.py`, `test_no_mailbox_fallback.py`, `test_system_notifications.py`, `test_internal_notes.py` | Routing, threading, one mail for the To line and one send per follower, what leaves when nothing is configured, and what a note never does |
+| Sending | `test_outgoing_mail.py`, `test_outgoing_threading.py`, `test_recipient_split.py`, `test_recipient_columns.py`, `test_no_mailbox_fallback.py`, `test_system_notifications.py`, `test_admin_notification_mailbox.py`, `test_internal_notes.py` | Routing, threading, one mail for the To line and one send per follower, what leaves when nothing is configured, the admin's own mailbox while no notification mailbox is ticked, and what a note never does |
 | Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
 | The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_failed_reply.py`, `test_live_mailbox.py`, `test_remote_images.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py` | What the Inbox may show and to whom, every public method over RPC, read state, drafts, correcting a match and who may, a reply that failed and why, the live mailbox, remote images held until asked for, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
 | The outside | `test_oauth_routes.py`, `test_pantalytics_app.py`, `test_pantalytics_switch.py`, `test_connect_banner.py`, `test_license.py`, `test_inbox_gate.py`, `test_mail_limit.py`, `test_neutralized.py`, `test_copy.py`, `test_staging.py`, `test_hosting.py`, `test_errors.py`, `test_improve.py` | Every route this module opens and who may call it, signing in with Microsoft through the Pantalytics app and moving an own registration to it, the Pantalytics link and the Inbox's gate that connects it, the month's mails it counts and what it pauses over them, a copied database that must not talk to a provider and shows its outgoing mail in the host's catcher instead, and connects as staging of its production, where the Odoo runs and that an Odoo.sh staging branch is a copy, the error ledger, and what leaves for PostHog |
