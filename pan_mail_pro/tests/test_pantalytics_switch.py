@@ -459,10 +459,12 @@ class TestTheNudgeAndTheCleanup(TransactionCase):
         form, _page = self._arch_text('pan.mail.provider',
                                       'pan_mail_pro.view_pan_mail_provider_azure_form')
         self.assertEqual(sorted(f.get('name') for f in form.xpath('//field')),
-                         ['client_id', 'client_secret', 'redirect_uri', 'tenant_id'])
+                         ['client_id', 'client_secret', 'redirect_uri', 'registration_fix',
+                          'registration_reason', 'tenant_id'])
         self.assertFalse(form.xpath('//field[@required]'))
-        self.assertEqual(sorted(a.get('name') for a in form.xpath('//a[@type="object"]')),
+        self.assertEqual(sorted({a.get('name') for a in form.xpath('//a[@type="object"]')}),
                          ['action_sign_in', 'action_switch_to_pantalytics'])
+        self.assertEqual(self.row.action_open_row('azure_app')['res_id'], self.row.id)
         self.assertFalse(form.xpath('//button'), 'an action is a row, not a button')
 
 

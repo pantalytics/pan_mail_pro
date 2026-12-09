@@ -272,3 +272,9 @@ $mailpro-sync-flash: 0.4s;
     60% { transform: scale(1.18); }
     100% { transform: scale(1); }
 }
+
+// On the Sync Level level the slider sits under the rows (Set By): one
+// width for every block on a level, the rows' own.
+.o_mailpro_level .o_mailpro_sync_level {
+    max-width: 46rem;
+}

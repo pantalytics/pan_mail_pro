@@ -30,7 +30,7 @@ from odoo import _, api, fields, models
 from odoo.exceptions import AccessError
 
 from .neutralization import database_is_copy
-from .pan_mail_license import IMPROVE_REFUSED_PARAM, STATUS_SELECTION
+from .pan_mail_license import BROKEN_STATUSES, IMPROVE_REFUSED_PARAM, STATUS_SELECTION
 from .pan_mail_provider import PROVIDER_STATUS_SELECTION, domains_row, settle_set_up
 
 _logger = logging.getLogger(__name__)
@@ -367,7 +367,7 @@ class ResConfigSettings(models.TransientModel):
                 row['count'] = 1
             else:
                 row['todo'] = True
-        elif self.x_license_status in ('invalid', 'revoked', 'canceled') \
+        elif self.x_license_status in BROKEN_STATUSES \
                 or self.x_license_sync_blocked or self.x_license_mail_paused:
             row['count'] = 1
         else:

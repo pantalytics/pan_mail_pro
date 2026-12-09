@@ -82,14 +82,91 @@ def error_text(error):
     return '%s (%s)' % (head, '; '.join(causes)) if causes else head
 
 
+# What a stored failure says, by kind: the words of the red row, the plain
+# sentence the mailbox form and the Inbox show, and the one fix row under
+# the red row. Read off the raw text the run and the mailbox keep
+# (`error_text`), never off a translated sentence. First match wins, so the
+# specific kinds come before the broad ones.
+_SIGN_IN_EXPIRED = ('invalid_grant', 'expired or been revoked', 'token_revoked',
+                    'reconnect your', 'refresh token')
+_APP_REFUSED = ('invalid_client', 'unauthorized_client', 'application credentials',
+                "mail pro's microsoft app", 'aadsts7000')
+_NO_SIGN_IN = ('no usable credentials', 'has no connected', 'no connected',
+               'nobody is connected', 'has no owner', 'has no credentials', 'sign in to ')
+_LOGIN_REFUSED = ('authentication failed', 'authenticationfailed', 'login failed',
+                  'invalid credentials', '535 ', 'auth failed')
+_NO_MAILBOX = ('mailboxnotenabled', 'resourcenotfound', 'no mailbox at',
+               'mailbox not found', 'mailboxnotfound')
+_ACCESS_DENIED = ('erroraccessdenied', 'access denied', 'accessdenied', 'forbidden',
+                  'erroritemnotfound', '403', 'may not', 'not allowed', 'insufficient')
+_BUSY = ('503', '502', '504', '429', 'service unavailable', 'too many requests',
+         'throttl', 'server busy', 'bad gateway', 'gateway timeout')
+
+
+# The keys of a fix row (`pan.mail.mailbox._fix_row`) a run passes on.
+FIX_KEYS = ('sign_in', 'pick_owner', 'check_access', 'run_now', 'server_login', 'provider')
+
+
+def failure_kind(message):
+    """The kind of a stored failure, one of the keys of `FAILURE_TEXT`."""
+    text = (message or '').lower()
+    for kind, words in (('sign_in_expired', _SIGN_IN_EXPIRED),
+                        ('app_refused', _APP_REFUSED),
+                        ('no_sign_in', _NO_SIGN_IN),
+                        ('login_refused', _LOGIN_REFUSED),
+                        ('no_mailbox', _NO_MAILBOX),
+                        ('access_denied', _ACCESS_DENIED),
+                        ('unreachable', _UNREACHABLE),
+                        ('busy', _BUSY)):
+        if any(word in text for word in words):
+            return kind
+    return 'refused'
+
+
+def failure_text(kind):
+    """(words, sentence, fix) of a kind: the red row, the plain sentence,
+    and the key of the one row that fixes it (`sign_in`, `check_access`,
+    `run_now`, `server_login`, `provider`). A function so the words are
+    translated in the reader's language, not at import."""
+    return {
+        'sign_in_expired': (_('Sign-In Expired'),
+                            _('The sign-in that reads this mailbox expired. Sign in again.'),
+                            'sign_in'),
+        'app_refused': (_('App Sign-In Refused'),
+                        _('The provider refused the app this Odoo signs in with. An '
+                          'administrator checks it under Settings, Mail Pro, Email Provider.'),
+                        'provider'),
+        'no_sign_in': (_('No Sign-In for This Address'),
+                       _('Nobody is signed in who can read this mailbox.'),
+                       'sign_in'),
+        'login_refused': (_('Login Refused'),
+                          _('The mail server refused the login of this mailbox.'),
+                          'server_login'),
+        'no_mailbox': (_('No Mailbox at This Address'),
+                       _('There is no mailbox at this address.'),
+                       'check_access'),
+        'access_denied': (_('Access Denied'),
+                          _('The sign-in may not open this mailbox. Give it access in your '
+                            'mail admin, then check access again.'),
+                          'check_access'),
+        'unreachable': (_('Provider Unreachable'),
+                        _('The provider could not be reached. The sync tries again every '
+                          'minute.'),
+                        'run_now'),
+        'busy': (_('Provider Busy'),
+                 _('The provider asked the sync to wait. It tries again every minute.'),
+                 'run_now'),
+        'refused': (_('Provider Refused'),
+                    _('The provider refused the last sync run.'),
+                    'check_access'),
+    }[kind]
+
+
 def failure_words(message):
-    """A run's failure in one to three words, for a red row: whether the
+    """A run's failure in one to three words, for a red row: why the
     provider could not be reached or answered no. The sentence it said is
     in the error ledger, never on the row."""
-    text = (message or '').lower()
-    if any(word in text for word in _UNREACHABLE):
-        return _('Could Not Connect')
-    return _('Provider Refused')
+    return failure_text(failure_kind(message))[0]
 
 
 class PanMailSyncRun(models.Model):
@@ -205,7 +282,7 @@ class PanMailSyncRun(models.Model):
             run.failed_count = (run.error_count or 1) if run.state == 'failed' else 0
 
     @api.depends('run_label', 'took_text', 'read_count', 'linked_count', 'state', 'message',
-                 'log_ids.needs_review', 'log_ids.target_name')
+                 'log_ids.needs_review', 'log_ids.landed_on')
     def _compute_rows(self):
         for run in self:
             facts = [
@@ -218,10 +295,15 @@ class PanMailSyncRun(models.Model):
             ]
             groups = []
             if run.state == 'failed':
-                # Why, in one to three red words; the sentence is in the
-                # error ledger.
-                groups.append({'rows': [{'key': 'reason', 'label': failure_words(run.message),
-                                         'tone': 'danger', 'chevron': False}]})
+                # Why, in one to three red words, and the one row that fixes
+                # it under them; the sentence is in the error ledger.
+                words, _sentence, fix = failure_text(failure_kind(run.message))
+                reason = [{'key': 'reason', 'label': words, 'tone': 'danger',
+                           'chevron': False}]
+                fix_row = run.mailbox_id._fix_row(fix) if fix and run.mailbox_id else None
+                if fix_row:
+                    reason.append(fix_row)
+                groups.append({'rows': reason})
             groups.append({'rows': facts})
             mails = []
             for log in run.log_ids:
@@ -230,7 +312,7 @@ class PanMailSyncRun(models.Model):
                 if log.review_badge:
                     row['count'] = 1
                 else:
-                    row['value'] = log.target_name or ''
+                    row['value'] = log.landed_on or ''
                 mails.append(row)
             if mails:
                 groups.append({'title': _('Mails'), 'rows': mails})
@@ -240,6 +322,9 @@ class PanMailSyncRun(models.Model):
         """A mail of the run opens where it was routed; one that waits for
         review opens its own log line, which carries the suggestion."""
         self.ensure_one()
+        if key in FIX_KEYS:
+            # The fix under a failed run's reason: the mailbox's own row.
+            return self.mailbox_id.action_open_row(key)
         if not key.startswith('log:'):
             return False
         log = self.log_ids.filtered(lambda line: str(line.id) == key[4:])

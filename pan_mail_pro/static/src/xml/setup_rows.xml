@@ -53,6 +53,9 @@
                                 </span>
                                 <span t-elif="row.value" class="o_mailpro_row_value"
                                       t-att-class="row.tone === 'link' ? 'o_mailpro_row_link' : 'text-muted'" t-esc="row.value"/>
+                                <i t-if="row.pick and row.check" class="fa fa-check o_mailpro_row_check"
+                                   aria-hidden="true"/>
+                                <span t-if="row.pick and row.check" class="visually-hidden">Selected</span>
                                 <i t-if="this.opens(row) and !row.action and !row.destructive and row.chevron !== false"
                                    class="fa fa-chevron-right text-muted o_mailpro_row_chevron" aria-hidden="true"/>
                             </t>

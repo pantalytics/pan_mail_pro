@@ -3809,10 +3809,12 @@ class Checks:
         return True
 
     def provider_level_own_app(self):
-        """The seed's own Azure app (#369): Signed In As is a red count
-        with a chevron, and none of Azure's fields are on the level. One
-        level down they are, with Sign In and the move to Mail Pro's app
-        as rows, so a secret that runs out can still be replaced."""
+        """The seed's own Azure app (#369): Signed In As states who, and a
+        row named after the level it opens, Your Azure App, carries the red
+        count. That level leads with the reason in plain words and the one
+        fix under it, so the count is never a riddle; the Azure values sit
+        below, with Sign In as a row. A sign-in that ran out says so there
+        and offers Sign In first."""
         page = self.page
         if not self.open_provider_row():
             return
@@ -3820,29 +3822,53 @@ class Checks:
         rows = {r['key']: r for r in map(self.read_row, level)}
         self.shot('provider-level-own-app.png')
         who = rows.get('signed_in', {})
-        if (who.get('count'), who.get('line'), who.get('chevron')) != ('1', '', True):
-            self.fail(f'Signed In As on an own app reads {who}')
+        if who.get('count') or who.get('line'):
+            self.fail(f'Signed In As on an own app reads {who}; the count belongs '
+                      'on the row of the level that explains it')
+        app = rows.get('azure_app', {})
+        if (app.get('label'), app.get('count'), app.get('line'), app.get('chevron')) != (
+                'Your Azure App', '1', '', True):
+            self.fail(f'the own app has no red "Your Azure App" row: {app}')
         text = page.inner_text('.o_form_view')
         for gone in ('Application (client) ID', 'Directory (tenant) ID', 'Pantalytics app',
                      'deprecated', 'Sign in through', 'Client Secret'):
             if gone in text:
                 self.fail(f'the Email Provider level shows "{gone}"')
         self.level_bare('the own-app level')
-        self.click_row(next(r for r in level if r.get_attribute('data-key') == 'signed_in'))
+        self.click_row(next(r for r in level if r.get_attribute('data-key') == 'azure_app'))
         try:
             page.wait_for_selector('.o_form_view .o_mailpro_azure', timeout=30000)
         except Exception:
-            self.fail('Signed In As on an own app does not open its Azure values: '
+            self.fail('Your Azure App does not open its Azure values: '
                       + (self.dialog_in_the_way() or page.url))
             return
         page.wait_for_timeout(800)
         self.shot('provider-level-azure.png')
+        title = ' '.join(page.inner_text('.o_form_view .oe_title').split()) \
+            if page.query_selector('.o_form_view .oe_title') else ''
+        if title != 'Your Azure App':
+            self.fail(f'the row says "Your Azure App" and the level it opens is "{title}"')
         for name in ('client_id', 'client_secret', 'tenant_id', 'redirect_uri'):
             if not page.query_selector(f'.o_form_view .o_field_widget[name={name}]'):
                 self.fail(f'the own Azure app level has no {name}')
+
+        def reason_and_fix():
+            group = page.query_selector('.o_form_view .o_mailpro_azure_reason')
+            if not group or not group.is_visible():
+                return None, []
+            visible = [r for r in group.query_selector_all('.o_mailpro_row') if r.is_visible()]
+            first = visible[0] if visible else None
+            reason = ' '.join(first.inner_text().split()) if first \
+                and 'o_mailpro_row_danger' in (first.get_attribute('class') or '') else None
+            return reason, [' '.join(r.inner_text().split()) for r in visible[1:]]
+
+        reason, fix = reason_and_fix()
+        if reason != 'Uses Your Own App' or fix != ["Use Mail Pro's Microsoft App"]:
+            self.fail(f'the own Azure app level leads with {reason!r} {fix}, not the '
+                      "reason and Use Mail Pro's Microsoft App under it")
         actions = [' '.join(a.inner_text().split()) for a in
                    page.query_selector_all('.o_form_view .o_mailpro_row_action') if a.is_visible()]
-        if actions != ['Sign In with Microsoft', "Use Mail Pro's Microsoft App"]:
+        if actions != ["Use Mail Pro's Microsoft App", 'Sign In with Microsoft']:
             self.fail(f'the own Azure app level offers {actions}')
         if self.sheet_buttons():
             self.fail(f'the own Azure app level has a button {self.sheet_buttons()}; '
@@ -3851,6 +3877,34 @@ class Checks:
                                '.o_form_view .o_mailpro_rows button[role=listitem]'):
             self.fail('an interactive row is announced as a list item')
         self.level_bare('the own Azure app level')
+
+        # Broken: every sign-in through the own app ran out.
+        token_fields = ['refresh_token_encrypted', 'access_token_encrypted', 'token_expiry']
+        own = self.call('pan.mail.account', 'search_read',
+                        [('provider', '=', 'outlook'), ('registration', '=', 'own')],
+                        fields=token_fields)
+        if not own:
+            return
+        try:
+            self.call('pan.mail.account', 'write', [a['id'] for a in own],
+                      {'refresh_token_encrypted': False, 'access_token_encrypted': False})
+            page.reload(wait_until='domcontentloaded')
+            page.wait_for_selector('.o_form_view .o_mailpro_azure', timeout=30000)
+            page.wait_for_timeout(1000)
+            self.shot('provider-level-azure-broken.png')
+            reason, fix = reason_and_fix()
+            if reason != 'Sign-In Expired' or fix != ['Sign In with Microsoft']:
+                self.fail(f'an own app whose sign-in ran out leads with {reason!r} {fix}, '
+                          'not "Sign-In Expired" and Sign In under it')
+            actions = [' '.join(a.inner_text().split()) for a in
+                       page.query_selector_all('.o_form_view .o_mailpro_row_action')
+                       if a.is_visible()]
+            if actions.count('Sign In with Microsoft') != 1:
+                self.fail(f'the broken own app level offers Sign In twice: {actions}')
+        finally:
+            for account in own:
+                self.call('pan.mail.account', 'write', [account['id']],
+                          {name: account[name] for name in token_fields})
 
     def provider_level_choice(self):
         """Nothing signed in: the level is "Email Provider" and three rows,
@@ -4101,7 +4155,9 @@ class Checks:
                             'until someone signs in again.'):
                 self.fail(f'the Disconnect confirm reads "{sentence}"')
             self.shot('provider-disconnect-confirm.png')
-            page.click('.modal .modal-footer button.btn-primary')
+            if not page.query_selector('.modal .modal-footer button.btn-danger'):
+                self.fail('the Disconnect confirm is not a red button')
+            page.click('.modal .modal-footer button.btn-danger')
             page.wait_for_timeout(2500)
             self.open_provider_row()
             after = [r.get_attribute('data-key') for r in self.level()]
@@ -4164,6 +4220,162 @@ class Checks:
         if not page.query_selector(f'{owner} input'):
             self.fail('the shared mailbox does not let its owner be picked')
         self.shot('mailbox-notification-sync.png')
+
+    def notification_picker(self):
+        """The Notification Mailbox row opens a level of that name: the
+        mailboxes as rows, a check on the one that sends, New Mailbox last
+        in the link colour. A click on another mailbox makes it the one in
+        a single write and comes back; the row then names it. Switched back
+        after, so the seed is as it was."""
+        page = self.page
+        carrier = self.call('pan.mail.mailbox', 'search_read',
+                            [('is_notification_mailbox', '=', True)], fields=['email'])
+        if not carrier:
+            self.fail('the seed has no notification mailbox for the picker')
+            return
+        carrier = carrier[0]
+
+        def picker():
+            if not self.open_provider_row():
+                return None
+            row = next((r for r in self.level()
+                        if r.get_attribute('data-key') == 'notification'), None)
+            if not row:
+                self.fail('the Email Provider level has no Notification Mailbox row')
+                return None
+            self.click_row(row)
+            try:
+                page.wait_for_selector('.o_form_view .o_mailpro_row[data-key^="notify:"]',
+                                       timeout=30000)
+            except Exception:
+                self.fail('Notification Mailbox does not open a picker: '
+                          + (self.dialog_in_the_way() or page.url))
+                return None
+            page.wait_for_timeout(800)
+            return [r for r in page.query_selector_all('.o_form_view .o_mailpro_row')
+                    if r.is_visible()]
+
+        def choose(rows, mailbox):
+            target = next((r for r in rows if r.get_attribute('data-key')
+                           == f'notify:{mailbox["id"]}'), None)
+            if not target:
+                self.fail(f'the picker has no row for {mailbox["email"]}')
+                return False
+            self.click_row(target)
+            try:
+                page.wait_for_selector('.o_form_view .o_mailpro_row[data-key="notification"]',
+                                       timeout=30000)
+            except Exception:
+                self.fail(f'choosing {mailbox["email"]} does not come back to the Email '
+                          'Provider level: ' + (self.dialog_in_the_way() or page.url))
+                return False
+            page.wait_for_timeout(1000)
+            now = self.call('pan.mail.mailbox', 'search_read',
+                            [('is_notification_mailbox', '=', True)], fields=['email'])
+            if [m['email'] for m in now] != [mailbox['email']]:
+                self.fail(f'after choosing {mailbox["email"]} the notification mailboxes '
+                          f'are {[m["email"] for m in now]}')
+            row = page.query_selector('.o_form_view .o_mailpro_row[data-key="notification"]')
+            if mailbox['email'] not in ' '.join(row.inner_text().split()):
+                self.fail(f'back on the level the Notification Mailbox row reads '
+                          f'"{" ".join(row.inner_text().split())}", not {mailbox["email"]}')
+            return True
+
+        rows = picker()
+        if rows is None:
+            return
+        self.shot('notification-picker.png')
+        title = ' '.join(page.inner_text('.o_breadcrumb .active').split()) \
+            if page.query_selector('.o_breadcrumb .active') else ''
+        if title != 'Notification Mailbox':
+            self.fail(f'the row says Notification Mailbox and its level is "{title}"')
+        checked = [r.get_attribute('data-key') for r in rows
+                   if r.query_selector('.o_mailpro_row_check')]
+        if checked != [f'notify:{carrier["id"]}']:
+            self.fail(f'the picker ticks {checked}, not the notification mailbox')
+        last = rows[-1]
+        if last.get_attribute('data-key') != 'new_mailbox' or \
+                'o_mailpro_row_action' not in (last.get_attribute('class') or ''):
+            self.fail('New Mailbox is not the last row of the picker, in the link colour')
+        self.rows_only_report(rows, 'the Notification Mailbox picker')
+        healthy = [r for r in rows if (r.get_attribute('data-key') or '').startswith('notify:')
+                   and not r.query_selector('.o_mailpro_row_check')
+                   and not r.query_selector('.o_mailpro_row_count')]
+        if not healthy:
+            self.fail('the picker has no other mailbox that could take over')
+            return
+        other_id = int(healthy[0].get_attribute('data-key').split(':')[1])
+        other = self.call('pan.mail.mailbox', 'read', [other_id], ['email'])[0]
+        try:
+            if not choose(rows, other):
+                return
+            self.shot('notification-picker-switched.png')
+            rows = picker()
+            if rows is not None:
+                choose(rows, carrier)
+        finally:
+            self.call('pan.mail.mailbox', 'write', [carrier['id']],
+                      {'is_notification_mailbox': True})
+        self.error_free('the Notification Mailbox picker')
+
+    def breadcrumb_back_to_mail_pro(self):
+        """A level opened from the Mail Pro card says Settings in its
+        breadcrumb, and that crumb lands on the Mail Pro tab, not on the
+        first app of Settings."""
+        page = self.page
+        if not self.open_provider_row():
+            return
+        self.level()
+        crumb = page.query_selector('.o_breadcrumb .breadcrumb-item:not(.active) a, '
+                                    '.o_breadcrumb .breadcrumb-item a')
+        if not crumb:
+            self.fail('the Email Provider level has no breadcrumb back')
+            return
+        if ' '.join(crumb.inner_text().split()) != 'Settings':
+            self.fail(f'the crumb back from Email Provider reads "{crumb.inner_text()}"')
+        crumb.click()
+        try:
+            page.wait_for_selector('.app_settings_block[data-key=pan_mail_pro]', timeout=30000)
+            page.wait_for_selector(self.CARD_ROW, timeout=30000)
+        except Exception:
+            shown = page.eval_on_selector_all('.app_settings_block',
+                                              'els => els.map(e => e.dataset.key)')
+            self.fail(f'the Settings crumb lands on {shown}, not on Mail Pro')
+            return
+        page.wait_for_timeout(600)
+        self.shot('breadcrumb-back-settings.png')
+
+    def no_empty_fact_rows(self):
+        """A fact without a value is not drawn: no row on the account page,
+        the Email Provider level or a mailbox page reads a label and then
+        nothing."""
+        page = self.page
+        empties = """() => [...document.querySelectorAll('.o_form_view .o_mailpro_rows .o_mailpro_row')]
+            .filter(r => r.offsetParent && r.tagName === 'DIV'
+                    && !r.classList.contains('o_mailpro_row_danger')
+                    && !r.classList.contains('o_mailpro_row_setting')
+                    && !r.querySelector('.o_field_widget, .o_mailpro_row_value, .o_mailpro_row_count, .o_mailpro_row_check'))
+            .map(r => r.dataset.key)"""
+        rows = self.open_card()
+        account = next((r for r in rows if r.get_attribute('data-key') == 'account'), None)
+        if account:
+            self.click_row(account)
+            try:
+                page.wait_for_selector(self.ACCOUNT_PAGE_ROW, timeout=30000)
+                page.wait_for_timeout(800)
+                crumbs = ' '.join(page.inner_text('.o_breadcrumb').split())
+                if not crumbs.endswith('Pantalytics Account'):
+                    self.fail(f'the account page is called {crumbs!r} in its breadcrumb')
+                found = page.evaluate(empties)
+                if found:
+                    self.fail(f'the account page draws fact rows with no value: {found}')
+            except Exception as e:
+                self.fail(f'the account page did not open for the empty-row check: {e}')
+        if self.open_provider_row():
+            self.level()
+            found = page.evaluate(empties)
+            if found:
+                self.fail(f'the Email Provider level draws fact rows with no value: {found}')
 
     def domain_suggestion(self):
         """The domains row reports; the Internal domains list it opens offers
@@ -4413,12 +4625,47 @@ class Checks:
                           f'red reason of one to three words: {words!r}')
             elif reason.evaluate('el => el.tagName.toLowerCase()') != 'div':
                 self.fail('the red reason on the Sync page is a button; it opens nothing')
+            self.sync_fix('a mailbox that stopped being read', 'run_now', 'Run Now')
             self.shot('mailbox-stale-sync.png')
+
+            # Broken with a provider's error: the reason in plain words, never
+            # the exception, and the fix that answers that reason.
+            self.call('pan.mail.mailbox', 'write', [mailbox_id], {
+                'error_message': 'GraphAPIError: 403 ErrorAccessDenied: Access is denied. '
+                                 'Check credentials and try again.',
+                'sync_failure_count': 3,
+                'last_check_date': datetime.datetime.now(
+                    datetime.UTC).strftime('%Y-%m-%d %H:%M:%S')})
+            self.form_text(url)
+            self.page.click('.o_form_view .o_mailpro_row[data-key="sync"]')
+            self.page.wait_for_selector('.o_form_view.o_mailpro_mailbox_sync', timeout=30000)
+            self.page.wait_for_timeout(800)
+            self.shot('mailbox-error-sync.png')
+            reason = self.page.query_selector('.o_form_view .o_mailpro_row[data-key="reason"]')
+            words = ' '.join(reason.inner_text().split()) if reason else ''
+            if words != 'Access Denied':
+                self.fail(f'a sync refused with 403 gives the reason {words!r}, '
+                          'not "Access Denied"')
+            if 'GraphAPIError' in self.page.inner_text('.o_form_view') or 'ErrorAccessDenied' \
+                    in self.page.inner_text('.o_form_view'):
+                self.fail('the Sync page shows the raw exception')
+            self.sync_fix('a sync refused with 403', 'check_access', 'Check Access')
+            self.call('pan.mail.mailbox', 'write', [mailbox_id],
+                      {'error_message': False, 'sync_failure_count': 0,
+                       'last_check_date': '2020-01-01 00:00:00'})
             self.page.goto(f'{self.base}/odoo/action-{action}', wait_until='domcontentloaded')
             self.page.wait_for_selector('.o_list_view', timeout=30000)
             self.page.wait_for_timeout(800)
             if not self.page.query_selector('.o_list_view .o_mailpro_count_cell .badge'):
                 self.fail('the Mailboxes list does not count the mailbox that stopped')
+            cell = self.page.query_selector(
+                '.o_list_view .o_data_row td[name=sync_onoff]')
+            words = self.page.eval_on_selector_all(
+                '.o_list_view .o_data_row td[name=sync_onoff]',
+                'els => els.map(e => e.innerText.trim())')
+            if cell and 'Not Running' not in words:
+                self.fail(f'the Sync column of the Mailboxes list reads {words}; the '
+                          'mailbox that stopped says no state word')
 
             loud = marks()
             if quiet is not None and loud is not None:
@@ -4430,6 +4677,23 @@ class Checks:
         finally:
             self.call('pan.mail.mailbox', 'write', [mailbox_id],
                       {'state': was, 'last_check_date': False})
+
+    def sync_fix(self, where, key, label):
+        """Directly under the red reason on the Sync page: one fix row, in
+        the link colour, and that action nowhere else on the page."""
+        rows = [r for r in self.page.query_selector_all('.o_form_view .o_mailpro_row')
+                if r.is_visible()]
+        keys = [r.get_attribute('data-key') for r in rows]
+        if 'reason' not in keys:
+            return
+        after = rows[keys.index('reason') + 1] if keys.index('reason') + 1 < len(rows) else None
+        read = self.read_row(after) if after else {}
+        if (read.get('key'), read.get('label')) != (key, label) or \
+                'o_mailpro_row_action' not in (after.get_attribute('class') or ''):
+            self.fail(f'on the Sync page of {where} the row under the reason is {read}, '
+                      f'not "{label}" in the link colour')
+        if keys.count(key) != 1:
+            self.fail(f'the Sync page of {where} offers "{label}" {keys.count(key)} times')
 
     # -- The connect banner ---------------------------------------------------
 
@@ -5687,6 +5951,9 @@ def main():
         checks.provider_level_choice()
         checks.provider_level_signed_in()
         checks.notification_mailbox_forms()
+        checks.notification_picker()
+        checks.breadcrumb_back_to_mail_pro()
+        checks.no_empty_fact_rows()
         checks.domain_suggestion()
         checks.mailbox_status()
         checks.sync_slider()

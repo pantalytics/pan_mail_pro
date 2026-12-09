@@ -12,10 +12,12 @@
                 <field name="mailbox_id"/>
                 <field name="email_from" string="From"/>
                 <field name="subject"/>
+                <!-- Colour only where something wants a person: a mail
+                     that found no record. A new record is the system
+                     working, so it is grey like a link. -->
                 <field name="outcome" widget="badge"
-                       decoration-info="outcome == 'created'"
                        decoration-warning="outcome == 'fallback'"/>
-                <field name="target_name" string="Landed on"/>
+                <field name="landed_on" string="Landed On"/>
                 <field name="rule" optional="show"/>
                 <field name="confidence" optional="hide"/>
                 <field name="candidate_count" string="Candidates" optional="hide"/>
@@ -35,7 +37,7 @@
                 <header>
                     <button name="action_open_target" type="object"
                             string="Open Destination" class="btn-primary"
-                            invisible="not model"/>
+                            invisible="not landed_on"/>
                     <button name="action_open_suggestion" type="object"
                             string="Open Suggestion"
                             invisible="not suggested_model"/>
@@ -56,7 +58,7 @@
                         </group>
                         <group string="Decision">
                             <field name="outcome" readonly="1"/>
-                            <field name="target_name" readonly="1"/>
+                            <field name="landed_on" readonly="1"/>
                             <field name="rule" readonly="1"/>
                             <field name="confidence" readonly="1"/>
                             <field name="thread_id" readonly="1"/>
@@ -101,11 +103,11 @@
                 <filter name="needs_review" string="Needs Review"
                         domain="[('needs_review', '=', True), ('reviewed', '=', False)]"/>
                 <separator/>
-                <filter name="outcome_threaded" string="Linked"
+                <filter name="outcome_threaded" string="On an Existing Record"
                         domain="[('outcome', '=', 'threaded')]"/>
-                <filter name="outcome_created" string="New Record"
+                <filter name="outcome_created" string="On a New Record"
                         domain="[('outcome', '=', 'created')]"/>
-                <filter name="outcome_fallback" string="No Match"
+                <filter name="outcome_fallback" string="On the Contact"
                         domain="[('outcome', '=', 'fallback')]"/>
                 <separator/>
                 <filter name="today" string="Today"

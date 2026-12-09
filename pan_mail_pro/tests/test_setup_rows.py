@@ -343,14 +343,15 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
                           return_value={'sign_in': True}):
             self.assertEqual(self.provider.action_open_row('my_mailbox'), {'sign_in': True})
 
-    def test_notification_opens_the_mailbox_or_the_list(self):
+    def test_notification_opens_the_picker_and_new_mailbox_a_ticked_one(self):
+        """The row opens a level of its own name listing the mailboxes; its
+        last row, New Mailbox, opens a new one ticked already."""
         action = self.provider.action_open_row('notification')
-        self.assertEqual((action['res_model'], action['res_id']),
-                         ('pan.mail.mailbox', self.notification_mailbox.id))
-        self.env.cr.execute('UPDATE pan_mail_mailbox SET is_notification_mailbox = false '
-                            'WHERE id = %s', [self.notification_mailbox.id])
-        self.notification_mailbox.invalidate_recordset()
-        action = self.provider.action_open_row('notification')
+        self.assertEqual((action['res_model'], action['res_id'], action['name']),
+                         ('pan.mail.provider', self.provider.id, 'Notification Mailbox'))
+        self.assertEqual(action['views'][0][0], self.env.ref(
+            'pan_mail_pro.view_pan_mail_provider_notification_form').id)
+        action = self.provider.action_open_row('new_mailbox')
         self.assertEqual((action['res_model'], action['view_mode']), ('pan.mail.mailbox', 'form'))
         self.assertFalse(action.get('res_id'), 'nothing ticked: a new one')
         self.assertTrue(action['context']['default_is_notification_mailbox'])
@@ -366,7 +367,7 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
         provider = self.provider.with_user(self.notif_owner)
         self.notif_owner.sudo().write({
             groups_field(self.env): [(4, self.env.ref('base.group_system').id)]})
-        action = provider.action_open_row('notification')
+        action = provider.action_open_row('new_mailbox')
         Mailbox = self.env['pan.mail.mailbox'].with_user(self.notif_owner).with_context(
             **action['context'])
         with patch.object(type(Mailbox), '_verify_access', return_value=None):
@@ -492,7 +493,9 @@ class TestAccountPagesAreRows(TransactionCase):
         self.assertTrue(disconnect['confirm'])
         link.status = 'canceled'
         link.invalidate_recordset(['rows'])
-        self.assertEqual(json.loads(link.rows)['groups'][-2]['rows'][0]['label'], 'Choose a Plan')
+        reason = json.loads(link.rows)['groups'][0]['rows']
+        self.assertEqual([(r['key'], r['label']) for r in reason],
+                         [('status_reason', 'No Subscription'), ('dashboard', 'Choose a Plan')])
         License = type(link)
         with patch.object(License, 'dashboard_url', return_value='https://x.test/d'):
             self.assertEqual(link.action_open_row('dashboard')['url'], 'https://x.test/d')

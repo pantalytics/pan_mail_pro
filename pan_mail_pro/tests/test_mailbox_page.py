@@ -151,7 +151,7 @@ class TestRunNowFailure(MailProTestCase):
         ledger.assert_called_once()
         self.assertEqual(ledger.call_args.args[0], 'incoming.mailbox_failed')
         self.assertEqual(json.loads(run.rows)['groups'][0]['rows'][0]['label'],
-                         'Could Not Connect')
+                         'Provider Unreachable')
 
     def test_the_kind_is_read_off_what_the_provider_said_not_the_sentence(self):
         """In Dutch the sentence reads "Kon ... niet bereiken": the row's
@@ -165,16 +165,16 @@ class TestRunNowFailure(MailProTestCase):
             result, _ledger = self._press(error)
         self.assertEqual(result['params']['message'], 'Kon Microsoft 365 niet bereiken.')
         self.assertNotIn('Kon Microsoft 365', mailbox.error_message)
-        self.assertEqual(failure_words(mailbox.error_message), 'Could Not Connect')
+        self.assertEqual(failure_words(mailbox.error_message), 'Provider Unreachable')
         run = self.env['pan.mail.sync.run'].search(
             [('mailbox_id', '=', mailbox.id)], order='id desc', limit=1)
         self.assertEqual(json.loads(run.rows)['groups'][0]['rows'][0]['label'],
-                         'Could Not Connect')
+                         'Provider Unreachable')
         mailbox.sudo().write({'sync_failure_count': 99, 'sync_enabled': False, 'state': 'error'})
         mailbox.invalidate_recordset()
         if mailbox.sync_status in ('failing', 'stopped') and not mailbox.sign_in_problem \
                 and not mailbox.access_count:
-            self.assertEqual(mailbox._stop_words(), 'Could Not Connect')
+            self.assertEqual(mailbox._stop_words(), 'Provider Unreachable')
 
     def test_a_refusal_is_said_as_a_refusal(self):
         result, _ledger = self._press(RuntimeError('ErrorAccessDenied: no'))
