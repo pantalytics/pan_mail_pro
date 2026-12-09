@@ -1407,7 +1407,10 @@ conversation from a new contact) and Sending (Replies from your mail app, New
 conversation from your mail app), against one In Odoo column that follows the
 slider. Replies are in at every stop, a new conversation started in the mail
 app at none, and each stop above the first turns on exactly one more row, which
-is what makes it a ladder rather than a menu. Each row's info dot unfolds one
+is what makes it a ladder rather than a menu. An empty mark is a row a higher
+stop brings in, so the top stop leaves none empty; the row no stop brings in
+says Never instead of drawing a mark that waits for a stop that does not come
+(#513). Each row's info dot unfolds one
 muted line on which record Mail Pro links the conversation to; one line under
 the grid names what no stop lets in (internal domains, Block Email Sync). The
 grid is a claim about the gates, so `tests/test_sync_level_slider.py` holds the
