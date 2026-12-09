@@ -12,9 +12,9 @@ class TestShortStamp(TransactionCase):
 
     def test_english_reads_like_the_web_client(self):
         user = self.env.user.with_context(lang='en_US', tz='UTC')
-        self.assertEqual(short_stamp(user, datetime(2026, 12, 9, 18, 16)), 'Dec 9, 6:16 PM'
-                         if ' ' in short_stamp(user, datetime(2026, 12, 9, 18, 16))
-                         else 'Dec 9, 6:16 PM')
+        stamp = short_stamp(user, datetime(2026, 12, 9, 18, 16))
+        # Newer CLDR puts a narrow no-break space before PM.
+        self.assertEqual(stamp.replace('\u202f', ' '), 'Dec 9, 6:16 PM')
 
     def test_dutch_uses_its_own_order_and_clock(self):
         user = self.env.user.with_context(lang='nl_NL', tz='UTC')
