@@ -146,6 +146,6 @@
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_routing_log"
               sequence="50"
-              groups="pan_mail_pro.group_mail_mailbox_manager"/>
+              groups="-pan_mail_pro.group_mail_mailbox_manager,base.group_no_one"/>
 
 </odoo>

@@ -139,7 +139,7 @@
     'website': "https://www.pantalytics.com/apps/mail-pro/",
     'support': "support@pantalytics.com",
     'category': 'Discuss',
-    'version': '19.0.46.3.0',
+    'version': '19.0.48.0.0',
     'license': 'Other proprietary',  # Elastic License 2.0 — see LICENSE
     'depends': ['mail', 'base', 'crm', 'web_tour'],
     'external_dependencies': {
@@ -176,6 +176,7 @@
             'pan_mail_pro/static/src/compat/icons.scss',
             'pan_mail_pro/static/src/scss/setup_status.scss',
             'pan_mail_pro/static/src/scss/mailbox_form.scss',
+            'pan_mail_pro/static/src/scss/drill_rows.scss',
             'pan_mail_pro/static/src/scss/conversation_view.scss',
             'pan_mail_pro/static/src/scss/connect_banner.scss',
             'pan_mail_pro/static/src/scss/sync_level.scss',

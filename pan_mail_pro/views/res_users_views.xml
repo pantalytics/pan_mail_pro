@@ -104,7 +104,8 @@
         </field>
     </record>
 
-    <!-- Extend My Preferences popup (view_users_form_simple_modif) -->
+    <!-- My Preferences, Mail Pro tab (A4): two rows, each opening its level
+         over the dialog. Connect mailbox only while there is nothing to show. -->
     <record id="view_users_preferences_inherit_mail_pro" model="ir.ui.view">
         <field name="name">res.users.preferences.inherit.microsoft.oauth</field>
         <field name="model">res.users</field>
@@ -117,6 +118,7 @@
             <xpath expr="//notebook" position="inside">
                 <page string="Mail Pro" name="mail_pro">
                     <field name="x_pan_mail_connected" invisible="1"/>
+                    <field name="x_pan_mail_personal_mailbox_id" invisible="1"/>
 
                     <group invisible="x_pan_mail_connected">
                         <div colspan="2">
@@ -137,48 +139,76 @@
                         </div>
                     </group>
 
-                    <!-- Three things a person owns here, in the order they
-                         matter: which sign-in this is, which address it sends
-                         from unless they pick another, and how much of their
-                         own mailbox Odoo reads back. Section headers, rows,
-                         the one destructive action red and confirmed: the
-                         shape the brand guide gives a settings page
-                         (brand.pantalytics.com/product-ui), in Odoo's own
-                         group markup. -->
-                    <group string="Connected account" invisible="not x_pan_mail_connected">
-                        <label for="x_pan_mail_connected_as" string="Connected as"/>
-                        <div>
+                    <div class="list-group o_mailpro_drill" invisible="not x_pan_mail_connected">
+                        <button name="action_pan_mail_open_signed_in" type="object"
+                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_signed_in">
+                            <span class="o_mailpro_drill_label">Signed In As</span>
                             <field name="x_pan_mail_connected_as" nolabel="1" readonly="1"
-                                   class="d-inline-block"/>
-                            <div class="mt-1">
-                                <button type="object"
-                                        name="action_disconnect_mailbox"
-                                        string="Disconnect"
-                                        class="btn-link p-0 text-danger"
-                                        confirm="Odoo will stop sending and receiving mail for this account until you connect it again."/>
-                            </div>
-                        </div>
-                        <field name="x_default_mailbox_id"
-                               string="Default mailbox"
-                               domain="['|', ('mailbox_type', '=', 'shared'), '&amp;', ('mailbox_type', '=', 'personal'), ('owner_user_id', '=', id)]"
-                               options="{'no_create': True, 'no_open': True}"/>
-                    </group>
-
-                    <!-- The one mailbox setting that is the person's own.
-                         Absent until the connect flow has claimed their
-                         address, which it cannot before the internal domains
-                         are set. -->
-                    <group string="Personal mailbox"
-                           invisible="not x_pan_mail_connected or not x_pan_mail_personal_mailbox_id">
-                        <field name="x_pan_mail_personal_mailbox_id" string="Mailbox"
-                               readonly="1" options="{'no_open': True}"/>
-                        <label for="x_pan_mail_sync_level"/>
-                        <div>
-                            <field name="x_pan_mail_sync_level" widget="mailpro_sync_level" nolabel="1"/>
-                        </div>
-                    </group>
+                                   class="o_mailpro_drill_value"/>
+                            <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
+                        </button>
+                        <!-- Absent until the connect flow has claimed their
+                             address, which it cannot before the internal
+                             domains are set. -->
+                        <button name="action_pan_mail_open_sync_level" type="object"
+                                invisible="not x_pan_mail_personal_mailbox_id"
+                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_level">
+                            <span class="o_mailpro_drill_label">Sync Level</span>
+                            <field name="x_pan_mail_sync_level" nolabel="1" readonly="1"
+                                   class="o_mailpro_drill_value"/>
+                            <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
+                        </button>
+                    </div>
                 </page>
             </xpath>
+        </field>
+    </record>
+
+    <!-- Signed In As, a level of My Preferences: which sign-in this is, the
+         address it sends from unless another is picked, and Disconnect. -->
+    <record id="view_users_pan_mail_signed_in" model="ir.ui.view">
+        <field name="name">res.users.pan.mail.signed.in</field>
+        <field name="model">res.users</field>
+        <field name="priority">200</field>
+        <field name="arch" type="xml">
+            <form string="Signed In As" create="false" delete="false" duplicate="false"
+                  class="o_mailpro_drill_form">
+                <header>
+                    <button type="object" name="action_disconnect_mailbox" string="Disconnect"
+                            class="btn-secondary"
+                            confirm="Odoo will stop sending and receiving mail for this account until you connect it again."/>
+                </header>
+                <sheet>
+                    <div class="list-group o_mailpro_drill">
+                        <div class="list-group-item o_mailpro_drill_row">
+                            <span class="o_mailpro_drill_label">Signed In As</span>
+                            <field name="x_pan_mail_connected_as" nolabel="1" readonly="1"
+                                   class="o_mailpro_drill_value"/>
+                        </div>
+                        <div class="list-group-item o_mailpro_drill_row o_mailpro_drill_setting">
+                            <span class="o_mailpro_drill_label">Default Mailbox</span>
+                            <field name="x_default_mailbox_id" nolabel="1" class="o_mailpro_drill_select"
+                                   domain="['|', ('mailbox_type', '=', 'shared'), '&amp;', ('mailbox_type', '=', 'personal'), ('owner_user_id', '=', id)]"
+                                   options="{'no_create': True, 'no_open': True}"/>
+                        </div>
+                    </div>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- Sync Level, a level of My Preferences: the slider and its grid
+         (`mailpro_sync_level`), the same widget as the mailbox's own page. -->
+    <record id="view_users_pan_mail_sync_level" model="ir.ui.view">
+        <field name="name">res.users.pan.mail.sync.level</field>
+        <field name="model">res.users</field>
+        <field name="priority">200</field>
+        <field name="arch" type="xml">
+            <form string="Sync Level" create="false" delete="false" duplicate="false">
+                <sheet>
+                    <field name="x_pan_mail_sync_level" widget="mailpro_sync_level" nolabel="1"/>
+                </sheet>
+            </form>
         </field>
     </record>
 </odoo>

@@ -63,6 +63,6 @@
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_coverage"
               sequence="70"
-              groups="base.group_system"/>
+              groups="-base.group_system,base.group_no_one"/>
 
 </odoo>

@@ -1263,7 +1263,8 @@ class PanMailMailbox(models.Model):
         """The Sync page and its Sync Level page are levels of their own in
         the breadcrumb."""
         page = self.env.context.get('pan_mail_sync_page')
-        name = _('Sync Level') if page == 'level' else _('Sync') if page else False
+        name = {'level': _('Sync Level'), 'owner': _('Owner'),
+                'access': _('Access')}.get(page) or (_('Sync') if page else False)
         for record in self:
             record.display_name = name or record.email or ''
 
@@ -1284,34 +1285,43 @@ class PanMailMailbox(models.Model):
             'target': 'self',
         }
 
-    def action_open_sync(self):
-        """The mailbox's Sync page: the same record, its second form."""
+    def _open_level(self, view, name, page):
+        """A level of the mailbox page: the same record in another form,
+        named in the breadcrumb after the part it is (15-drill-down.md)."""
         self.ensure_one()
         return {
             'type': 'ir.actions.act_window',
-            'name': _('Sync'),
+            'name': name,
             'res_model': 'pan.mail.mailbox',
             'res_id': self.id,
             'view_mode': 'form',
-            'views': [(self.env.ref('pan_mail_pro.view_pan_mail_mailbox_sync_form').id, 'form')],
+            'views': [(self.env.ref(view).id, 'form')],
             'target': 'current',
-            'context': {'pan_mail_sync_page': True},
+            'context': {'pan_mail_sync_page': page},
         }
+
+    def action_open_sync(self):
+        """The mailbox's Sync page: the same record, its second form."""
+        return self._open_level('pan_mail_pro.view_pan_mail_mailbox_sync_form',
+                                _('Sync'), True)
 
     def action_open_sync_level(self):
         """The Sync Level page: the slider and its grid, one level below
         the Sync page."""
-        self.ensure_one()
-        return {
-            'type': 'ir.actions.act_window',
-            'name': _('Sync Level'),
-            'res_model': 'pan.mail.mailbox',
-            'res_id': self.id,
-            'view_mode': 'form',
-            'views': [(self.env.ref('pan_mail_pro.view_pan_mail_mailbox_sync_level_form').id, 'form')],
-            'target': 'current',
-            'context': {'pan_mail_sync_page': 'level'},
-        }
+        return self._open_level('pan_mail_pro.view_pan_mail_mailbox_sync_level_form',
+                                _('Sync Level'), 'level')
+
+    def action_open_owner(self):
+        """The Owner row's level: who reads and sends with this mailbox, and
+        Sign In when that sign-in is missing."""
+        return self._open_level('pan_mail_pro.view_pan_mail_mailbox_owner_form',
+                                _('Owner'), 'owner')
+
+    def action_open_access(self):
+        """The Access row's level: what the provider said the sign-ins may
+        do here, and Check Again after a fix in its admin center."""
+        return self._open_level('pan_mail_pro.view_pan_mail_mailbox_access_form',
+                                _('Access'), 'access')
 
     def action_open_runs(self):
         """This mailbox's runs, newest first."""
@@ -1330,6 +1340,85 @@ class PanMailMailbox(models.Model):
         action['domain'] = [('mailbox_id', '=', self.id)]
         action['context'] = {}
         return action
+
+    # -------------------------------------------------------------------------
+    # The rows (pantalytics-odoo-ui 15-drill-down.md): a grey value per row,
+    # and a red count only where something broke. A level's counts add up on
+    # the row that opens it, and on the mailbox's line in the list.
+    # -------------------------------------------------------------------------
+    sync_onoff = fields.Char(string='Sync On or Off', compute='_compute_row_values')
+    owner_count = fields.Integer(compute='_compute_row_values')
+    sync_count = fields.Integer(compute='_compute_row_values')
+    level_count = fields.Integer(compute='_compute_row_values')
+    access_count = fields.Integer(compute='_compute_row_values')
+    attention_count = fields.Integer(compute='_compute_row_values')
+    # The list's badge: Odoo's badge widget draws a Char, not an Integer.
+    attention_badge = fields.Char(string='Problems', compute='_compute_row_values')
+    access_value = fields.Char(string='Access Summary', compute='_compute_row_values')
+    mail_log_today = fields.Char(string='Mail Log Today', compute='_compute_row_values')
+    runs_today = fields.Char(string='Runs Today', compute='_compute_row_values')
+    sync_level_label = fields.Char(string='Sync Level Label', compute='_compute_row_values')
+    stop_reason = fields.Char(string='Why It Stopped', compute='_compute_row_values')
+
+    def _compute_row_values(self):
+        today = fields.Datetime.to_datetime(fields.Date.context_today(self))
+        logs, runs = {}, {}
+        if self.ids:
+            for mailbox, count in self.env['pan.mail.routing.log'].sudo()._read_group(
+                    [('mailbox_id', 'in', self.ids), ('create_date', '>=', today)],
+                    ['mailbox_id'], ['__count']):
+                logs[mailbox.id] = count
+            for mailbox, count in self.env['pan.mail.sync.run'].sudo()._read_group(
+                    [('mailbox_id', 'in', self.ids), ('started', '>=', today)],
+                    ['mailbox_id'], ['__count']):
+                runs[mailbox.id] = count
+        levels = dict(self._fields['sync_level']._description_selection(self.env))
+        for record in self:
+            broken = record.sync_status in ('failing', 'stopped')
+            record.sync_onoff = _('On') if record.sync_enabled else _('Off')
+            record.sync_level_label = levels.get(record.sync_level, '')
+            record.level_count = 1 if record.routing_problem else 0
+            record.sync_count = (1 if broken else 0) + record.level_count
+            record.owner_count = 1 if record.sign_in_problem else 0
+            record.access_count = 1 if (record.access_message_level == 'error'
+                                        and not record.sign_in_problem) else 0
+            total = record.owner_count + record.sync_count + record.access_count
+            record.attention_count = total
+            record.attention_badge = str(total) if total else False
+            record.access_value = record._access_summary()
+            record.mail_log_today = _('%s today', logs.get(record.id, 0))
+            record.runs_today = _('%s today', runs.get(record.id, 0))
+            if record.sync_status == 'stopped':
+                record.stop_reason = _('Stopped after %s failed runs',
+                                       record.sync_failure_count)
+            elif record.sync_status == 'failing':
+                record.stop_reason = _('Failing')
+            elif record.can_resume:
+                record.stop_reason = record.sync_phase_text or _('Off')
+            else:
+                record.stop_reason = False
+
+    def _access_summary(self):
+        """What the reading sign-in may do here, in the provider's words:
+        Read, Send As, both, or Not Checked until the check has spoken."""
+        self.ensure_one()
+        if not self.id or not self.provider or not self.email:
+            return _('Not Checked')
+        try:
+            receiving = self._get_client().resolve_receiving_account(self)
+        except Exception:  # noqa: BLE001 - a broken provider row says so elsewhere
+            receiving = None
+        row = self.env['pan.mail.mailbox.access'].for_pair(self, receiving) \
+            if receiving else None
+        if not row:
+            return _('Not Checked')
+        rights = [label for ok, label in ((row.can_read == 'yes', _('Read')),
+                                          (row.can_send == 'yes', _('Send As'))) if ok]
+        if rights:
+            return ', '.join(rights)
+        if 'no' in (row.can_read, row.can_send):
+            return _('No Access')
+        return _('Not Checked')
 
     # -------------------------------------------------------------------------
     # The inspection surface: two counters on the form, no fields to fill in

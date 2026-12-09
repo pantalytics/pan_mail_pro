@@ -1,69 +1,76 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- Runs (the Mail Pro canvas, 08): Odoo's list, newest first. -->
+    <!-- Runs (A6): Odoo's list, newest first. Grey numbers, and a red count
+         only on a run that failed; nothing green. -->
     <record id="view_pan_mail_sync_run_list" model="ir.ui.view">
         <field name="name">pan.mail.sync.run.list</field>
         <field name="model">pan.mail.sync.run</field>
         <field name="arch" type="xml">
-            <list string="Runs" create="false" edit="false"
-                  decoration-danger="state == 'failed'">
-                <field name="started"/>
-                <field name="kind"/>
+            <list string="Runs" create="false" edit="false">
+                <field name="state" column_invisible="1"/>
+                <field name="started" column_invisible="1"/>
+                <field name="started_text" string="Started"/>
+                <field name="run_label" string="Run" class="text-muted"/>
                 <field name="mailbox_id" optional="hide" context="{'pan_mail_sync_page': False}"/>
-                <field name="started_by" optional="show"/>
-                <field name="took" optional="show"/>
+                <field name="took_text" string="Took" class="text-end"/>
                 <field name="read_count"/>
                 <field name="linked_count"/>
-                <field name="skipped_count"/>
-                <field name="error_count" decoration-danger="error_count &gt; 0"/>
-                <field name="state" widget="badge"
-                       decoration-success="state == 'done'"
+                <field name="failed_badge" string="" nolabel="1" widget="badge"
                        decoration-danger="state == 'failed'"
-                       decoration-muted="state == 'running'"/>
+                       class="o_mailpro_drill_count_cell"/>
             </list>
         </field>
     </record>
 
-    <!-- A run (the Mail Pro canvas, 09): Odoo's form, what it read and where
-         each mail went, the routing log rows that carry its run. -->
+    <!-- A run (A7): its numbers as rows, then one row per mail it read with
+         the record it went to, or a red count when that mail waits for
+         review, and one grey line with the reason. -->
     <record id="view_pan_mail_sync_run_form" model="ir.ui.view">
         <field name="name">pan.mail.sync.run.form</field>
         <field name="model">pan.mail.sync.run</field>
         <field name="arch" type="xml">
-            <form string="Run" create="false" edit="false">
-                <header>
-                    <field name="state" widget="statusbar" statusbar_visible="running,done"/>
-                </header>
+            <form string="Run" create="false" edit="false" delete="false"
+                  class="o_mailpro_drill_form o_mailpro_run_form">
                 <sheet>
+                    <field name="state" invisible="1"/>
                     <div class="oe_title">
-                        <h1><field name="display_name" readonly="1"/></h1>
+                        <h1><field name="started_text" readonly="1"/></h1>
                     </div>
-                    <div class="text-danger mb-3" invisible="not message">
-                        <field name="message" readonly="1" nolabel="1"/>
+                    <div class="list-group o_mailpro_drill">
+                        <div class="list-group-item o_mailpro_drill_row">
+                            <span class="o_mailpro_drill_label">Run</span>
+                            <field name="run_label" nolabel="1" class="o_mailpro_drill_value"/>
+                        </div>
+                        <div class="list-group-item o_mailpro_drill_row" invisible="state == 'running'">
+                            <span class="o_mailpro_drill_label">Took</span>
+                            <field name="took_text" nolabel="1" class="o_mailpro_drill_value"/>
+                        </div>
+                        <div class="list-group-item o_mailpro_drill_row">
+                            <span class="o_mailpro_drill_label">Read</span>
+                            <field name="read_count" nolabel="1" class="o_mailpro_drill_value"/>
+                        </div>
+                        <div class="list-group-item o_mailpro_drill_row">
+                            <span class="o_mailpro_drill_label">Linked</span>
+                            <field name="linked_count" nolabel="1" class="o_mailpro_drill_value"/>
+                        </div>
                     </div>
-                    <group>
-                        <group>
-                            <field name="mailbox_id" readonly="1" context="{'pan_mail_sync_page': False}"/>
-                            <field name="started_by" readonly="1"/>
-                            <field name="took" readonly="1"/>
-                        </group>
-                        <group>
-                            <field name="read_count" readonly="1"/>
-                            <field name="linked_count" readonly="1"/>
-                            <field name="skipped_count" readonly="1"/>
-                            <field name="error_count" readonly="1"/>
-                        </group>
-                    </group>
-                    <field name="log_ids" readonly="1" invisible="not log_ids">
-                        <list>
-                            <field name="subject"/>
-                            <field name="email_from" string="From"/>
-                            <field name="target_name" string="Linked To"/>
-                            <field name="outcome" widget="badge"
-                                   decoration-success="outcome == 'threaded'"
-                                   decoration-warning="outcome == 'fallback'"/>
-                        </list>
-                    </field>
+                    <div invisible="not log_ids">
+                        <div class="o_mailpro_drill_heading">Mails</div>
+                        <field name="log_ids" readonly="1" nolabel="1"
+                               class="o_mailpro_drill_lines">
+                            <list>
+                                <field name="subject" string="Mail"/>
+                                <field name="target_name" string="Linked To" class="text-muted text-end"
+                                       invisible="review_badge"/>
+                                <field name="review_badge" string="" nolabel="1" widget="badge"
+                                       decoration-danger="review_badge"
+                                       class="o_mailpro_drill_count_cell"/>
+                            </list>
+                        </field>
+                    </div>
+                    <div class="o_mailpro_drill_footer text-muted" invisible="not mails_footer">
+                        <field name="mails_footer" readonly="1" nolabel="1"/>
+                    </div>
                 </sheet>
             </form>
         </field>
@@ -103,5 +110,5 @@
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_sync_run"
               sequence="45"
-              groups="pan_mail_pro.group_mail_mailbox_manager"/>
+              groups="-pan_mail_pro.group_mail_mailbox_manager,base.group_no_one"/>
 </odoo>

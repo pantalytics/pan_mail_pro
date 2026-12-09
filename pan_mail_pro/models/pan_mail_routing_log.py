@@ -192,6 +192,15 @@ class PanMailRoutingLog(models.Model):
                 or (log.outcome == 'created' and log.candidate_count > 0)
             )
 
+    # A run's Mails rows (15-drill-down.md): Odoo's badge widget draws a
+    # Char, so the red count a mail that waits for review carries is one.
+    review_badge = fields.Char(string='Review', compute='_compute_review_badge')
+
+    @api.depends('needs_review', 'reviewed')
+    def _compute_review_badge(self):
+        for log in self:
+            log.review_badge = '1' if log.needs_review and not log.reviewed else False
+
     def action_open_target(self):
         """Open the record this mail was routed to."""
         self.ensure_one()

@@ -139,8 +139,24 @@ class TestSyncLevelSlider(MailProTestCase):
             self.assertNotIn('newsletters', arch, xmlid)
 
     def test_my_preferences_draws_the_same_slider(self):
-        for xmlid in ('base.view_users_form_simple_modif', 'base.view_users_form'):
+        """The user form draws the slider in place; My Preferences has a
+        Sync Level row whose level draws it (A4)."""
+        for xmlid in ('pan_mail_pro.view_users_pan_mail_sync_level', 'base.view_users_form'):
             fields = self._field(self.env.ref(xmlid), 'x_pan_mail_sync_level')
             self.assertTrue(fields, xmlid)
             self.assertEqual({f.get('widget') for f in fields},
                              {'mailpro_sync_level'}, xmlid)
+        row = self._field(self.env.ref('base.view_users_form_simple_modif'),
+                          'x_pan_mail_sync_level')
+        self.assertEqual({f.get('widget') for f in row}, {None})
+        self.assertEqual({f.get('readonly') for f in row}, {'1'})
+
+    def test_my_preferences_rows_open_their_levels(self):
+        user = self.env.user
+        for method, xmlid in (
+                ('action_pan_mail_open_signed_in', 'view_users_pan_mail_signed_in'),
+                ('action_pan_mail_open_sync_level', 'view_users_pan_mail_sync_level')):
+            action = getattr(user, method)()
+            self.assertEqual(action['res_id'], user.id)
+            self.assertEqual(action['views'][0][0],
+                             self.env.ref('pan_mail_pro.%s' % xmlid).id)

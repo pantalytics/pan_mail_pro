@@ -420,6 +420,32 @@ class ResUsers(models.Model):
                 return Provider._pantalytics_connected(link=link)
         return False
 
+    def _pan_mail_open_level(self, view, name):
+        """A level of My Preferences' Mail Pro rows (15-drill-down.md). Over
+        the Preferences dialog rather than in place of it: Preferences is a
+        dialog already, and closing the level lands back on its rows."""
+        self.ensure_one()
+        self._check_mailbox_is_mine()
+        return {
+            'type': 'ir.actions.act_window',
+            'name': name,
+            'res_model': 'res.users',
+            'res_id': self.id,
+            'view_mode': 'form',
+            'views': [(self.env.ref(view).id, 'form')],
+            'target': 'new',
+        }
+
+    def action_pan_mail_open_signed_in(self):
+        """Signed In As: the address, the default mailbox, Disconnect."""
+        return self._pan_mail_open_level(
+            'pan_mail_pro.view_users_pan_mail_signed_in', _('Signed In As'))
+
+    def action_pan_mail_open_sync_level(self):
+        """Sync Level: the slider and its grid, for the user's own mailbox."""
+        return self._pan_mail_open_level(
+            'pan_mail_pro.view_users_pan_mail_sync_level', _('Sync Level'))
+
     def action_disconnect_mailbox(self, provider=None):
         """Forget this user's stored credentials.
 

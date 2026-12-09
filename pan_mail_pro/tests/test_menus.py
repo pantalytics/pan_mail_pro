@@ -124,19 +124,28 @@ class TestMenus(MailProTestCase):
         `base.group_system`. The only people allowed to press Try again could
         not open the form it is on.
 
-        Credentials are the deliberate exception: Email Accounts and Providers
-        stay administrator-only.
+        The credentials themselves stay administrator-only on their fields
+        (`groups='base.group_system'` on every secret of `pan.mail.account`)
+        and in the Providers ACL; their menus are developer-mode entries.
         """
         manager = self.env.ref('pan_mail_pro.group_mail_mailbox_manager')
-        system = self.env.ref('base.group_system')
         for xmlid in ('menu_pan_mail_root',
                       'menu_pan_mail_mailbox',
-                      'menu_pan_mail_routing_log',
+                      'menu_pan_mail_error',
                       'menu_communication_domains'):
             menu = self.env.ref('pan_mail_pro.%s' % xmlid)
             self.assertIn(manager, menu[groups_field(self.env)], xmlid)
-        for xmlid in ('menu_pan_mail_account', 'menu_pan_mail_provider'):
+
+    def test_the_technical_screens_are_developer_mode_only(self):
+        """Mailboxes, Internal Domains and Errors are the day-to-day screens.
+        The rest is reached from a mailbox's rows (Runs, Mail Log, Access)
+        or the setup checklist, and shown in the menu in developer mode only
+        (A5). Equality: the loader adds groups and removes none, so every
+        one of them names the group it used to carry with a minus."""
+        no_one = self.env.ref('base.group_no_one')
+        for xmlid in ('menu_pan_mail_provider', 'menu_pan_mail_account',
+                      'menu_pan_mail_mailbox_access', 'menu_pan_mail_routing_log',
+                      'menu_pan_mail_sync_run', 'menu_communication_coverage',
+                      'menu_communication_all'):
             menu = self.env.ref('pan_mail_pro.%s' % xmlid)
-            self.assertEqual(
-                menu[groups_field(self.env)], system,
-                "%s holds credentials and stays administrator-only" % xmlid)
+            self.assertEqual(menu[groups_field(self.env)], no_one, xmlid)

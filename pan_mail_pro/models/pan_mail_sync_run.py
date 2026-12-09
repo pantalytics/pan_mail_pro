@@ -120,6 +120,31 @@ class PanMailSyncRun(models.Model):
         action['context'] = {}
         return action
 
+    # The rows of a run and its line in the list (15-drill-down.md): grey
+    # values, and a red count only on a run that failed.
+    run_label = fields.Char(string='Started As', compute='_compute_row_values')
+    took_text = fields.Char(string='Took Text', compute='_compute_row_values')
+    started_text = fields.Char(string='Started Text', compute='_compute_row_values')
+    failed_badge = fields.Char(string='Failed', compute='_compute_row_values')
+    mails_footer = fields.Char(string='Mails Footer', compute='_compute_row_values')
+
+    @api.depends('kind', 'started_by', 'took', 'started', 'state', 'error_count',
+                 'message', 'log_ids.needs_review')
+    def _compute_row_values(self):
+        kinds = dict(self._fields['kind']._description_selection(self.env))
+        for run in self:
+            if run.kind == 'incoming':
+                run.run_label = _('Run Now') if run.started_by else _('Schedule')
+            else:
+                run.run_label = kinds.get(run.kind, '')
+            run.took_text = _('%s s', round(run.took)) if run.state != 'running' else ''
+            when = fields.Datetime.context_timestamp(run, run.started) if run.started else None
+            run.started_text = '%s %s' % (when.day, when.strftime('%b %H:%M')) if when else ''
+            run.failed_badge = str(run.error_count or 1) if run.state == 'failed' else False
+            review = run.log_ids.filtered('needs_review')[:1]
+            run.mails_footer = run.message if run.state == 'failed' else (
+                review.suggested_reason or review.reason or False)
+
     def _compute_display_name(self):
         kinds = dict(self._fields['kind']._description_selection(self.env))
         for run in self:
