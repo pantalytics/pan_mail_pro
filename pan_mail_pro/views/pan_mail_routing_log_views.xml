@@ -139,14 +139,15 @@
         </field>
     </record>
 
-    <!-- Menu: Settings → Technical → Email → Mail Log.
-         Mailbox Manager for the same reason as Mailboxes: the ACL already
-         says they may read and work this log. -->
+    <!-- Menu: Settings → Technical → Email → Mail Log, in developer mode
+         only; a mailbox's Mail Log row is the day-to-day way in. It carried
+         the administrator group up to 19.0.7.x and the Mailbox Manager group
+         after, and the loader only removes a group named with a minus. -->
     <menuitem id="menu_pan_mail_routing_log"
               name="Mail Log"
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_routing_log"
               sequence="50"
-              groups="-pan_mail_pro.group_mail_mailbox_manager,base.group_no_one"/>
+              groups="-base.group_system,-pan_mail_pro.group_mail_mailbox_manager,base.group_no_one"/>
 
 </odoo>
