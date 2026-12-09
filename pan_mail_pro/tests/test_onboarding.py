@@ -415,3 +415,15 @@ class TestFirstSteps(TransactionCase):
     def test_a_new_mailbox_starts_with_its_creator_as_owner(self):
         action = self.env.ref('pan_mail_pro.action_pan_mail_mailbox')
         self.assertIn("'default_owner_user_id': uid", action.context)
+
+    def test_a_new_mailbox_shows_no_status_before_it_exists(self):
+        arch = self.env.ref('pan_mail_pro.view_pan_mail_mailbox_form').arch
+        root = ElementTree.fromstring(arch)
+        badge = root.find(".//header/field[@name='sync_status']")
+        self.assertEqual(badge.get('invisible'), 'not id')
+        stat = root.find(".//button[@name='action_open_routing_log']")
+        self.assertEqual(stat.get('invisible'), 'not id')
+
+    def test_the_microsoft_sign_in_warns_about_admin_approval(self):
+        arch = self.env.ref('pan_mail_pro.view_pan_mail_provider_form').arch
+        self.assertIn('a Microsoft 365 admin approves Mail Pro once', arch)
