@@ -184,7 +184,7 @@ class TestTheSwitch(TransactionCase):
 
     def test_without_a_pantalytics_connection_the_switch_says_where_to_connect(self):
         with patch(PLATFORM_POST) as post, a_browser(self.env), \
-                self.assertRaisesRegex(UserError, 'step 1'):
+                self.assertRaisesRegex(UserError, 'Pantalytics Account'):
             self.row.action_switch_to_pantalytics()
         post.assert_not_called()
         self.assertEqual(self.row.registration, 'own')
@@ -400,9 +400,20 @@ class TestTheNudgeAndTheCleanup(TransactionCase):
                                     'pan_mail_pro.res_config_settings_view_form',
                                     "//app[@name='pan_mail_pro']")
         self.assertNotIn('Pantalytics app', page)
-        row, = [r for r in json.loads(self._settings().x_setup_rows)['groups'][0]['rows']
-                if r['key'] == 'provider']
-        self.assertEqual((row['count'], row['line']), (1, 'Sign In Again'))
+        def provider_row():
+            row, = [r for r in json.loads(self._settings().x_setup_rows)['groups'][0]['rows']
+                    if r['key'] == 'provider']
+            return row
+
+        # The first set-up is never red, an own app included.
+        self.assertEqual(provider_row()['value'], 'Microsoft 365')
+        self.assertNotIn('count', provider_row())
+        self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'nora@company.test', 'provider': 'outlook',
+            'owner_user_id': self.nora.id, 'sync_enabled': False})
+        row = provider_row()
+        self.assertEqual(row['count'], 1, 'after set-up an own app is red, a count only')
+        self.assertNotIn('line', row)
         action = self.env['res.config.settings'].action_open_row('provider')
         self.assertEqual((action['res_model'], action['res_id']),
                          ('pan.mail.provider', self.row.id))
@@ -431,17 +442,28 @@ class TestTheNudgeAndTheCleanup(TransactionCase):
                          ['mailpro_rows'])
 
     def test_the_provider_level_holds_the_move(self):
-        """On an own app, Microsoft 365 and Signed In As both move the row
-        to the Pantalytics app (#369); the registration is never a choice
-        on screen."""
+        """On an own app, Microsoft 365 moves the row to the Pantalytics
+        app (#369); the registration is never a choice on screen. Signed
+        In As opens the own app's level, where its values can still be
+        changed (a secret runs out) and the move is a row of its own."""
         _form, page = self._arch_text('pan.mail.provider',
                                       'pan_mail_pro.view_pan_mail_provider_form')
         self.assertNotIn('registration', page)
         with patch.object(type(self.row), 'action_switch_to_pantalytics',
                           return_value={'moved': True}) as switch:
             self.assertEqual(self.row.action_open_row('outlook'), {'moved': True})
-            self.assertEqual(self.row.action_open_row('signed_in'), {'moved': True})
-        self.assertEqual(switch.call_count, 2)
+        self.assertEqual(switch.call_count, 1)
+        action = self.row.action_open_row('signed_in')
+        azure = self.env.ref('pan_mail_pro.view_pan_mail_provider_azure_form')
+        self.assertEqual((action['res_id'], action['views'][0][0]), (self.row.id, azure.id))
+        form, _page = self._arch_text('pan.mail.provider',
+                                      'pan_mail_pro.view_pan_mail_provider_azure_form')
+        self.assertEqual(sorted(f.get('name') for f in form.xpath('//field')),
+                         ['client_id', 'client_secret', 'redirect_uri', 'tenant_id'])
+        self.assertFalse(form.xpath('//field[@required]'))
+        self.assertEqual(sorted(a.get('name') for a in form.xpath('//a[@type="object"]')),
+                         ['action_sign_in', 'action_switch_to_pantalytics'])
+        self.assertFalse(form.xpath('//button'), 'an action is a row, not a button')
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

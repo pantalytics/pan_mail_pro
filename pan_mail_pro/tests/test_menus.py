@@ -19,6 +19,7 @@ in all day. It is the exception because it is not a diagnostic. Anything else
 that wants to be an app has to change this list and say why.
 """
 import os
+import re
 
 from odoo.tests import tagged
 
@@ -143,9 +144,35 @@ class TestMenus(MailProTestCase):
         (A5). Equality: the loader adds groups and removes none, so every
         one of them names the group it used to carry with a minus."""
         no_one = self.env.ref('base.group_no_one')
-        for xmlid in ('menu_pan_mail_provider', 'menu_pan_mail_account',
-                      'menu_pan_mail_mailbox_access', 'menu_pan_mail_routing_log',
+        for xmlid in ('menu_pan_mail_mailbox_access', 'menu_pan_mail_routing_log',
                       'menu_pan_mail_sync_run', 'menu_communication_coverage',
                       'menu_communication_all'):
             menu = self.env.ref('pan_mail_pro.%s' % xmlid)
             self.assertEqual(menu[groups_field(self.env)], no_one, xmlid)
+
+    def test_the_credential_screens_are_for_administrators_in_developer_mode(self):
+        """Providers and Email Accounts hold the application registration and
+        every sign-in: an administrator's, and in developer mode only. Menu
+        groups are an "or", so the administrator group is the menu's own and
+        developer mode is the Technical menu above it. A Mailbox Manager in
+        developer mode does not get them. Declared once each: a second
+        declaration with other groups is how the two used to disagree."""
+        system = self.env.ref('base.group_system')
+        technical = self.env.ref('base.menu_custom')
+        self.assertEqual(technical[groups_field(self.env)], self.env.ref('base.group_no_one'))
+        for xmlid in ('menu_pan_mail_provider', 'menu_pan_mail_account'):
+            menu = self.env.ref('pan_mail_pro.%s' % xmlid)
+            self.assertEqual(menu[groups_field(self.env)], system, xmlid)
+            parent, ancestors = menu.parent_id, self.env['ir.ui.menu']
+            while parent:
+                ancestors |= parent
+                parent = parent.parent_id
+            self.assertIn(technical, ancestors, xmlid)
+        views = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'views')
+        for xmlid in ('menu_pan_mail_provider', 'menu_pan_mail_account'):
+            declared = 0
+            for name in (n for n in os.listdir(views) if n.endswith('.xml')):
+                with open(os.path.join(views, name), encoding='utf-8') as handle:
+                    declared += len(re.findall(
+                        r'<menuitem id="(?:pan_mail_pro\.)?%s"' % xmlid, handle.read()))
+            self.assertEqual(declared, 1, xmlid)

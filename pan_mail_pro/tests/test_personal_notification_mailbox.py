@@ -68,15 +68,16 @@ class TestPersonalNotificationMailbox(MailProTestCase):
         every provider, whatever carries the system email."""
         self.assertFalse(hasattr(self.env['pan.mail.mailbox'], 'shared_mailbox_hint'))
 
-    def test_the_notification_row_says_so_in_one_line(self):
-        """#508: the Email Provider level, not the overview: Set Up, and one
-        grey line naming the personal mailbox that sends for now."""
+    def test_the_notification_row_names_the_ticked_mailbox(self):
+        """#508: a ticked mailbox, personal or not, is the row's value, and
+        the footer is for the administrator's fallback only (none ticked)."""
         row = self.env['pan.mail.provider'].create({'provider': 'outlook'})
-        notification = row._signed_in_groups()[1]
-        self.assertEqual(notification['rows'][0]['value'], 'Set Up')
-        self.assertEqual(notification['footer'],
-                         'Notifications go out from sales@company.test for now.')
-
+        notification = row.with_user(self.salesperson).sudo()._signed_in_groups()[1]
+        self.assertEqual(notification['rows'][0]['value'], 'sales@company.test')
+        self.assertNotIn('tone', notification['rows'][0])
+        self.assertNotIn('footer', notification)
+        action = row.action_open_row('notification')
+        self.assertEqual(action['res_id'], self.personal_mailbox.id)
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestMailboxFormOnePage(MailProTestCase):

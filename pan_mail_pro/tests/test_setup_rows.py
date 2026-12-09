@@ -8,8 +8,9 @@ three providers until one is signed in, then who, my mailbox, the domains,
 the notification mailbox and Disconnect.
 """
 import json
+from unittest.mock import patch
 
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import TransactionCase, tagged
 
 from .common import MailProTestCase, groups_field
@@ -134,6 +135,67 @@ class TestSetupRowsFirstSetUp(TransactionCase):
         self.assertEqual(action['context']['default_provider'], 'imap')
         self.assertEqual(action['view_mode'], 'form')
 
+    def test_the_first_onchange_fills_the_card(self):
+        """18 computes, in the web client's first onchange, only what
+        depends on a field the form had (`_compute_is_copy`): the card
+        has to be in that answer, or the page is empty on 18."""
+        answer = self.env['res.config.settings'].onchange(
+            {}, [], {'x_setup_rows': {}, 'company_id': {}})
+        rows = json.loads(answer.get('value', {}).get('x_setup_rows') or '{}')
+        self.assertEqual([row['key'] for row in rows['groups'][0]['rows']], ['account'])
+
+    def test_a_tile_switches_a_provider_nothing_uses(self):
+        provider = self.env['pan.mail.provider'].create({'provider': 'outlook'})
+        provider.action_open_row('imap')
+        self.assertEqual(provider.provider, 'imap')
+
+    def test_my_mailbox_on_imap_opens_my_account_form(self):
+        """IMAP/SMTP has no sign-in screen: My Mailbox's Set Up opens the
+        reader's own account, address filled in, not a Microsoft round."""
+        provider = self.env['pan.mail.provider'].create({'provider': 'imap'})
+        admin = self.env.ref('base.user_admin')
+        self.env['pan.mail.account'].sudo().create({
+            'email': 'other@acme.test', 'provider': 'imap', 'user_id': admin.id,
+            'imap_host': 'imap.acme.test', 'smtp_host': 'smtp.acme.test',
+            'password': 'secret'})
+        provider.invalidate_recordset()
+        self.assertEqual(provider.status, 'connected')
+        rows = _by_key(json.loads(provider.level_rows)['groups'][0]['rows'])
+        self.assertEqual((rows['my_mailbox']['value'], rows['my_mailbox']['tone']),
+                         ('Set Up', 'link'))
+        user = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'Ivy', 'login': 'ivy@acme.test', 'email': 'ivy@acme.test',
+            groups_field(self.env): [(6, 0, [self.env.ref('base.group_system').id])]})
+        action = provider.with_user(user).action_open_row('my_mailbox')
+        self.assertEqual((action['res_model'], action['view_mode']), ('pan.mail.account', 'form'))
+        self.assertEqual(action['context']['default_provider'], 'imap')
+        self.assertEqual(action['context']['default_email'], 'ivy@acme.test')
+        self.assertEqual(action['context']['default_user_id'], user.id)
+
+    def test_google_sign_in_names_what_is_missing(self):
+        """Nothing on the Google level is marked required, so a fresh level
+        is not red; Sign In says which value is missing instead."""
+        arch = self.env.ref('pan_mail_pro.view_pan_mail_provider_google_form').arch
+        self.assertNotIn('required=', arch)
+        self.assertNotIn('<button', arch, 'Sign In is a row, not a button')
+        self.assertNotIn('role="listitem" href', arch)
+        provider = self.env['pan.mail.provider'].create({'provider': 'gmail'})
+        with self.assertRaisesRegex(UserError, 'Client ID and Client Secret'):
+            provider.action_sign_in()
+        provider.client_id = 'id.apps.googleusercontent.com'
+        with self.assertRaisesRegex(UserError, '^Client Secret is missing'):
+            provider.action_sign_in()
+        provider.client_secret = 'shh'
+        with patch.object(type(provider), 'action_connect_myself',
+                          return_value={'signed_in': True}):
+            self.assertEqual(provider.action_sign_in(), {'signed_in': True})
+
+    def test_the_own_azure_app_asks_for_its_three_values(self):
+        provider = self.env['pan.mail.provider'].create({
+            'provider': 'outlook', 'registration': 'own', 'client_id': 'app'})
+        with self.assertRaisesRegex(UserError, 'Client Secret and Tenant ID'):
+            provider.action_sign_in()
+
     def test_the_provider_row_opens_the_level_titled_email_provider(self):
         action = self.env['res.config.settings'].action_open_row('provider')
         self.assertEqual(action['res_model'], 'pan.mail.provider')
@@ -164,24 +226,146 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
             self.assertNotIn('tone', row)
             self.assertFalse(row.get('count'))
 
-    def test_a_broken_mailbox_is_a_count_and_a_line(self):
+    def assertBadgeOnly(self, row, count):
+        """Red is a count in place of the value, and nothing else: no line
+        under the label, no Set Up, no value beside it."""
+        self.assertEqual(row.get('count'), count, row)
+        for key in ('line', 'tone', 'value'):
+            self.assertNotIn(key, row)
+
+    def test_a_broken_mailbox_is_a_count(self):
         self.shared_mailbox.sudo().state = 'error'
-        row = _by_key(_card(self.env))['mailboxes']
-        self.assertEqual(row['count'], 1)
-        self.assertEqual(row['line'], '1 stopped syncing')
-        self.assertNotIn('tone', row)
+        self.assertBadgeOnly(_by_key(_card(self.env))['mailboxes'], 1)
+
+    def test_stopped_and_refused_mailboxes_add_up(self):
+        """The count is every mailbox that broke, stopped or refused."""
+        self.shared_mailbox.sudo().state = 'error'
+        Mailbox = type(self.env['pan.mail.mailbox'])
+        refused = self.personal_mailbox
+
+        def problem(mailbox):
+            return ('error', 'no') if mailbox == refused else None
+
+        with patch.object(Mailbox, '_access_problem', problem):
+            self.assertBadgeOnly(_by_key(_card(self.env))['mailboxes'], 2)
 
     def test_a_revoked_account_is_red_not_set_up(self):
         self.link.status = 'revoked'
-        row = _by_key(_card(self.env))['account']
-        self.assertEqual((row['count'], row['line']), (1, 'Disconnected'))
-        self.assertNotIn('tone', row)
+        self.assertBadgeOnly(_by_key(_card(self.env))['account'], 1)
+
+    def test_a_lost_link_after_set_up_is_red_not_set_up(self):
+        """Mailboxes exist: the link going away broke something that worked."""
+        self.link.unlink()
+        rows = _by_key(_card(self.env))
+        self.assertBadgeOnly(rows['account'], 1)
+        self.assertFalse([row for row in rows.values() if row.get('tone') == 'link'])
+
+    def test_emptied_domains_after_set_up_are_red_not_set_up(self):
+        self.env['pan.mail.domain'].sudo().search([]).unlink()
+        self.assertBadgeOnly(_by_key(_card(self.env))['domains'], 1)
+        domains = _by_key(self._groups()[0]['rows'])['domains']
+        self.assertBadgeOnly(domains, 1)
+        self.assertEqual(self.provider.level_count(), 1)
 
     def test_nobody_signed_in_after_mailboxes_exist_is_red(self):
         for user in (self.notif_owner, self.other_user, self.salesperson):
             self.disconnect(user)
-        row = _by_key(_card(self.env))['provider']
-        self.assertEqual((row['count'], row['line']), (1, 'Not Signed In'))
+        self.assertBadgeOnly(_by_key(_card(self.env))['provider'], 1)
+        # The level is that provider's Sign In Again, not three tiles.
+        self.provider.invalidate_recordset()
+        self.assertEqual(self.provider.level_title, 'Microsoft 365')
+        group, = self._groups()
+        row, = group['rows']
+        self.assertEqual((row['key'], row['label'], row['action'], row['count']),
+                         ('sign_in', 'Sign In Again', True, 1))
+        with patch.object(type(self.provider), 'action_connect_myself',
+                          return_value={'signed_in': True}):
+            self.assertEqual(self.provider.action_open_row('sign_in'), {'signed_in': True})
+
+    def test_a_provider_in_use_is_not_switched_by_a_tile(self):
+        """Mailboxes and sign-ins on Microsoft 365: a click on another
+        provider's tile must not move them all with it."""
+        for user in (self.notif_owner, self.other_user, self.salesperson):
+            self.disconnect(user)
+        with self.assertRaises(UserError):
+            self.provider.action_open_row('gmail')
+        self.assertEqual(self.provider.provider, 'outlook')
+
+    def test_a_broken_notification_mailbox_is_red_and_rolls_up(self):
+        """Its sign-in died: a count on the level's row, and on Settings'
+        Email Provider row, which is how the level is reached."""
+        self.disconnect(self.notif_owner)
+        notification = self._groups(self.salesperson)[1]['rows'][0]
+        self.assertBadgeOnly(notification, 1)
+        self.assertBadgeOnly(_by_key(_card(self.env))['provider'], 1)
+
+    def test_a_notification_mailbox_the_provider_refused_is_red(self):
+        Setup = type(self.env['pan.mail.setup'])
+        with patch.object(Setup, 'notification_mailbox_verified',
+                          lambda self: ('broken', 'refused')):
+            self.assertBadgeOnly(self._groups(self.salesperson)[1]['rows'][0], 1)
+            self.assertEqual(_by_key(_card(self.env))['provider']['count'], 1)
+
+    def test_the_level_says_set_up_once(self):
+        """Nobody's own mailbox, and the notification mailbox only a
+        fallback: two rows not done, one Set Up, on the first."""
+        self.salesperson.sudo().write({
+            groups_field(self.env): [(4, self.env.ref('base.group_system').id)]})
+        self.env.cr.execute('UPDATE pan_mail_mailbox SET is_notification_mailbox = false '
+                            'WHERE id = %s', [self.notification_mailbox.id])
+        self.notification_mailbox.invalidate_recordset()
+        groups = self._groups()
+        rows = groups[0]['rows'] + groups[1]['rows']
+        self.assertEqual([row['key'] for row in rows if row.get('tone') == 'link'],
+                         ['my_mailbox'])
+        self.assertEqual(_by_key(rows)['notification']['value'], 'None')
+        for row in rows:
+            self.assertNotIn('todo', row)
+
+    def test_my_mailbox_opens_mine_or_signs_me_in(self):
+        action = self.provider.with_user(self.salesperson).sudo().action_open_row('my_mailbox')
+        self.assertEqual((action['res_model'], action['res_id']),
+                         ('pan.mail.mailbox', self.personal_mailbox.id))
+        with patch.object(type(self.provider), 'action_connect_myself',
+                          return_value={'sign_in': True}):
+            self.assertEqual(self.provider.action_open_row('my_mailbox'), {'sign_in': True})
+
+    def test_notification_opens_the_mailbox_or_the_list(self):
+        action = self.provider.action_open_row('notification')
+        self.assertEqual((action['res_model'], action['res_id']),
+                         ('pan.mail.mailbox', self.notification_mailbox.id))
+        self.env.cr.execute('UPDATE pan_mail_mailbox SET is_notification_mailbox = false '
+                            'WHERE id = %s', [self.notification_mailbox.id])
+        self.notification_mailbox.invalidate_recordset()
+        action = self.provider.action_open_row('notification')
+        self.assertEqual((action['res_model'], action['view_mode']), ('pan.mail.mailbox', 'form'))
+        self.assertFalse(action.get('res_id'), 'nothing ticked: a new one')
+        self.assertTrue(action['context']['default_is_notification_mailbox'])
+        self.assertIs(action['context']['default_owner_user_id'], False,
+                      'no owner: the new mailbox is shared')
+
+    def test_a_link_without_a_key_is_not_connected_anywhere(self):
+        """One definition of connected (`_pantalytics_connected`): the
+        account row and the Microsoft sign-in agree."""
+        self.link.key_encrypted = False
+        self.assertFalse(self.provider._pantalytics_connected())
+        account = _by_key(_card(self.env))['account']
+        self.assertNotEqual(account.get('value'), 'Connected')
+        self.assertEqual(account.get('count'), 1, 'after set-up: red, not Set Up')
+        self.link.key_encrypted = 'stored-key'
+        self.assertTrue(self.provider._pantalytics_connected())
+        self.assertEqual(_by_key(_card(self.env))['account']['value'], 'Connected')
+
+    def test_no_message_points_at_a_step_number(self):
+        from ..models.pan_mail_provider import pantalytics_not_connected
+        self.assertIn('Pantalytics Account', pantalytics_not_connected())
+        self.assertNotIn('step', pantalytics_not_connected().lower())
+
+    def test_disconnect_lets_go_of_my_sign_in(self):
+        with patch.object(type(self.env['res.users']), 'action_disconnect_mailbox',
+                          return_value={'gone': True}) as disconnect:
+            self.assertEqual(self.provider.action_open_row('disconnect'), {'gone': True})
+        disconnect.assert_called_once_with(provider='outlook')
 
     def test_the_rows_open_their_tables(self):
         Settings = self.env['res.config.settings']

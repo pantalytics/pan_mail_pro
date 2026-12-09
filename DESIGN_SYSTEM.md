@@ -276,10 +276,14 @@ logic. The same widget draws the Email Provider level, from
   (`rows_only_report`) fails on a control inside a row and on a label that
   does not land on its row.
 - **Red only for what broke after set-up.** Odoo's `badge rounded-pill
-  text-bg-danger` with a count takes the value's place, and one short red
-  line under the label says what (`1 stopped syncing`, `Sign In Again`,
-  `Disconnected`). A setup page that opens in red reads as a product that is
-  already failing, so the first set-up has no red at all.
+  text-bg-danger` with a count takes the value's place, and nothing under
+  the label: what broke is on the level the row opens, and a row that
+  rolls a level up carries that level's counts added (the Email Provider
+  row counts its Sign In Again and a broken Notification Mailbox). After
+  set-up means a mailbox exists: a Pantalytics link lost or an emptied
+  domain list then is red, not "Set Up". A setup page that opens in red
+  reads as a product that is already failing, so the first set-up has no
+  red at all.
 - **One "Set Up" at a time.** During the first set-up the first row not done
   reads "Set Up" in the link colour; the rows after it read "None".
 - **Rows appear as the work reaches them, and never leave.** The account

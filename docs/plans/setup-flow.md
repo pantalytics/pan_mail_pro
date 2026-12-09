@@ -16,7 +16,7 @@ first set-up the next step says "Set Up"; once set up, only what broke is red.
 - A row is label, grey value, chevron. No buttons, links, sub-lines, dots or
   ticks inside a row.
 - After set-up, a broken row shows Odoo's red count pill in place of its value
-  and one short red line under the label ("1 stopped syncing").
+  and nothing under the label; the detail is on the level the row opens.
 - During the first set-up nothing is red: the first row not done says "Set Up"
   in the link colour, and rows appear one step at a time (Account; then
   Email Provider; then Internal Domains and Mailboxes). Rows never hide again
