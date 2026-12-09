@@ -121,7 +121,8 @@ class TestTeamMailbox(MailProTestCase):
     def test_a_saved_level_is_never_moved(self):
         mailbox, _probe = self._add(self._answer())
         mailbox.sync_level = 'contacts'
-        form = Form(mailbox, view='pan_mail_pro.view_pan_mail_mailbox_form')
+        # A saved mailbox changes owner on its Owner level.
+        form = Form(mailbox, view='pan_mail_pro.view_pan_mail_mailbox_owner_form')
         form.owner_user_id = self.notif_owner
         self.assertEqual(form.sync_level, 'contacts')
 

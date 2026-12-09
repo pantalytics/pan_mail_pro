@@ -510,6 +510,12 @@ was one read-only lens and a queue, and a tile invites daily use of a
 diagnostic view. 19.0.10.0.0 gives the tile back to the Inbox, by that same
 test: a tile is a promise about how often a screen is opened, and this is where
 somebody answers customer mail all day. The diagnostics stayed where they were.
+Since 19.0.48.0.0 that menu shows three entries to everybody who may open it:
+Mailboxes, Internal Domains and Errors. Providers, Email Accounts, Mailbox
+Access, Mail Routing, Runs, Link Coverage and All Communication are in
+developer mode only (`base.group_no_one`); each stays reachable from the
+screen that leads to it (Runs from the Sync page, Mail Log from the mailbox,
+Access from its Advanced group), and the ACL on each model is unchanged.
 
 `pan.mail.conversation` is every internal user's, since 19.0.27.0.0. Until
 then it was the Mailbox Manager group's, which made the Inbox a screen for the
@@ -2189,24 +2195,43 @@ is wrong costs a customer an answer. A daily cron drops rows past
 
 ### `pan.mail.sync.run` and the Sync page — is this mailbox being read?
 
-The mailbox form (canvas 04, 05) is a title, one status and rows: Type,
-Notification Mailbox, Owner, Sync, Issues, with the chatter beside it as the
-mailbox's history (`mail.thread`, tracking on the settings a person
-changes). The status (`sync_status`) is said once, in the header: Not
-Checked until the access check or a run has spoken, then Syncing, Failing,
-Stopped or Off; never a green word before anything was read. No primary
-button and no line under a row: a row shows its value, and a problem is a
-short red word beside it (`sign_in_problem` on Owner, `sync_problem` on Sync,
-the count on Issues). The owner and this mailbox are verified together, so
-the Owner row carries Sign In while the sign-in is missing; `action_sign_in`
-picks whose (the address's own on Gmail, `signs_in_as_itself`, the owner's
-otherwise). The only run button is the Sync page's Run Now.
+The mailbox form (A2, 19.0.48.0.0) is a grouped list on the drill-down
+pattern of the setup page (`docs/design/15-drill-down.md`): the address as the
+title, then Owner ›, Sync (On or Off) and Routing; Mail Log › with today's
+count; a folded Advanced group with the Notification Mailbox switch and
+Access ›; and a red Archive row on its own. The chatter stays beside it as the
+mailbox's history (`mail.thread`, tracking on the settings a person changes).
+No header buttons and no buttons inside rows. Rows that open a level are JSON
+groups drawn by the `mailpro_rows` widget (`rows_main`, `rows_log`,
+`rows_advanced`, `rows_archive`); a click comes back as
+`action_open_row(key)`, which only maps a key to a method that already
+existed. Rows that are settings (Routing, Notification Mailbox) are Odoo's
+own fields in the same row markup, joined to the widget's rows in one card
+(`o_mailpro_join`).
 
-The Sync row opens the Sync page (canvas 06, 07): the same record in its
-second form (`view_pan_mail_mailbox_sync_form`, opened by `action_open_sync`
-with `pan_mail_sync_page` in the context, which makes its breadcrumb read
-Sync). Settings (Sync Level, Import From), the switch
-(`sync_enabled`), and Runs: Last Run, Next Run with Run Now, Mail Log.
+The status (`sync_status`) is never a green word. A working mailbox reads
+Sync On and counts nothing. A broken one carries the red count badge
+(#d93025) on the row whose level holds the problem: `owner_count`
+(`sign_in_problem`) on Owner, `sync_count` (Failing or Stopped, plus a
+routing problem) on Sync, `access_count` on the Advanced summary, which then
+opens by itself. The Mailboxes list is Mailbox, Owner, Sync, and the same
+count (`attention_badge`) in place of Sync when anything is wrong.
+
+Owner › opens the owner level (`view_pan_mail_mailbox_owner_form`,
+`action_open_owner`): the owner, Signed In As (or the red problem), and Sign
+In in its header while the sign-in is missing; `action_sign_in` picks whose
+(the address's own on Gmail, `signs_in_as_itself`, the owner's otherwise).
+Access › opens the access level (`view_pan_mail_mailbox_access_form`,
+`action_open_access`): what the provider said, Check Again in its header.
+
+The Sync row opens the Sync page (A3): the same record in its second form
+(`view_pan_mail_mailbox_sync_form`, opened by `action_open_sync` with
+`pan_mail_sync_page` in the context, which makes its breadcrumb read Sync).
+One group of settings: the switch (`sync_enabled`), Sync Level ›, Import
+From. One group of runs: Last Run, Runs › and Run Now, the only run button,
+drawn as an action row in link colour. When the sync stopped, a group above
+both says why in red (`stop_reason`) with Catch Up and Skip Missed Mail as
+rows, and the provider's own line under it.
 
 Routing is a row of the mailbox page itself (19.0.44.1.0), under Sync: the
 alias a new conversation goes through (`alias_id`; `route_to_team` follows it
@@ -2215,9 +2240,8 @@ on write), shown with where it leads ("facturen → Document (Facturen)",
 sender's contact. It used to sit on the Sync page and appear only from Known
 Contacts on, which is where nobody looking for "connect this shared mailbox
 to a team" found it. Below Known Contacts no new conversation comes in, so a
-picked alias would route nothing: the row says so in red
-(`routing_problem`) with a button to the Sync Level page, rather than
-refusing the pick.
+picked alias would route nothing: the Sync row and the Sync Level row count
+it in red (`routing_problem`), rather than refusing the pick.
 
 Every pass writes a `pan.mail.sync.run` outside the savepoint it runs in, so
 a pass that raised still leaves its row, failed. The counts are written
@@ -2228,8 +2252,8 @@ post once in the chatter to the owner and every Mailbox Manager, which mails
 them through the notification mailbox; Run Now that goes through, or the
 switch turned on again, resumes it.
 
-A mailbox has a life, said on the Sync page in one line under the switch
-(`sync_phase_text`, 19.0.44.2.0). **Catching Up** while more mail waits than
+A mailbox has a life (`sync_phase_text`, 19.0.44.2.0), which the stop
+group on the Sync page names when the switch is off. **Catching Up** while more mail waits than
 one run reads: the last run read a full batch (`FETCH_BATCH_SIZE`), oldest
 first, so the first sync from Import From and the way back after a stop both
 show how far they got. **Live** otherwise, with how often it looks, read off
@@ -2242,13 +2266,13 @@ meanwhile stays in the mailbox. Both say in the chatter who chose which.
 A mailbox saved on its form is checked with the provider at once
 (`_verify_on_save`, set by the Mailboxes action's context, so the cron, the
 consent callback and every other create keep deciding when to ask). The page
-answers with a Verified badge on the Owner row (`access_state`: the mailbox
-exists and its owner's sign-in reads it), or an alert with `_access_sentence`
-and a link to where the fix is made (`admin_console_url`, a constant on each
-provider's client: Exchange admin center, Google Admin, none for IMAP). The
-alert carries Check Again (`action_check_access`); the mailbox form keeps no
-header buttons. Catch Up (filled) and Skip Missed Mail sit in the Sync page's
-header after a stop. Brand rule:
+answers on Access › (`access_state`: Read, Send As, No Access or Not
+Checked), with `_access_sentence` under it and a link to where the fix is
+made (`admin_console_url`, a constant on each provider's client: Exchange
+admin center, Google Admin, none for IMAP). The access level carries Check
+Again (`action_check_access`) in its header; the mailbox form keeps no
+header buttons. Catch Up and Skip Missed Mail are rows of the Sync page's
+stop group after a stop. Brand rule:
 Odoo's own badge, alert and header, Title Case labels, no hand-made controls. That is the team mailbox flow: the address is named
 in Odoo first, created at the provider when the alert says so, and checked
 again. A new team mailbox starts at Everyone on the form (a team address
@@ -3512,9 +3536,11 @@ credentials it carries, whether an alias routes it to a team, which mailbox
 carries the system email -- is the workspace's, and stays under Settings with
 the mailbox managers.
 
-So the ladder appears twice and is stored once. On the mailbox form it is the
-sync level row. On **My Preferences → Mail Pro** it is the same slider and
-grid (§3) and the one warning that matters, next to Send from:
+So the ladder appears twice and is stored once. On the mailbox's Sync page it
+is the Sync Level row. On **My Preferences → Mail Pro** (A4) it is a Sync Level
+row beside Signed In As, each opening its level over the dialog
+(`x_pan_mail_rows`, `action_open_row`); the level is the same slider and
+grid (§3):
 `res.users.x_pan_mail_sync_level`, computed from the user's own personal
 mailbox and written back to it. The selection comes from
 `pan.mail.mailbox._fields['sync_level']`, so a rung added to the ladder cannot

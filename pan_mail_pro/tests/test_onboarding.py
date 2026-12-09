@@ -422,9 +422,16 @@ class TestFirstSteps(TransactionCase):
         arch = self.env.ref('pan_mail_pro.view_pan_mail_mailbox_form').arch
         root = ElementTree.fromstring(arch)
         self.assertIsNone(root.find('.//header'))
-        rows = [el for el in root.iter('div')
-                if 'o_mailpro_drill' in (el.get('class') or '').split()]
-        self.assertTrue(rows)
-        for row in rows:
-            self.assertEqual(row.get('invisible'), 'not id')
+        # Every rows widget sits in a block that is hidden on a new record:
+        # a card, or the Advanced fold around it.
+        parent = {child: el for el in root.iter() for child in el}
+        widgets = root.findall(".//field[@widget='mailpro_rows']")
+        self.assertTrue(widgets)
+        for widget in widgets:
+            hidden, el = [], widget
+            while el in parent:
+                el = parent[el]
+                hidden.append(el.get('invisible') or '')
+            self.assertTrue(any(h.startswith('not id') for h in hidden),
+                            '%s shows on a new mailbox' % widget.get('name'))
 

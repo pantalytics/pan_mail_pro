@@ -95,10 +95,19 @@ class TestMailboxFormOnePage(MailProTestCase):
         self.assertNotIn('Not tested', etree.tostring(arch, encoding='unicode'))
 
     def test_the_owner_is_one_plain_field_read_only_by_the_owner_rule(self):
-        owner, = self.arch().xpath("//field[@name='owner_user_id']")
+        # A saved mailbox shows its owner on the Owner level (A2), one field.
+        level = etree.fromstring(self.env['pan.mail.mailbox'].get_view(
+            self.env.ref('pan_mail_pro.view_pan_mail_mailbox_owner_form').id, 'form')['arch'])
+        owner, = level.xpath("//field[@name='owner_user_id']")
         self.assertEqual(owner.get('readonly'), 'owner_is_address and id')
         self.assertFalse(owner.get('groups'), 'no developer-mode copy')
         self.assertEqual(owner.get('required'), 'is_notification_mailbox')
+        # The mailbox page picks it only while the record is new.
+        owner, = self.arch().xpath("//field[@name='owner_user_id']")
+        self.assertFalse(owner.get('groups'), 'no developer-mode copy')
+        self.assertEqual(owner.get('required'), 'is_notification_mailbox')
+        card, = owner.xpath("ancestor::div[contains(@class, 'o_mailpro_card')]")
+        self.assertEqual(card.get('invisible'), 'id')
 
     def test_owner_is_address_follows_the_owner_rule(self):
         emovr = self.env['pan.mail.mailbox'].create({

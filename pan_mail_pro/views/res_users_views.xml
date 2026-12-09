@@ -139,26 +139,14 @@
                         </div>
                     </group>
 
-                    <div class="list-group o_mailpro_drill" invisible="not x_pan_mail_connected">
-                        <button name="action_pan_mail_open_signed_in" type="object"
-                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_signed_in">
-                            <span class="o_mailpro_drill_label">Signed In As</span>
-                            <field name="x_pan_mail_connected_as" nolabel="1" readonly="1"
-                                   class="o_mailpro_drill_value"/>
-                            <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                        </button>
-                        <!-- Absent until the connect flow has claimed their
-                             address, which it cannot before the internal
-                             domains are set. -->
-                        <button name="action_pan_mail_open_sync_level" type="object"
-                                invisible="not x_pan_mail_personal_mailbox_id"
-                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_level">
-                            <span class="o_mailpro_drill_label">Sync Level</span>
-                            <field name="x_pan_mail_sync_level" nolabel="1" readonly="1"
-                                   class="o_mailpro_drill_value"/>
-                            <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                        </button>
-                    </div>
+                    <!-- Signed In As and Sync Level (`x_pan_mail_rows`): each
+                         row opens its level over this dialog. Sync Level only
+                         once the connect flow has claimed the user's address,
+                         which it cannot before the internal domains are set.
+                         The level itself is read here, not set. -->
+                    <field name="x_pan_mail_sync_level" invisible="1" readonly="1"/>
+                    <field name="x_pan_mail_rows" widget="mailpro_rows" nolabel="1" readonly="1"
+                           invisible="not x_pan_mail_connected"/>
                 </page>
             </xpath>
         </field>
@@ -171,23 +159,23 @@
         <field name="model">res.users</field>
         <field name="priority">200</field>
         <field name="arch" type="xml">
-            <form string="Signed In As" create="false" delete="false" duplicate="false"
-                  class="o_mailpro_drill_form">
+            <form string="Signed In As" create="false" delete="false" duplicate="false" edit="1"
+                  class="o_mailpro_level">
                 <header>
                     <button type="object" name="action_disconnect_mailbox" string="Disconnect"
                             class="btn-secondary"
                             confirm="Odoo will stop sending and receiving mail for this account until you connect it again."/>
                 </header>
                 <sheet>
-                    <div class="list-group o_mailpro_drill">
-                        <div class="list-group-item o_mailpro_drill_row">
-                            <span class="o_mailpro_drill_label">Signed In As</span>
+                    <div class="list-group o_mailpro_rows o_mailpro_card">
+                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row">
+                            <span class="o_mailpro_row_label flex-grow-1">Signed In As</span>
                             <field name="x_pan_mail_connected_as" nolabel="1" readonly="1"
-                                   class="o_mailpro_drill_value"/>
+                                   class="o_mailpro_row_value text-muted"/>
                         </div>
-                        <div class="list-group-item o_mailpro_drill_row o_mailpro_drill_setting">
-                            <span class="o_mailpro_drill_label">Default Mailbox</span>
-                            <field name="x_default_mailbox_id" nolabel="1" class="o_mailpro_drill_select"
+                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_setting">
+                            <span class="o_mailpro_row_label flex-grow-1">Default Mailbox</span>
+                            <field name="x_default_mailbox_id" nolabel="1" class="o_mailpro_row_select"
                                    domain="['|', ('mailbox_type', '=', 'shared'), '&amp;', ('mailbox_type', '=', 'personal'), ('owner_user_id', '=', id)]"
                                    options="{'no_create': True, 'no_open': True}"/>
                         </div>
@@ -198,13 +186,16 @@
     </record>
 
     <!-- Sync Level, a level of My Preferences: the slider and its grid
-         (`mailpro_sync_level`), the same widget as the mailbox's own page. -->
+         (`mailpro_sync_level`), the same widget as the mailbox's own page.
+         `edit="1"` as on base's own preferences form: a plain user has no
+         write right on res.users, so Odoo would draw the form read-only;
+         what they may write is still SELF_WRITEABLE_FIELDS. -->
     <record id="view_users_pan_mail_sync_level" model="ir.ui.view">
         <field name="name">res.users.pan.mail.sync.level</field>
         <field name="model">res.users</field>
         <field name="priority">200</field>
         <field name="arch" type="xml">
-            <form string="Sync Level" create="false" delete="false" duplicate="false">
+            <form string="Sync Level" create="false" delete="false" duplicate="false" edit="1">
                 <sheet>
                     <field name="x_pan_mail_sync_level" widget="mailpro_sync_level" nolabel="1"/>
                 </sheet>

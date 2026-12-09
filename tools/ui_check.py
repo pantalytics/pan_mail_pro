@@ -4056,14 +4056,22 @@ class Checks:
         if page.query_selector('a.o_mailpro_create_shared, .o_mailpro_show_me'):
             self.fail('the Mailboxes list still offers "Create a shared mailbox" (#417)')
         self.form_text(f'{self.base}/odoo/action-{action}/{carrier["id"]}')
-        if not page.query_selector('.o_form_view button[name="action_open_sync"]'):
+        if not page.query_selector('.o_form_view .o_mailpro_row[data-key="sync"]'):
             self.fail('the notification mailbox has no way to its Sync page')
         owner = '.o_form_view .o_field_widget[name="owner_user_id"]'
+
+        def owner_level():
+            page.click('.o_form_view .o_mailpro_row[data-key="owner"]')
+            page.wait_for_selector(owner, timeout=30000)
+            page.wait_for_timeout(600)
+
+        owner_level()
         if not page.query_selector(owner):
             self.fail('the personal mailbox does not show its owner')
         elif page.query_selector(f'{owner} input'):
             self.fail('the personal mailbox lets its owner be picked')
         self.form_text(f'{self.base}/odoo/action-{action}/{shared["id"]}')
+        owner_level()
         if not page.query_selector(f'{owner} input'):
             self.fail('the shared mailbox does not let its owner be picked')
         self.shot('mailbox-notification-sync.png')
@@ -4166,13 +4174,17 @@ class Checks:
             quiet = marks()
             text = self.form_text(url)
             self.shot('mailbox-healthy.png')
-            # One status, said once, in the header (canvas 04).
-            badge = self.page.query_selector('.o_form_view .o_form_statusbar .o_mailpro_mailbox_status')
-            if not badge or 'Syncing' not in badge.inner_text():
-                self.fail('a mailbox that ran a moment ago does not say Syncing in its header: '
-                          + (badge.inner_text() if badge else 'no badge'))
-            if self.page.query_selector('.o_form_view .o_form_statusbar button.btn-primary'):
-                self.fail('the mailbox page has a primary button')
+            # One status, said once, on the Sync row: On, and no count.
+            sync_row = self.page.query_selector('.o_form_view .o_mailpro_row[data-key="sync"]')
+            if not sync_row or 'On' not in sync_row.inner_text():
+                self.fail('a mailbox that ran a moment ago does not say On on its Sync row: '
+                          + (sync_row.inner_text() if sync_row else 'no row'))
+            elif sync_row.query_selector('.o_mailpro_row_count'):
+                self.fail('a working mailbox counts something on its Sync row')
+            if self.page.query_selector('.o_form_view .o_form_statusbar button'):
+                self.fail('the mailbox page has a header button')
+            if self.page.query_selector('.o_form_view .o_mailpro_row_count:visible'):
+                self.fail('a working mailbox shows a red count on a row')
             for gone in ('Sync Now', 'Send test email', 'Try again', 'Check Now',
                          'Sign In as This Address', 'Sign in as this address'):
                 if gone in text:
@@ -4197,43 +4209,58 @@ class Checks:
                 self.fail('the mailbox page has no Routing row to pick a team')
 
             # The Sync page: the same record, settings, the switch and runs.
-            self.page.click('.o_form_view button[name="action_open_sync"]')
+            self.page.click('.o_form_view .o_mailpro_row[data-key="sync"]')
             self.page.wait_for_selector('.o_form_view.o_mailpro_mailbox_sync', timeout=30000)
             self.page.wait_for_timeout(1000)
             self.shot('mailbox-sync-page.png')
             sync_text = self.page.inner_text('.o_form_view')
-            for word in ('Sync Level', 'Import From', 'Last Run', 'Next Run',
-                         'Run Now', 'Mail Log'):
+            for word in ('Sync Level', 'Import From', 'Last Run', 'Runs', 'Run Now'):
                 if word not in sync_text:
                     self.fail(f'the Sync page has no "{word}"')
             crumbs = self.page.inner_text('.o_breadcrumb') if self.page.query_selector('.o_breadcrumb') else ''
             if 'Sync' not in crumbs:
                 self.fail(f'the Sync page is not a level of its own in the breadcrumb: {crumbs!r}')
-            self.page.click('.o_form_view button[name="action_open_runs"]')
+            self.page.click('.o_form_view .o_mailpro_row[data-key="runs"]')
             self.page.wait_for_selector('.o_list_view', timeout=30000)
             self.page.wait_for_timeout(800)
             self.shot('mailbox-runs.png')
+            if self.page.query_selector('.o_list_view .o_data_row .badge.text-bg-success, '
+                                        '.o_list_view .o_data_row .text-bg-success'):
+                self.fail('the Runs list draws a green pill')
             row = self.page.query_selector('.o_list_view .o_data_row')
             if row:
                 row.click()
-                self.page.wait_for_selector('.o_form_view', timeout=30000)
+                self.page.wait_for_selector('.o_form_view.o_mailpro_run_form', timeout=30000)
                 self.page.wait_for_timeout(800)
                 self.shot('mailbox-run.png')
+                run_text = self.page.inner_text('.o_form_view')
+                for word in ('Run', 'Took', 'Read', 'Linked'):
+                    if word not in run_text:
+                        self.fail(f'the run page has no "{word}" row')
             self.error_free('the mailbox, its Sync page and its runs')
 
             # Stale: the heartbeat is old enough that nobody is reading this
-            # mailbox, with no error recorded anywhere. The status says so in
-            # the header and the Sync row says it in red.
+            # mailbox, with no error recorded anywhere. The Sync row counts
+            # it in red, and the list counts the mailbox.
             self.call('pan.mail.mailbox', 'write', [mailbox_id],
                       {'last_check_date': '2020-01-01 00:00:00'})
             self.form_text(url)
             self.shot('mailbox-stale.png')
-            badge = self.page.query_selector('.o_form_view .o_form_statusbar .o_mailpro_mailbox_status')
-            if not badge or 'Failing' not in badge.inner_text():
-                self.fail('a mailbox that stopped being read does not say Failing')
-            problem = self.page.query_selector('.o_form_view .o_mailpro_row_sync .o_mailpro_row_problem')
+            problem = self.page.query_selector(
+                '.o_form_view .o_mailpro_row[data-key="sync"] .o_mailpro_row_count')
             if not problem or not problem.is_visible():
-                self.fail('the Sync row of a mailbox that stopped being read shows no problem')
+                self.fail('the Sync row of a mailbox that stopped being read shows no count')
+            self.page.click('.o_form_view .o_mailpro_row[data-key="sync"]')
+            self.page.wait_for_selector('.o_form_view.o_mailpro_mailbox_sync', timeout=30000)
+            self.page.wait_for_timeout(800)
+            if 'Failing' not in self.page.inner_text('.o_form_view'):
+                self.fail('the Sync page of a mailbox that stopped being read does not say Failing')
+            self.shot('mailbox-stale-sync.png')
+            self.page.goto(f'{self.base}/odoo/action-{action}', wait_until='domcontentloaded')
+            self.page.wait_for_selector('.o_list_view', timeout=30000)
+            self.page.wait_for_timeout(800)
+            if not self.page.query_selector('.o_list_view .o_mailpro_count_cell .badge'):
+                self.fail('the Mailboxes list does not count the mailbox that stopped')
 
             loud = marks()
             if quiet is not None and loud is not None:
@@ -4892,24 +4919,31 @@ class Checks:
                 page.screenshot(path=os.path.join(self.out, 'preferences-mail-pro.png'))
 
             text = page.inner_text('.modal .o_form_view')
-            # A group's title is drawn in capitals (innerText keeps the
-            # transform), so the sections are matched without case.
-            for section in ('Connected account', 'Default mailbox', 'Personal mailbox'):
-                if section.lower() not in text.lower():
-                    self.fail(f'My Preferences lost "{section}"')
-            # Connected as: the address, where "connected" used to be a tick.
+            # Two rows (A4), each a level of its own.
+            for row in ('Signed In As', 'Sync Level'):
+                if row not in text:
+                    self.fail(f'My Preferences has no "{row}" row')
+            # Signed in as: the address, where "connected" used to be a tick.
             if login not in text:
-                self.fail('My Preferences does not say which address the user is connected as')
+                self.fail('My Preferences does not say which address the user is signed in as')
+            if page.query_selector('.modal .o_form_view .o_mailpro_sync_level'):
+                self.fail('My Preferences draws the slider inline; it is a level of its own')
 
-            # The sync level slider, every stop clicked; it
-            # ends on the widest.
+            # The Sync Level row opens the slider over the dialog, every
+            # stop clicked; it ends on the widest.
+            page.click('.modal .o_mailpro_row[data-key="sync_level"]')
             if not self.sync_slider_walk(page, '.modal .o_form_view',
                                          'x_pan_mail_sync_level', 'My Preferences',
                                          shots={0: 'sync-slider-stop0-light.png',
                                                 3: 'sync-slider-stop3-light.png'}):
                 return
-            if 'newsletters' in page.inner_text('.modal .o_form_view'):
+            if 'newsletters' in page.inner_text('.modal .o_form_view:has(.o_mailpro_sync_level)'):
                 self.fail('My Preferences still carries the everyone warning')
+            page.click('.modal .o_form_button_save')
+            page.wait_for_timeout(1500)
+            dialog = page.query_selector('.o_error_dialog, .o_dialog_error')
+            if dialog:
+                self.fail(f'saving the Sync Level failed: {dialog.inner_text()[:200]}')
             page.click('.modal button[name=preference_save]')
             page.wait_for_timeout(1500)
             dialog = page.query_selector('.o_error_dialog, .o_dialog_error')
@@ -4949,6 +4983,7 @@ class Checks:
             dark.click('.o-dropdown--menu .dropdown-item:has-text("Preferences")')
             dark.wait_for_selector('.modal .o_form_view', timeout=30000)
             dark.click('.modal .o_notebook .nav-link:has-text("Mail Pro")')
+            dark.click('.modal .o_mailpro_row[data-key="sync_level"]')
             dark.wait_for_selector(f'{root} .o_mailpro_sync_level', timeout=15000)
             scheme = dark.evaluate("() => getComputedStyle(document.documentElement)"
                                    ".getPropertyValue('--o-webclient-color-scheme').trim()")
@@ -5191,15 +5226,15 @@ class Checks:
         page = self.page
         try:
             page.goto(f'{self.base}/odoo/action-{action}/{mailbox}', wait_until='domcontentloaded')
-            page.wait_for_selector('.o_form_view button[name="action_open_sync"]', timeout=30000)
-            page.click('.o_form_view button[name="action_open_sync"]')
+            page.wait_for_selector('.o_form_view .o_mailpro_row[data-key="sync"]', timeout=30000)
+            page.click('.o_form_view .o_mailpro_row[data-key="sync"]')
             # One Sync Level row on the Sync page, no slider there.
-            page.wait_for_selector('.o_form_view button[name="action_open_sync_level"]',
+            page.wait_for_selector('.o_form_view .o_mailpro_row[data-key="sync_level"]',
                                    timeout=30000)
             if page.query_selector('.o_form_view .o_mailpro_sync_level'):
                 self.fail('the Sync page draws the slider inline; it is a page of its own')
             self.shot('mailbox-sync-page.png')
-            page.click('.o_form_view button[name="action_open_sync_level"]')
+            page.click('.o_form_view .o_mailpro_row[data-key="sync_level"]')
             page.wait_for_selector(
                 '.o_form_view .o_field_widget[name="sync_level"] .o_mailpro_sync_level',
                 timeout=30000)
@@ -5220,7 +5255,7 @@ class Checks:
             # Back on the mailbox page, Routing picks a team at any level.
             page.click('.o_breadcrumb .breadcrumb-item:has-text("Sync") a, '
                        '.o_breadcrumb a:text-is("Sync")')
-            page.wait_for_selector('.o_form_view button[name="action_open_sync_level"]',
+            page.wait_for_selector('.o_form_view .o_mailpro_row[data-key="sync_level"]',
                                    timeout=30000)
             if self.visible('.o_form_view .o_field_widget[name="alias_id"]') is not False:
                 self.fail('the Sync page still carries Routing; it is a row of the mailbox')

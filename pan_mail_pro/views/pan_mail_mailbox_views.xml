@@ -16,32 +16,31 @@
                        invisible="attention_count"/>
                 <field name="attention_badge" string="" nolabel="1" widget="badge"
                        decoration-danger="attention_count"
-                       class="o_mailpro_drill_count_cell"/>
+                       class="o_mailpro_count_cell"/>
             </list>
         </field>
     </record>
 
     <!-- Form View (A2): the mailbox page as grouped rows (pantalytics-odoo-ui
-         15-drill-down.md). Label left, grey value right, chevron: the whole
-         row opens the level behind it. A red count in place of the value
-         only where something broke. Settings (Routing, Notification Mailbox)
-         sit in their row. No header, no buttons inside rows; the chatter is
-         the mailbox's history. -->
+         15-drill-down.md, `mailpro_rows`). Label left, grey value right,
+         chevron: the whole row opens the level behind it, through
+         `action_open_row`. A red count in place of the value only where
+         something broke. Settings (Routing, Notification Mailbox) are Odoo's
+         own fields in rows of the same markup, joined to the card they
+         belong to. No header, no buttons in rows; the chatter is the
+         mailbox's history. -->
     <record id="view_pan_mail_mailbox_form" model="ir.ui.view">
         <field name="name">pan.mail.mailbox.form</field>
         <field name="model">pan.mail.mailbox</field>
         <field name="arch" type="xml">
-            <form string="Mailbox" class="o_mailpro_mailbox_form o_mailpro_drill_form">
+            <form string="Mailbox" class="o_mailpro_level o_mailpro_mailbox_form">
                 <sheet>
                     <field name="provider" invisible="1"/>
                     <field name="state" invisible="1"/>
                     <field name="active" invisible="1"/>
                     <field name="owner_is_address" invisible="1"/>
                     <field name="sync_level" invisible="1"/>
-                    <field name="owner_count" invisible="1"/>
-                    <field name="sync_count" invisible="1"/>
                     <field name="access_count" invisible="1"/>
-                    <field name="issue_count" invisible="1"/>
 
                     <div class="oe_title o_mailpro_mailbox_head">
                         <h1>
@@ -51,111 +50,67 @@
 
                     <!-- A new mailbox picks its owner here; once saved, the
                          Owner row opens the Owner level. -->
-                    <group invisible="id">
-                        <field name="owner_user_id" string="Owner"
-                               required="is_notification_mailbox"/>
-                    </group>
-
-                    <div class="list-group o_mailpro_drill" invisible="not id">
-                        <button name="action_open_owner" type="object"
-                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_owner">
-                            <span class="o_mailpro_drill_label">Owner</span>
-                            <field name="owner_user_id" readonly="1" nolabel="1"
-                                   class="o_mailpro_drill_value" invisible="owner_count"
-                                   options="{'no_open': True}"/>
-                            <span class="badge rounded-pill text-bg-danger o_mailpro_drill_count"
-                                  invisible="not owner_count"><field name="owner_count"/></span>
-                            <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                        </button>
-                        <button name="action_open_sync" type="object"
-                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_sync">
-                            <span class="o_mailpro_drill_label">Sync</span>
-                            <field name="sync_onoff" nolabel="1" class="o_mailpro_drill_value"
-                                   invisible="sync_count"/>
-                            <span class="badge rounded-pill text-bg-danger o_mailpro_drill_count"
-                                  invisible="not sync_count"><field name="sync_count"/></span>
-                            <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                        </button>
-                        <!-- Routing: where a new conversation lands, a team, a
-                             Documents folder or a journal, through the alias
-                             Odoo's own gateway would use. A setting, so it is
-                             changed in its row. -->
-                        <div class="list-group-item o_mailpro_drill_row o_mailpro_drill_setting o_mailpro_row_routing">
-                            <span class="o_mailpro_drill_label">Routing</span>
-                            <field name="alias_id" nolabel="1" class="o_mailpro_drill_select"
-                                   context="{'pan_mail_alias_target': True}"
-                                   options="{'no_create': True, 'no_create_edit': True, 'no_open': True}"
-                                   placeholder="Sender's Contact"/>
+                    <div class="list-group o_mailpro_rows o_mailpro_card" invisible="id">
+                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_setting">
+                            <span class="o_mailpro_row_label flex-grow-1">Owner</span>
+                            <field name="owner_user_id" nolabel="1" class="o_mailpro_row_select"
+                                   required="is_notification_mailbox"
+                                   options="{'no_create': True, 'no_open': True}"/>
                         </div>
                     </div>
 
-                    <div class="list-group o_mailpro_drill" invisible="not id">
-                        <button name="action_open_routing_log" type="object"
-                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_log">
-                            <span class="o_mailpro_drill_label">Mail Log</span>
-                            <field name="mail_log_today" nolabel="1" class="o_mailpro_drill_value"/>
-                            <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                        </button>
+                    <div class="o_mailpro_card o_mailpro_join" invisible="not id">
+                        <field name="rows_main" widget="mailpro_rows" nolabel="1" readonly="1"/>
+                        <!-- Routing: where a new conversation lands, a team, a
+                             Documents folder or a journal, through the alias
+                             Odoo's own gateway would use. -->
+                        <div class="list-group o_mailpro_rows">
+                            <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_setting o_mailpro_row_routing">
+                                <span class="o_mailpro_row_label flex-grow-1">Routing</span>
+                                <field name="alias_id" nolabel="1" class="o_mailpro_row_select"
+                                       context="{'pan_mail_alias_target': True}"
+                                       options="{'no_create': True, 'no_create_edit': True, 'no_open': True}"
+                                       placeholder="Sender's Contact"/>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="o_mailpro_card" invisible="not id">
+                        <field name="rows_log" widget="mailpro_rows" nolabel="1" readonly="1"/>
                     </div>
 
                     <!-- Advanced: folded, and open by itself with the count on
                          its title when a row in it waits. -->
-                    <details class="o_mailpro_drill_advanced" invisible="not id or access_count">
-                        <summary class="o_mailpro_drill_heading">Advanced</summary>
-                        <div class="list-group o_mailpro_drill">
-                            <div class="list-group-item o_mailpro_drill_row o_mailpro_drill_setting">
-                                <span class="o_mailpro_drill_label">Notification Mailbox</span>
-                                <field name="is_notification_mailbox" nolabel="1" widget="boolean_toggle"/>
+                    <details class="o_mailpro_advanced" invisible="not id or access_count">
+                        <summary class="o_mailpro_rows_title text-muted">Advanced</summary>
+                        <div class="o_mailpro_card o_mailpro_join">
+                            <div class="list-group o_mailpro_rows">
+                                <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_setting">
+                                    <span class="o_mailpro_row_label flex-grow-1">Notification Mailbox</span>
+                                    <field name="is_notification_mailbox" nolabel="1" widget="boolean_toggle"/>
+                                </div>
                             </div>
-                            <button name="action_open_access" type="object"
-                                    class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_access">
-                                <span class="o_mailpro_drill_label">Access</span>
-                                <field name="access_value" nolabel="1" class="o_mailpro_drill_value"/>
-                                <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                            </button>
-                            <button name="action_open_issues" type="object" invisible="not issue_count"
-                                    class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_issues">
-                                <span class="o_mailpro_drill_label">Errors</span>
-                                <field name="issue_count" nolabel="1" class="o_mailpro_drill_value"/>
-                                <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                            </button>
+                            <field name="rows_advanced" widget="mailpro_rows" nolabel="1" readonly="1"/>
                         </div>
                     </details>
-                    <details class="o_mailpro_drill_advanced" open="open" invisible="not id or not access_count">
-                        <summary class="o_mailpro_drill_heading">
+                    <details class="o_mailpro_advanced" open="open" invisible="not id or not access_count">
+                        <summary class="o_mailpro_rows_title text-muted">
                             Advanced
-                            <span class="badge rounded-pill text-bg-danger o_mailpro_drill_count"><field name="access_count"/></span>
+                            <span class="badge rounded-pill text-bg-danger o_mailpro_row_count"><field name="access_count"/></span>
                         </summary>
-                        <div class="list-group o_mailpro_drill">
-                            <div class="list-group-item o_mailpro_drill_row o_mailpro_drill_setting">
-                                <span class="o_mailpro_drill_label">Notification Mailbox</span>
-                                <field name="is_notification_mailbox" nolabel="1" widget="boolean_toggle"/>
+                        <div class="o_mailpro_card o_mailpro_join">
+                            <div class="list-group o_mailpro_rows">
+                                <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_setting">
+                                    <span class="o_mailpro_row_label flex-grow-1">Notification Mailbox</span>
+                                    <field name="is_notification_mailbox" nolabel="1" widget="boolean_toggle"/>
+                                </div>
                             </div>
-                            <button name="action_open_access" type="object"
-                                    class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_access">
-                                <span class="o_mailpro_drill_label">Access</span>
-                                <span class="badge rounded-pill text-bg-danger o_mailpro_drill_count"><field name="access_count"/></span>
-                                <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                            </button>
-                            <button name="action_open_issues" type="object" invisible="not issue_count"
-                                    class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_issues">
-                                <span class="o_mailpro_drill_label">Errors</span>
-                                <field name="issue_count" nolabel="1" class="o_mailpro_drill_value"/>
-                                <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                            </button>
+                            <field name="rows_advanced" widget="mailpro_rows" nolabel="1" readonly="1"/>
                         </div>
                     </details>
 
-                    <div class="list-group o_mailpro_drill" invisible="not id">
-                        <button name="action_archive" type="object" invisible="not active"
-                                confirm="Archive this mailbox? Mail Pro stops reading and sending with it."
-                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_drill_destructive">
-                            <span class="o_mailpro_drill_label">Archive</span>
-                        </button>
-                        <button name="action_unarchive" type="object" invisible="active"
-                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_drill_action">
-                            <span class="o_mailpro_drill_label">Unarchive</span>
-                        </button>
+                    <div class="o_mailpro_card" invisible="not id">
+                        <field name="rows_archive" widget="mailpro_rows" nolabel="1" readonly="1"/>
                     </div>
                 </sheet>
                 <chatter/>
@@ -172,7 +127,7 @@
         <field name="model">pan.mail.mailbox</field>
         <field name="priority">120</field>
         <field name="arch" type="xml">
-            <form string="Owner" class="o_mailpro_drill_form o_mailpro_mailbox_owner"
+            <form string="Owner" class="o_mailpro_level o_mailpro_mailbox_owner"
                   create="false" delete="false" duplicate="false">
                 <header>
                     <field name="can_sign_in" invisible="1"/>
@@ -189,24 +144,26 @@
                     <field name="owner_is_address" invisible="1"/>
                     <field name="is_notification_mailbox" invisible="1"/>
                     <field name="access_state" invisible="1"/>
-                    <div class="list-group o_mailpro_drill">
-                        <div class="list-group-item o_mailpro_drill_row o_mailpro_drill_setting">
-                            <span class="o_mailpro_drill_label">Owner</span>
-                            <field name="owner_user_id" nolabel="1" class="o_mailpro_drill_select"
+                    <!-- Carried so a new owner's onchange can propose a level. -->
+                    <field name="sync_level" invisible="1"/>
+                    <div class="list-group o_mailpro_rows o_mailpro_card">
+                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_setting">
+                            <span class="o_mailpro_row_label flex-grow-1">Owner</span>
+                            <field name="owner_user_id" nolabel="1" class="o_mailpro_row_select"
                                    readonly="owner_is_address and id"
                                    required="is_notification_mailbox"
                                    options="{'no_create': True, 'no_open': True}"/>
                         </div>
-                        <div class="list-group-item o_mailpro_drill_row">
-                            <span class="o_mailpro_drill_label">Signed In As</span>
-                            <field name="sign_in_name" nolabel="1" class="o_mailpro_drill_value"
+                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row">
+                            <span class="o_mailpro_row_label flex-grow-1">Signed In As</span>
+                            <field name="sign_in_name" nolabel="1" class="o_mailpro_row_value text-muted"
                                    invisible="sign_in_problem"/>
                             <field name="sign_in_problem" nolabel="1"
-                                   class="o_mailpro_drill_value text-danger o_mailpro_row_problem"
+                                   class="o_mailpro_row_value text-danger o_mailpro_row_problem"
                                    invisible="not sign_in_problem"/>
                         </div>
                     </div>
-                    <div class="o_mailpro_drill_footer text-muted"
+                    <div class="o_mailpro_rows_footer text-muted"
                          invisible="provider != 'outlook' or owner_is_address or access_state">
                         The owner needs Full Access and Send As on this mailbox in Microsoft 365.
                     </div>
@@ -222,7 +179,7 @@
         <field name="model">pan.mail.mailbox</field>
         <field name="priority">130</field>
         <field name="arch" type="xml">
-            <form string="Access" class="o_mailpro_drill_form o_mailpro_mailbox_access"
+            <form string="Access" class="o_mailpro_level o_mailpro_mailbox_access"
                   create="false" delete="false" duplicate="false">
                 <header>
                     <button name="action_check_access" type="object" string="Check Again"
@@ -231,21 +188,21 @@
                 <sheet>
                     <div class="oe_title"><h1>Access</h1></div>
                     <field name="access_message_level" invisible="1"/>
-                    <div class="list-group o_mailpro_drill">
-                        <div class="list-group-item o_mailpro_drill_row">
-                            <span class="o_mailpro_drill_label">Access</span>
-                            <field name="access_value" nolabel="1" class="o_mailpro_drill_value"/>
+                    <div class="list-group o_mailpro_rows o_mailpro_card">
+                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row">
+                            <span class="o_mailpro_row_label flex-grow-1">Access</span>
+                            <field name="access_value" nolabel="1" class="o_mailpro_row_value text-muted"/>
                         </div>
-                        <div class="list-group-item o_mailpro_drill_row">
-                            <span class="o_mailpro_drill_label">Kind</span>
-                            <field name="address_kind" nolabel="1" readonly="1" class="o_mailpro_drill_value"/>
+                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row">
+                            <span class="o_mailpro_row_label flex-grow-1">Kind</span>
+                            <field name="address_kind" nolabel="1" readonly="1" class="o_mailpro_row_value text-muted"/>
                         </div>
-                        <div class="list-group-item o_mailpro_drill_row">
-                            <span class="o_mailpro_drill_label">Checked</span>
-                            <field name="access_checked_date" nolabel="1" readonly="1" class="o_mailpro_drill_value"/>
+                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row">
+                            <span class="o_mailpro_row_label flex-grow-1">Checked</span>
+                            <field name="access_checked_date" nolabel="1" readonly="1" class="o_mailpro_row_value text-muted"/>
                         </div>
                     </div>
-                    <div class="o_mailpro_drill_footer o_mailpro_access_alert"
+                    <div class="o_mailpro_rows_footer o_mailpro_access_alert"
                          invisible="not access_message">
                         <field name="access_message" readonly="1" nolabel="1"
                                decoration-danger="access_message_level == 'error'"/>
@@ -296,73 +253,39 @@
         <field name="model">pan.mail.mailbox</field>
         <field name="priority">100</field>
         <field name="arch" type="xml">
-            <form string="Sync" class="o_mailpro_mailbox_sync o_mailpro_drill_form"
+            <form string="Sync" class="o_mailpro_level o_mailpro_mailbox_sync"
                   create="false" delete="false" duplicate="false">
                 <sheet>
                     <div class="oe_title"><h1>Sync</h1></div>
                     <field name="can_resume" invisible="1"/>
-                    <field name="sync_status" invisible="1"/>
-                    <field name="level_count" invisible="1"/>
-                    <field name="error_message" invisible="1"/>
+                    <field name="stop_reason" invisible="1"/>
+                    <!-- Read, not shown: the Sync Level row's value says it. -->
+                    <field name="sync_level" readonly="1" invisible="1"/>
+                    <field name="next_run" invisible="1"/>
+                    <field name="last_run_text" invisible="1"/>
 
-                    <div invisible="not stop_reason">
-                        <div class="list-group o_mailpro_drill o_mailpro_sync_stopped">
-                            <div class="list-group-item o_mailpro_drill_row">
-                                <field name="stop_reason" nolabel="1"
-                                       class="o_mailpro_drill_label o_mailpro_row_problem"
-                                       decoration-danger="sync_status in ('failing', 'stopped')"/>
+                    <div class="o_mailpro_card o_mailpro_sync_stopped" invisible="not stop_reason">
+                        <field name="rows_stop" widget="mailpro_rows" nolabel="1" readonly="1"/>
+                    </div>
+
+                    <div class="o_mailpro_card o_mailpro_join">
+                        <div class="list-group o_mailpro_rows">
+                            <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_setting">
+                                <span class="o_mailpro_row_label flex-grow-1">Sync</span>
+                                <field name="sync_enabled" nolabel="1" widget="boolean_toggle"/>
                             </div>
-                            <button name="action_resume_catch_up" type="object" invisible="not can_resume"
-                                    class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_drill_action">
-                                <span class="o_mailpro_drill_label">Catch Up</span>
-                            </button>
-                            <button name="action_resume_from_now" type="object" invisible="not can_resume"
-                                    class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_drill_action">
-                                <span class="o_mailpro_drill_label">Skip Missed Mail</span>
-                            </button>
                         </div>
-                        <div class="o_mailpro_drill_footer text-muted" invisible="not error_message">
-                            <field name="error_message" readonly="1" nolabel="1"/>
+                        <field name="rows_level" widget="mailpro_rows" nolabel="1" readonly="1"/>
+                        <div class="list-group o_mailpro_rows">
+                            <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_setting">
+                                <span class="o_mailpro_row_label flex-grow-1">Import From</span>
+                                <field name="sync_start_date" nolabel="1" class="o_mailpro_row_select"/>
+                            </div>
                         </div>
                     </div>
 
-                    <div class="list-group o_mailpro_drill">
-                        <div class="list-group-item o_mailpro_drill_row o_mailpro_drill_setting">
-                            <span class="o_mailpro_drill_label">Sync</span>
-                            <field name="sync_enabled" nolabel="1" widget="boolean_toggle"/>
-                        </div>
-                        <button name="action_open_sync_level" type="object"
-                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_level">
-                            <span class="o_mailpro_drill_label">Sync Level</span>
-                            <field name="sync_level" readonly="1" nolabel="1" invisible="1"/>
-                            <field name="sync_level_label" nolabel="1" class="o_mailpro_drill_value"
-                                   invisible="level_count"/>
-                            <span class="badge rounded-pill text-bg-danger o_mailpro_drill_count"
-                                  invisible="not level_count"><field name="level_count"/></span>
-                            <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                        </button>
-                        <div class="list-group-item o_mailpro_drill_row o_mailpro_drill_setting">
-                            <span class="o_mailpro_drill_label">Import From</span>
-                            <field name="sync_start_date" nolabel="1" class="o_mailpro_drill_select"/>
-                        </div>
-                    </div>
-
-                    <div class="list-group o_mailpro_drill">
-                        <div class="list-group-item o_mailpro_drill_row">
-                            <span class="o_mailpro_drill_label">Last Run</span>
-                            <field name="last_run_text" nolabel="1" class="o_mailpro_drill_value"/>
-                            <field name="next_run" invisible="1"/>
-                        </div>
-                        <button name="action_open_runs" type="object"
-                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_row_runs">
-                            <span class="o_mailpro_drill_label">Runs</span>
-                            <field name="runs_today" nolabel="1" class="o_mailpro_drill_value"/>
-                            <i class="fa fa-chevron-right o_mailpro_drill_chevron" title="Open" aria-hidden="true"/>
-                        </button>
-                        <button name="action_sync_now" type="object" string="Run Now"
-                                class="list-group-item list-group-item-action o_mailpro_drill_row o_mailpro_drill_action">
-                            <span class="o_mailpro_drill_label">Run Now</span>
-                        </button>
+                    <div class="o_mailpro_card">
+                        <field name="rows_runs" widget="mailpro_rows" nolabel="1" readonly="1"/>
                     </div>
                 </sheet>
                 <chatter/>

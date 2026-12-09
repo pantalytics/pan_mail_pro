@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import json
 import logging
 from urllib.parse import urlsplit
 
@@ -135,9 +136,29 @@ class ResUsers(models.Model):
         # unknown-parameter warning for it without this.
         return name == 'user_writeable' or super()._valid_field_parameter(field, name)
 
+    # My Preferences' Mail Pro rows (`mailpro_rows`): Signed In As and,
+    # once the user has a mailbox of their own, its Sync Level.
+    x_pan_mail_rows = fields.Text(compute='_compute_pan_mail_rows')
+
+    @api.depends('x_pan_mail_connected_as', 'x_pan_mail_sync_level')
+    @api.depends_context('uid')
+    def _compute_pan_mail_rows(self):
+        levels = dict(self.env['pan.mail.mailbox']._fields['sync_level']
+                      ._description_selection(self.env))
+        for user in self:
+            rows = []
+            if user.x_pan_mail_connected:
+                rows.append({'key': 'signed_in', 'label': _('Signed In As'),
+                             'value': user.x_pan_mail_connected_as or ''})
+                if user.x_pan_mail_personal_mailbox_id:
+                    rows.append({'key': 'sync_level', 'label': _('Sync Level'),
+                                 'value': levels.get(user.x_pan_mail_sync_level, '')})
+            user.x_pan_mail_rows = json.dumps({'groups': [{'rows': rows}] if rows else []})
+
     @property
     def SELF_READABLE_FIELDS(self):
         return super().SELF_READABLE_FIELDS + [
+            'x_pan_mail_rows',
             'x_default_mailbox_id',
             'x_pan_mail_connect_blocker',
             'x_pan_mail_connected',
@@ -440,6 +461,14 @@ class ResUsers(models.Model):
         """Signed In As: the address, the default mailbox, Disconnect."""
         return self._pan_mail_open_level(
             'pan_mail_pro.view_users_pan_mail_signed_in', _('Signed In As'))
+
+    def action_open_row(self, key):
+        """What a Mail Pro row of My Preferences opens (`mailpro_rows`)."""
+        if key == 'signed_in':
+            return self.action_pan_mail_open_signed_in()
+        if key == 'sync_level':
+            return self.action_pan_mail_open_sync_level()
+        return False
 
     def action_pan_mail_open_sync_level(self):
         """Sync Level: the slider and its grid, for the user's own mailbox."""

@@ -319,6 +319,31 @@ The up-and-running line and its confetti (#391) went with the dots: a card
 with no red and no "Set Up" is the end of the line. `setup.done` in the
 heartbeat still comes from `pan.mail.setup.up_and_running`.
 
+### The mailbox screens are the same rows (19.0.48.0.0)
+
+The Mailboxes list, the mailbox page, its Sync page, a run and My
+Preferences → Mail Pro use the same `mailpro_rows` widget and the
+`o_mailpro_level` form class as the setup page, so every rule above holds
+there too. What they add (`static/src/scss/mailbox_rows.scss`):
+
+- **A setting is a row too.** A switch, a date or a many2one (Routing, Sync,
+  Import From, Notification Mailbox) is Odoo's own field in a row of the same
+  markup (`list-group-item ... o_mailpro_row o_mailpro_row_setting`), joined
+  to the widget's rows in one card (`o_mailpro_join`). The switch is the
+  theme's colour, never green.
+- **Green is never a status.** A working mailbox reads Sync On, a finished
+  run reads its numbers. The red count (#d93025, lighter in dark mode) is the
+  only mark, on the row whose level holds the problem, on the list's last
+  column, on a failed run, and on a mail in a run that waits for review.
+- **An action is a row in the link colour** (#017e84): Run Now, Catch Up,
+  Skip Missed Mail, Unarchive. Archive is a red row in a group of its own,
+  behind a confirm.
+- **What only some need is folded.** Advanced (Notification Mailbox,
+  Access ›) is a closed `<details>` and opens by itself, with the count on
+  its title, when something in it is wrong.
+- **A group may have a title** (`title` in the JSON, uppercase and muted):
+  a run's Mails.
+
 ### Explanation is one muted line, never a tooltip
 
 A `title` attribute never shows on touch and is unreliable for keyboard and

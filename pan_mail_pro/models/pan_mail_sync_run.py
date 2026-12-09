@@ -14,6 +14,7 @@ mailbox every minute) and is worth a day, so the list shows the mailbox is
 being read. A run that read something, or failed, is kept thirty days, the
 same as the error ledger.
 """
+import json
 import logging
 
 from odoo import api, fields, models, _
@@ -127,6 +128,7 @@ class PanMailSyncRun(models.Model):
     started_text = fields.Char(string='Started Text', compute='_compute_row_values')
     failed_badge = fields.Char(string='Failed', compute='_compute_row_values')
     mails_footer = fields.Char(string='Mails Footer', compute='_compute_row_values')
+    rows = fields.Text(compute='_compute_row_values')
 
     @api.depends('kind', 'started_by', 'took', 'started', 'state', 'error_count',
                  'message', 'log_ids.needs_review')
@@ -144,6 +146,43 @@ class PanMailSyncRun(models.Model):
             review = run.log_ids.filtered('needs_review')[:1]
             run.mails_footer = run.message if run.state == 'failed' else (
                 review.suggested_reason or review.reason or False)
+            groups = [{'rows': [
+                {'key': 'run', 'label': _('Run'), 'value': run.run_label, 'chevron': False},
+                {'key': 'took', 'label': _('Took'), 'value': run.took_text, 'chevron': False},
+                {'key': 'read', 'label': _('Read'), 'value': str(run.read_count),
+                 'chevron': False},
+                {'key': 'linked', 'label': _('Linked'), 'value': str(run.linked_count),
+                 'chevron': False},
+            ]}]
+            mails = []
+            for log in run.log_ids:
+                row = {'key': 'log:%s' % log.id,
+                       'label': log.subject or log.email_from or _('(no subject)')}
+                if log.review_badge:
+                    row['count'] = 1
+                else:
+                    row['value'] = log.target_name or ''
+                mails.append(row)
+            if mails or run.mails_footer:
+                groups.append({'title': _('Mails'), 'rows': mails,
+                               'footer': run.mails_footer or ''})
+            run.rows = json.dumps({'groups': groups})
+
+    def action_open_row(self, key):
+        """A mail of the run opens where it was routed; one that waits for
+        review opens its own log line, which carries the suggestion."""
+        self.ensure_one()
+        if not key.startswith('log:'):
+            return False
+        log = self.log_ids.filtered(lambda line: str(line.id) == key[4:])
+        if not log:
+            return False
+        if not log.review_badge:
+            target = log.action_open_target()
+            if target:
+                return target
+        return {'type': 'ir.actions.act_window', 'res_model': 'pan.mail.routing.log',
+                'res_id': log.id, 'views': [(False, 'form')], 'target': 'current'}
 
     def _compute_display_name(self):
         kinds = dict(self._fields['kind']._description_selection(self.env))

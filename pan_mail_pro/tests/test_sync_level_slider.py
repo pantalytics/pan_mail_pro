@@ -160,3 +160,13 @@ class TestSyncLevelSlider(MailProTestCase):
             self.assertEqual(action['res_id'], user.id)
             self.assertEqual(action['views'][0][0],
                              self.env.ref('pan_mail_pro.%s' % xmlid).id)
+
+    def test_a_plain_user_may_edit_their_own_levels(self):
+        """Odoo draws a form read-only for a user without write on its model,
+        and a plain user has none on res.users: the two levels say edit, as
+        base's own preferences form does."""
+        users = self.env['res.users'].with_user(self.salesperson)
+        for xmlid in ('view_users_pan_mail_signed_in', 'view_users_pan_mail_sync_level'):
+            view = self.env.ref('pan_mail_pro.%s' % xmlid)
+            arch = etree.fromstring(users.get_views([(view.id, 'form')])['views']['form']['arch'])
+            self.assertEqual(arch.get('edit'), '1', xmlid)

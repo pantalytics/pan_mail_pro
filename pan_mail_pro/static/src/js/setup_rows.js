@@ -9,8 +9,12 @@
  * row says is decided in Python and arrives as JSON
  * (`{groups: [{rows, footer}]}`); a click calls `action_open_row(key)` on
  * the record's model. Used by Settings > Mail Pro (`res.config.settings.
- * x_setup_rows`) and by the Email Provider level (`pan.mail.provider.
- * level_rows`). pantalytics-odoo-ui, reference/15-drill-down.md.
+ * x_setup_rows`), the Email Provider level (`pan.mail.provider.
+ * level_rows`), a mailbox and its Sync page (`pan.mail.mailbox.rows_*`), a
+ * run (`pan.mail.sync.run.rows`) and My Preferences (`res.users.
+ * x_pan_mail_rows`). A group may carry a `title`; a row `action: true` (a
+ * link-coloured label that does something, no chevron) or `tone: "danger"`
+ * (a red label: the reason a sync stopped). pantalytics-odoo-ui, reference/15-drill-down.md.
  */
 
 import { Component } from "@odoo/owl";
@@ -18,6 +22,7 @@ import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_d
 import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
+import { FormViewDialog } from "@web/views/view_dialogs/form_view_dialog";
 import { standardFieldProps } from "@web/views/fields/standard_field_props";
 import { defineProps, useProps } from "@pan_mail_pro/compat/owl";
 
@@ -38,7 +43,9 @@ export class MailProRows extends Component {
     }
 
     opens(row) {
-        return !row.disabled && (row.chevron !== false || row.destructive);
+        // An action row (Run Now, Catch Up) has no chevron and is still the
+        // click: its label is in the link colour instead.
+        return !row.disabled && (row.chevron !== false || row.destructive || row.action);
     }
 
     async open(row) {
@@ -73,7 +80,19 @@ export class MailProRows extends Component {
                 mode === "tree" ? "list" : mode,
             ]);
         }
-        if (action) {
+        if (action && this.env.inDialog && action.type === "ir.actions.act_window"
+                && action.target === "new" && action.res_id) {
+            // A level of a dialog (My Preferences): a second action in a
+            // dialog replaces the first, and the rows behind it would be
+            // gone when the level closes. Stacked over it instead.
+            this.dialog.add(FormViewDialog, {
+                resModel: action.res_model,
+                resId: action.res_id,
+                viewId: action.views[0][0],
+                title: action.name,
+                context: action.context || {},
+            }, { onClose: () => record.load() });
+        } else if (action) {
             await this.action.doAction(action, { onClose: () => record.load() });
         } else {
             await record.load();

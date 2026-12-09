@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import json
 import logging
 import re
 from odoo import fields, models, api, _
@@ -1397,6 +1398,97 @@ class PanMailMailbox(models.Model):
                 record.stop_reason = record.sync_phase_text or _('Off')
             else:
                 record.stop_reason = False
+
+    # The groups of rows the mailbox page and its Sync page draw with
+    # `mailpro_rows` (static/src/js/setup_rows.js); a click comes back as
+    # `action_open_row(key)`. Settings (Routing, Notification Mailbox, the
+    # Sync switch, Import From) are Odoo's own fields in rows of the same
+    # markup beside them, in the view.
+    rows_main = fields.Text(compute='_compute_rows')
+    rows_log = fields.Text(compute='_compute_rows')
+    rows_advanced = fields.Text(compute='_compute_rows')
+    rows_archive = fields.Text(compute='_compute_rows')
+    rows_stop = fields.Text(compute='_compute_rows')
+    rows_level = fields.Text(compute='_compute_rows')
+    rows_runs = fields.Text(compute='_compute_rows')
+
+    def _compute_rows(self):
+        def dump(*groups):
+            return json.dumps({'groups': [g for g in groups if g['rows']]})
+
+        def counted(row, count):
+            if count:
+                row['count'] = count
+            return row
+
+        for record in self:
+            record.rows_main = dump({'rows': [
+                counted({'key': 'owner', 'label': _('Owner'),
+                         'value': record.owner_user_id.name or ''}, record.owner_count),
+                counted({'key': 'sync', 'label': _('Sync'),
+                         'value': record.sync_onoff}, record.sync_count),
+            ]})
+            record.rows_log = dump({'rows': [
+                {'key': 'mail_log', 'label': _('Mail Log'), 'value': record.mail_log_today}]})
+            advanced = [counted({'key': 'access', 'label': _('Access'),
+                                 'value': record.access_value}, record.access_count)]
+            if record.issue_count:
+                advanced.append({'key': 'errors', 'label': _('Errors'),
+                                 'value': str(record.issue_count)})
+            record.rows_advanced = dump({'rows': advanced})
+            if record.active:
+                archive = {'key': 'archive', 'label': _('Archive'), 'destructive': True,
+                           'chevron': False,
+                           'confirm': _('Mail Pro stops reading and sending with %s.',
+                                        record.email or _('this mailbox'))}
+            else:
+                archive = {'key': 'unarchive', 'label': _('Unarchive'), 'action': True,
+                           'chevron': False}
+            record.rows_archive = dump({'rows': [archive]})
+            stop = []
+            if record.stop_reason:
+                stop.append({'key': 'reason', 'label': record.stop_reason, 'chevron': False,
+                             'tone': 'danger' if record.sync_status in ('failing', 'stopped')
+                             else ''})
+                if record.can_resume:
+                    stop += [{'key': 'catch_up', 'label': _('Catch Up'), 'action': True,
+                              'chevron': False},
+                             {'key': 'skip_missed', 'label': _('Skip Missed Mail'),
+                              'action': True, 'chevron': False}]
+            record.rows_stop = json.dumps({'groups': [
+                {'rows': stop, 'footer': record.error_message or ''}] if stop else []})
+            record.rows_level = dump({'rows': [counted(
+                {'key': 'sync_level', 'label': _('Sync Level'),
+                 'value': record.sync_level_label}, record.level_count)]})
+            record.rows_runs = dump({'rows': [
+                {'key': 'last_run', 'label': _('Last Run'), 'value': record.last_run_text,
+                 'chevron': False},
+                {'key': 'runs', 'label': _('Runs'), 'value': record.runs_today},
+                {'key': 'run_now', 'label': _('Run Now'), 'action': True, 'chevron': False},
+            ]})
+
+    def action_open_row(self, key):
+        """What a row of the mailbox page or its Sync page opens
+        (`mailpro_rows`): the existing action behind it, nothing new."""
+        self.ensure_one()
+        actions = {
+            'owner': self.action_open_owner,
+            'sync': self.action_open_sync,
+            'mail_log': self.action_open_routing_log,
+            'access': self.action_open_access,
+            'errors': self.action_open_issues,
+            'archive': self.action_archive,
+            'unarchive': self.action_unarchive,
+            'catch_up': self.action_resume_catch_up,
+            'skip_missed': self.action_resume_from_now,
+            'sync_level': self.action_open_sync_level,
+            'runs': self.action_open_runs,
+            'run_now': self.action_sync_now,
+        }
+        if key not in actions:
+            return False
+        result = actions[key]()
+        return result if isinstance(result, dict) else False
 
     def _access_summary(self):
         """What the reading sign-in may do here, in the provider's words:

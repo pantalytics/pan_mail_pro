@@ -17,60 +17,25 @@
                 <field name="linked_count"/>
                 <field name="failed_badge" string="" nolabel="1" widget="badge"
                        decoration-danger="state == 'failed'"
-                       class="o_mailpro_drill_count_cell"/>
+                       class="o_mailpro_count_cell"/>
             </list>
         </field>
     </record>
 
     <!-- A run (A7): its numbers as rows, then one row per mail it read with
          the record it went to, or a red count when that mail waits for
-         review, and one grey line with the reason. -->
+         review, and one grey line with the reason (`mailpro_rows`). -->
     <record id="view_pan_mail_sync_run_form" model="ir.ui.view">
         <field name="name">pan.mail.sync.run.form</field>
         <field name="model">pan.mail.sync.run</field>
         <field name="arch" type="xml">
             <form string="Run" create="false" edit="false" delete="false"
-                  class="o_mailpro_drill_form o_mailpro_run_form">
+                  class="o_mailpro_level o_mailpro_run_form">
                 <sheet>
-                    <field name="state" invisible="1"/>
                     <div class="oe_title">
                         <h1><field name="started_text" readonly="1"/></h1>
                     </div>
-                    <div class="list-group o_mailpro_drill">
-                        <div class="list-group-item o_mailpro_drill_row">
-                            <span class="o_mailpro_drill_label">Run</span>
-                            <field name="run_label" nolabel="1" class="o_mailpro_drill_value"/>
-                        </div>
-                        <div class="list-group-item o_mailpro_drill_row" invisible="state == 'running'">
-                            <span class="o_mailpro_drill_label">Took</span>
-                            <field name="took_text" nolabel="1" class="o_mailpro_drill_value"/>
-                        </div>
-                        <div class="list-group-item o_mailpro_drill_row">
-                            <span class="o_mailpro_drill_label">Read</span>
-                            <field name="read_count" nolabel="1" class="o_mailpro_drill_value"/>
-                        </div>
-                        <div class="list-group-item o_mailpro_drill_row">
-                            <span class="o_mailpro_drill_label">Linked</span>
-                            <field name="linked_count" nolabel="1" class="o_mailpro_drill_value"/>
-                        </div>
-                    </div>
-                    <div invisible="not log_ids">
-                        <div class="o_mailpro_drill_heading">Mails</div>
-                        <field name="log_ids" readonly="1" nolabel="1"
-                               class="o_mailpro_drill_lines">
-                            <list>
-                                <field name="subject" string="Mail"/>
-                                <field name="target_name" string="Linked To" class="text-muted text-end"
-                                       invisible="review_badge"/>
-                                <field name="review_badge" string="" nolabel="1" widget="badge"
-                                       decoration-danger="review_badge"
-                                       class="o_mailpro_drill_count_cell"/>
-                            </list>
-                        </field>
-                    </div>
-                    <div class="o_mailpro_drill_footer text-muted" invisible="not mails_footer">
-                        <field name="mails_footer" readonly="1" nolabel="1"/>
-                    </div>
+                    <field name="rows" widget="mailpro_rows" nolabel="1" readonly="1"/>
                 </sheet>
             </form>
         </field>
