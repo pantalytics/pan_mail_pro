@@ -104,7 +104,7 @@
                                 <span class="o_mailpro_step_value" invisible="x_license_status not in ('invalid', 'revoked')">Disconnected</span>
                             </div>
                             <div class="o_mailpro_step_msg" invisible="x_license_state != 'not_connected'">
-                                Connect this Odoo to your Pantalytics account.
+                                Connect this Odoo to a free Pantalytics account. The next steps need it.
                             </div>
                             <div class="o_mailpro_step_msg" invisible="not x_license_pairing_expired">
                                 The last code expired before it was approved. Only an
@@ -413,4 +413,23 @@
             </xpath>
         </field>
     </record>
+
+    <!-- Settings, on the Mail Pro tab. -->
+    <record id="action_pan_mail_settings" model="ir.actions.act_window">
+        <field name="name">Settings</field>
+        <field name="res_model">res.config.settings</field>
+        <field name="view_mode">form</field>
+        <field name="target">inline</field>
+        <field name="context">{'module': 'pan_mail_pro', 'bin_size': False}</field>
+    </record>
+
+    <!-- Where an Apps install lands (`_open_settings_after_install`). A
+         URL, not the window action: the install returns it without a
+         reload, and a page that loads afresh has the module's assets. -->
+    <record id="action_pan_mail_settings_after_install" model="ir.actions.act_url">
+        <field name="name">Mail Pro Setup</field>
+        <field name="url">/odoo/action-pan_mail_pro.action_pan_mail_settings</field>
+        <field name="target">self</field>
+    </record>
+
 </odoo>

@@ -371,3 +371,47 @@ class TestSetupChecklist(TransactionCase):
         settings = self._settings()
 
         self.assertEqual(settings.x_internal_domains_summary, '2 domains')
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestFirstSteps(TransactionCase):
+    """Where a new admin lands, and what the first mailbox form offers them.
+
+    Found by timing a fresh install as a first-time admin (docs/plans/mvp.md,
+    "Goal and done"): the install reloaded onto Discuss, and the Owner of a
+    first mailbox was a required list with nobody in it.
+    """
+
+    def _open_todos(self):
+        action = self.env.ref('pan_mail_pro.action_pan_mail_settings_after_install')
+        return self.env['ir.actions.todo'].search(
+            [('state', '=', 'open'), ('action_id', '=', action.id)])
+
+    def test_an_install_lands_on_the_setup_steps(self):
+        from odoo.addons.pan_mail_pro import _open_settings_after_install
+        self.env['pan.mail.mailbox'].with_context(active_test=False).search([]).unlink()
+        self._open_todos().unlink()
+        _open_settings_after_install(self.env)
+        todo = self._open_todos()
+        self.assertEqual(len(todo), 1)
+        result = self.env['ir.module.module'].next()
+        self.assertEqual(result['type'], 'ir.actions.act_url')
+        self.assertEqual(result['url'], '/odoo/action-pan_mail_pro.action_pan_mail_settings')
+        self.assertEqual(todo.state, 'done', 'it lands there once, not after every install')
+
+    def test_a_database_with_mailboxes_is_not_sent_back_to_setup(self):
+        from odoo.addons.pan_mail_pro import _open_settings_after_install
+        self._open_todos().unlink()
+        self.env['pan.mail.domain'].create({'name': 'first-steps.example'})
+        self.env['pan.mail.mailbox'].create({'email': 'info@first-steps.example'})
+        _open_settings_after_install(self.env)
+        self.assertFalse(self._open_todos())
+
+    def test_the_settings_action_opens_the_mail_pro_tab(self):
+        action = self.env.ref('pan_mail_pro.action_pan_mail_settings')
+        self.assertEqual(action.res_model, 'res.config.settings')
+        self.assertIn("'module': 'pan_mail_pro'", action.context)
+
+    def test_a_new_mailbox_starts_with_its_creator_as_owner(self):
+        action = self.env.ref('pan_mail_pro.action_pan_mail_mailbox')
+        self.assertIn("'default_owner_user_id': uid", action.context)

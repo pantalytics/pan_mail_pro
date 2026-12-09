@@ -2004,10 +2004,9 @@ class PanMailMailbox(models.Model):
                 continue
             if not record.owner_user_id.x_pan_mail_connected:
                 raise ValidationError(_(
-                    'The notification mailbox sends with its owner\'s account, and '
-                    '%(owner)s has not connected their mailbox yet. Ask them to open '
-                    'the user menu at the top right → My Preferences → Mail Pro, or pick '
-                    'an owner who has.',
+                    'The notification mailbox sends with its owner\'s sign-in, and '
+                    '%(owner)s has not signed in yet. Sign in under Settings → Mail Pro '
+                    '→ Email Provider (or My Preferences → Mail Pro), then save again.',
                     owner=record.owner_user_id.name or _('nobody'),
                 ))
 
