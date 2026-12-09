@@ -9,7 +9,7 @@
         <field name="model">pan.mail.domain</field>
         <field name="arch" type="xml">
             <list string="Internal domains" editable="bottom" js_class="pan_mail_domain_list">
-                <field name="name" placeholder="company.com"/>
+                <field name="name" widget="mailpro_host" placeholder="company.com"/>
             </list>
         </field>
     </record>

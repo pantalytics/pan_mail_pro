@@ -210,6 +210,10 @@ CONNECT_BACK_KEY = 'pan_mail_pantalytics_back'
 # Connect, which is when the row's own answer is thrown away and re-fetched.
 IMPROVE_REFUSED_PARAM = 'pan_mail_pro.improve_refused'
 
+# What the account page and Settings' row call broken: a red count, the
+# status in red, and the row that fixes it.
+BROKEN_STATUSES = ('past_due', 'canceled', 'revoked', 'invalid')
+
 STATUS_SELECTION = [
     ('not_connected', 'Not Connected'),
     ('pending', 'Waiting for Approval'),
@@ -421,9 +425,13 @@ class PanMailLicense(models.Model):
         statuses = dict(self._fields['status']._description_selection(self.env))
         for link in self:
             when = link._when
+            broken = link.status in BROKEN_STATUSES
+            status = {'key': 'status', 'label': _('Status'),
+                      'value': statuses.get(link.status, ''), 'chevron': False}
+            if broken:
+                status.update(count=1, tone='danger')
             facts = [
-                {'key': 'status', 'label': _('Status'),
-                 'value': statuses.get(link.status, ''), 'chevron': False},
+                status,
                 {'key': 'plan', 'label': _('Plan'), 'value': link.plan or '',
                  'chevron': False},
                 {'key': 'valid_until', 'label': _('Valid Until'),
@@ -439,29 +447,47 @@ class PanMailLicense(models.Model):
                 facts.append({'key': 'message', 'label': _('From Pantalytics'),
                               'value': link.message, 'chevron': False})
             groups = [{'rows': facts}]
+            # Why it is red, first: what Pantalytics last refused, and the
+            # status in its own words, with the one row that fixes it.
+            reason = []
             if link.last_error:
-                groups.insert(0, {'rows': [{'key': 'last_error', 'label': link.last_error,
-                                            'tone': 'danger', 'chevron': False}]})
+                reason.append({'key': 'last_error', 'label': link.last_error,
+                               'tone': 'danger', 'chevron': False})
+            if broken:
+                reason.append({'key': 'status_reason', 'label': statuses.get(link.status, ''),
+                               'tone': 'danger', 'chevron': False})
             # Usage and the invoice live at Pantalytics: a row out, named for
-            # what is wrong when something is (no plan, the month's mails
-            # used without a card), not a copy of the numbers.
+            # what is wrong when something is (no plan, a payment that
+            # failed, the month's mails used without a card), not a copy of
+            # the numbers.
             if link.status == 'canceled':
                 dashboard = _('Choose a Plan')
+            elif link.status == 'past_due':
+                dashboard = _('Update Payment')
             elif link.mail_paused:
                 dashboard = _('Add a Card')
             else:
                 dashboard = _('Usage and Billing')
-            actions = [{'key': 'dashboard', 'label': dashboard, 'action': True,
-                        'chevron': False}]
+            dashboard_row = {'key': 'dashboard', 'label': dashboard, 'action': True,
+                             'chevron': False}
+            actions = [dashboard_row]
+            if broken and link.status in ('canceled', 'past_due'):
+                reason.append(dashboard_row)
+                actions = []
+            elif broken:
+                reason.append({'key': 'connect_again', 'label': _('Connect Again'),
+                               'action': True, 'chevron': False})
+            if reason:
+                groups.insert(0, {'rows': reason})
             if link.check_again:
                 actions.append({'key': 'check_again', 'label': _('Check Again'),
                                 'action': True, 'chevron': False})
-            groups.append({'rows': actions})
+            if actions:
+                groups.append({'rows': actions})
             groups.append({'rows': [{
                 'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
                 'chevron': False,
-                'confirm': _('This Odoo instance forgets its Pantalytics key. You can '
-                             'connect again at any time.')}]})
+                'confirm': _('Mail stops coming into Odoo until you connect again.')}]})
             link.rows = json.dumps({'groups': groups})
 
     def _when(self, value, date_only=False):
@@ -480,6 +506,8 @@ class PanMailLicense(models.Model):
             return self.action_open_dashboard()
         if key == 'check_again':
             return self.action_check_approval()
+        if key == 'connect_again':
+            return self.action_connect_open()
         if key == 'disconnect':
             return self.action_disconnect()
         return False
@@ -489,7 +517,7 @@ class PanMailLicense(models.Model):
         # The breadcrumb above the account page; the row has no name of its
         # own and "pan.mail.license,1" is not one.
         for link in self:
-            link.display_name = _('Pantalytics account')
+            link.display_name = _('Pantalytics Account')
 
     # -------------------------------------------------------------------------
     # The account page
@@ -504,7 +532,7 @@ class PanMailLicense(models.Model):
         self.ensure_one()
         return {
             'type': 'ir.actions.act_window',
-            'name': _('Pantalytics account'),
+            'name': _('Pantalytics Account'),
             'res_model': self._name,
             'res_id': self.id,
             'view_mode': 'form',

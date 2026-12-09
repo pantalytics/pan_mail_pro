@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- List View (A1): the address, who owns it, whether it syncs, and a
-         red count only where something broke. Nothing green: a mailbox that
+    <!-- List View (A1): the address, who owns it, the sync's state in one
+         word (On, Off, Stopped, Sign-In Needed), and a red count beside it
+         only where something broke. Nothing green: a mailbox that
          works says On and nothing more. -->
     <record id="view_pan_mail_mailbox_list" model="ir.ui.view">
         <field name="name">pan.mail.mailbox.list</field>
@@ -11,8 +12,7 @@
                 <field name="sequence" widget="handle"/>
                 <field name="email" string="Mailbox"/>
                 <field name="owner_user_id" string="Owner"/>
-                <field name="sync_onoff" string="Sync" class="text-muted"
-                       invisible="attention_count"/>
+                <field name="sync_onoff" string="Sync" class="text-muted"/>
                 <field name="attention_count" string="" nolabel="1" widget="mailpro_count"
                        class="o_mailpro_count_cell"/>
             </list>

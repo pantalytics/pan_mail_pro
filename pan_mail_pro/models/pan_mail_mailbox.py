@@ -20,7 +20,15 @@ from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .pan_mail_mailbox_cursor import SYNC_STATE_FIELDS
 from .pan_mail_domain import HOST_RE, MAX_DOMAIN_LENGTH, ascii_host
-from .pan_mail_sync_run import error_text, failure_words, unreachable
+from .pan_mail_sync_run import error_text, failure_kind, failure_text, unreachable
+
+try:
+    from .pan_mail_domain import normalize_address
+except ImportError:  # pragma: no cover - until pan_mail_domain names it
+    def normalize_address(email: str) -> str:
+        """An address as it is stored: stripped, the domain in lower case."""
+        local, at, domain = (email or '').strip().rpartition('@')
+        return f'{local}{at}{domain.lower()}' if at else (email or '').strip()
 
 _logger = logging.getLogger(__name__)
 
@@ -876,7 +884,9 @@ class PanMailMailbox(models.Model):
                     and record._access_problem()[0] == 'error':
                 record.status_message = record._access_sentence()
             elif record.error_message:
-                record.status_message = record.error_message
+                # The plain sentence of the kind of failure; what the
+                # provider said stays raw in `error_message` and the ledger.
+                record.status_message = failure_text(failure_kind(record.error_message))[1]
             elif record._sync_is_stale():
                 record.status_message = _(
                     'No completed check since %s. The sync runs every minute, '
@@ -1056,10 +1066,19 @@ class PanMailMailbox(models.Model):
                 record.sync_status = 'stopped' \
                     if record.sync_failure_count >= SYNC_FAILURE_LIMIT else 'off'
             elif record.health_status == 'error':
+                # Failing says a run went wrong. A mailbox that never ran has
+                # nothing that failed: its Owner or Access row says what is
+                # missing, and the Sync row waits for the first run.
+                ran = bool(record.last_check_date or record.sync_failure_count
+                           or record.error_message or run)
+                record.sync_status = 'failing' if ran else 'not_checked'
+            elif record.sync_failure_count:
+                # It ran, and it failed: failing, whether or not a run ever
+                # went through before.
                 record.sync_status = 'failing'
             elif not record.last_check_date and not record.access_checked_date:
                 record.sync_status = 'not_checked'
-            elif record.sync_failure_count or record._sync_is_stale():
+            elif record._sync_is_stale():
                 record.sync_status = 'failing'
             elif run and run.state != 'failed' and run.read_count >= FETCH_BATCH_SIZE:
                 # More mail is waiting than one run reads: the first sync
@@ -1317,12 +1336,6 @@ class PanMailMailbox(models.Model):
     def _compute_counts(self):
         for record in self:
             broken = record.sync_status in ('failing', 'stopped')
-            if not record.sync_enabled:
-                record.sync_onoff = _('Off')
-            elif record.sync_status == 'catching_up':
-                record.sync_onoff = _('Catching Up')
-            else:
-                record.sync_onoff = _('On')
             record.level_count = 1 if record.routing_problem else 0
             record.sync_count = (1 if broken else 0) + record.level_count
             record.owner_count = 1 if record.sign_in_problem else 0
@@ -1330,6 +1343,23 @@ class PanMailMailbox(models.Model):
                                         and not record.sign_in_problem) else 0
             record.attention_count = record.owner_count + record.sync_count \
                 + record.access_count
+            # The list's Sync column: one word, the state, beside the red
+            # count when something broke (Sign-In Needed, Stopped), so a
+            # broken line says what it is before it is opened.
+            if record.owner_count:
+                record.sync_onoff = _('Sign-In Needed')
+            elif record.access_count:
+                record.sync_onoff = _('No Access')
+            elif record.sync_status == 'stopped':
+                record.sync_onoff = _('Stopped')
+            elif record.sync_status == 'failing':
+                record.sync_onoff = record._stop_words() or _('Failing')
+            elif not record.sync_enabled:
+                record.sync_onoff = _('Off')
+            elif record.sync_status == 'catching_up':
+                record.sync_onoff = _('Catching Up')
+            else:
+                record.sync_onoff = _('On')
 
     def _local_midnight(self):
         """Today's midnight where the reader is, in UTC as the database
@@ -1349,20 +1379,48 @@ class PanMailMailbox(models.Model):
 
     def _stop_words(self):
         """Why the sync stopped, in one to three words, or False while it
-        does not need anybody. What the provider said is in the error
-        ledger and the chatter; the level says what kind of trouble it is."""
+        does not need anybody."""
+        reason = self._stop_reason()
+        return reason[0] if reason else False
+
+    def _stop_reason(self):
+        """Why the sync stopped, as (words, fix), or None while it does not
+        need anybody. The words are one to three plain ones for the red row;
+        `fix` is the key of the one row under it (`_fix_row`). What the
+        provider said is in the error ledger and the chatter."""
         self.ensure_one()
         if self.sync_status not in ('failing', 'stopped'):
-            return False
+            return None
         if self.sign_in_problem:
-            return self.sign_in_problem
+            return self.sign_in_problem, 'sign_in'
         if self.access_count:
-            return self._access_words()
+            return self._access_words(), 'check_access'
         if self.error_message:
-            return failure_words(self.error_message)
+            words, _sentence, fix = failure_text(failure_kind(self.error_message))
+            return words, fix
         if self._sync_is_stale():
-            return _('Not Running')
-        return _('Stopped') if self.sync_status == 'stopped' else _('Failing')
+            return _('Not Running'), 'run_now'
+        if self.sync_status == 'stopped':
+            return _('Stopped'), None
+        return _('Last Run Failed'), 'run_now'
+
+    def _fix_row(self, fix):
+        """The one row that fixes a reason, in the link colour, or None.
+        `sign_in` is Sign In when Mail Pro knows whose sign-in to start for
+        the reader, and Pick Another Owner when it is somebody else's."""
+        self.ensure_one()
+        if fix == 'sign_in':
+            if self.provider == 'imap':
+                return self._action_row('server_login', _('Edit Server Login'))
+            if self.can_sign_in:
+                return self._action_row('sign_in', _('Sign In'))
+            return self._action_row('pick_owner', _('Pick Another Owner'))
+        labels = {'check_access': _('Check Access'), 'run_now': _('Run Now'),
+                  'server_login': _('Edit Server Login'),
+                  'provider': _('Open Email Provider')}
+        if fix not in labels:
+            return None
+        return self._action_row(fix, labels[fix])
 
     def _access_words(self):
         """What the access check found wrong, in one to three words."""
@@ -1513,14 +1571,14 @@ class PanMailMailbox(models.Model):
         for record in self:
             groups = []
             stop = []
-            words = record._stop_words() if record._origin.id else False
-            if words:
-                stop.append({'key': 'reason', 'label': words, 'tone': 'danger',
+            reason = record._stop_reason() if record._origin.id else None
+            fix = None
+            if reason:
+                stop.append({'key': 'reason', 'label': reason[0], 'tone': 'danger',
                              'chevron': False})
-                if record.sign_in_problem and record.can_sign_in:
-                    stop.append(record._action_row('sign_in', _('Sign In Again')))
-                elif record.access_count:
-                    stop.append(record._row('access', _('Access'), record._access_summary()))
+                fix = record._fix_row(reason[1]) if reason[1] else None
+                if fix:
+                    stop.append(fix)
             if record.can_resume:
                 stop += [record._action_row('catch_up', _('Catch Up')),
                          record._action_row('skip_missed', _('Skip Missed Mail'))]
@@ -1537,8 +1595,8 @@ class PanMailMailbox(models.Model):
             groups.append({'rows': [
                 record._row('last_run', _('Last Run'), record.last_run_text, chevron=False),
                 record._row('runs', _('Runs'), _('%s Today', runs.get(record._origin.id, 0))),
-                record._action_row('run_now', _('Run Now')),
-            ]})
+            ] + ([] if fix and fix['key'] == 'run_now'
+                 else [record._action_row('run_now', _('Run Now'))])})
             record.rows_sync = json.dumps({'groups': groups})
 
     @api.depends_context('uid')
@@ -1575,11 +1633,17 @@ class PanMailMailbox(models.Model):
             'server_login': self.action_open_account,
             'check_access': self.action_check_access,
             'admin_center': self.action_open_admin_center,
+            'pick_owner': self.action_open_owner,
+            'provider': self._open_email_provider,
         }
         if key not in actions:
             return False
         result = actions[key]()
         return result if isinstance(result, dict) else False
+
+    def _open_email_provider(self):
+        """The Email Provider level, for a reason that is the app's."""
+        return self.env['pan.mail.provider'].action_open_current()
 
     def _access_summary(self):
         """What the reading sign-in may do here, in the provider's words:
@@ -1931,6 +1995,10 @@ class PanMailMailbox(models.Model):
         """
         Users = self.env['res.users']
         for vals in vals_list:
+            if vals.get('email'):
+                # One spelling per address: no trailing newline from a paste,
+                # the domain as the mail system knows it.
+                vals['email'] = normalize_address(vals['email'])
             # A colleague's own mailbox is made by their own consent
             # (`_claim_personal_mailbox`, as sudo), or by an administrator.
             if self._ownership_refused(
@@ -2077,7 +2145,10 @@ class PanMailMailbox(models.Model):
             return
         if leaving and not self.search_count(others, limit=1):
             return
-        raise UserError(_('Pick another mailbox for notifications first.'))
+        raise UserError(_(
+            '%s sends Odoo\'s notifications. Pick the mailbox that takes over under '
+            'Settings, Mail Pro, Email Provider, Notification Mailbox first.',
+            ', '.join(self.filtered('is_notification_mailbox').mapped('email'))))
 
     def _check_notification_kept(self, vals):
         if 'is_notification_mailbox' in vals and not vals['is_notification_mailbox']:
@@ -2170,6 +2241,8 @@ class PanMailMailbox(models.Model):
     def write(self, vals):
         """Reset both folder cursors when sync_start_date moves earlier, and
         keep exactly one notification mailbox."""
+        if vals.get('email'):
+            vals = dict(vals, email=normalize_address(vals['email']))
         self._check_ownership_is_mine(vals)
         self._check_sync_level_is_mine(vals)
         if vals.get('sync_enabled') and 'sync_failure_count' not in vals:
@@ -2230,6 +2303,8 @@ class PanMailMailbox(models.Model):
         for record in self:
             if not record.email:
                 continue
+            if record.email != record.email.strip():
+                raise ValidationError(_('Invalid email address format: %s') % record.email)
             local, _at, domain = record.email.rpartition('@')
             domain = ascii_host(domain)
             if len(record.email) > 254 or not _at or not re.match(local_pattern, local) \
@@ -2244,15 +2319,23 @@ class PanMailMailbox(models.Model):
         by address with `limit=1`, so sends and the sync cursor would straddle
         whichever row the search happened to return.
         """
+        def same(email):
+            # One address in either spelling of its domain: info@bücher.de
+            # and info@xn--bcher-kva.de are one inbox.
+            local, at, domain = normalize_address(email or '').rpartition('@')
+            return f'{local.lower()}{at}{ascii_host(domain) or domain.lower()}'
+
         for record in self:
             if record.email:
                 # `=ilike` reads `_` and `%` as wildcards: a_b@ would find
-                # axb@. Narrow in SQL, then compare the whole address.
-                wanted = record.email.strip().lower()
+                # axb@. Narrow on the local part in SQL, whose domain may be
+                # spelled either way, then compare the whole address.
+                wanted = same(record.email)
+                local = record.email.strip().rpartition('@')[0]
                 existing = self.with_context(active_test=False).search([
-                    ('email', '=ilike', record.email),
+                    ('email', '=ilike', '%s@%%' % local),
                     ('id', '!=', record.id)
-                ]).filtered(lambda other: (other.email or '').strip().lower() == wanted)
+                ]).filtered(lambda other: same(other.email) == wanted)
                 if existing:
                     raise ValidationError(_('This email address is already registered!'))
 

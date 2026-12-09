@@ -283,12 +283,14 @@ class TestSyncRun(TransactionCase):
         failed = self.Run.create({'mailbox_id': self.mailbox.id, 'state': 'failed',
                                   'error_count': 2, 'message': 'Refused'})
         self.assertEqual(failed.failed_count, 2)
-        reason, = json.loads(failed.rows)['groups'][0]['rows']
+        reason, fix = json.loads(failed.rows)['groups'][0]['rows']
         self.assertEqual((reason['tone'], reason['label']), ('danger', 'Provider Refused'))
+        self.assertEqual((fix['key'], fix['label'], fix['action']),
+                         ('check_access', 'Check Access', True))
         unreachable = self.Run.create({'mailbox_id': self.mailbox.id, 'state': 'failed',
                                        'message': 'Could not reach the server: timed out'})
         self.assertEqual(json.loads(unreachable.rows)['groups'][0]['rows'][0]['label'],
-                         'Could Not Connect')
+                         'Provider Unreachable')
 
     def test_runs_are_vacuumed(self):
         now = fields.Datetime.now()

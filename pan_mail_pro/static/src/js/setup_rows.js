@@ -35,6 +35,13 @@
  * while an administrator's mailbox sends the notifications, #509): muted,
  * small, under its card, and only the first group's that has one.
  * `tone: "muted"` greys a row's label: a warning, not something broken.
+ * `pick: true` makes a row one choice of a list (the Notification Mailbox
+ * level): the whole row is the click, `check: true` draws Apple's check on
+ * the chosen one where the chevron would be.
+ * A fact with nothing to say (no value, no count, no chevron, no tone: an
+ * empty Plan, a Last Check that never happened) is not drawn at all.
+ * An action that answers `{type: "ir.actions.act_window_close", mailpro_back:
+ * true}` goes back one level, the way a choice in a picker does.
  */
 
 import { Component, markup } from "@odoo/owl";
@@ -72,7 +79,16 @@ export class MailProRows extends Component {
 
     get groups() {
         const raw = this.props.record.data[this.props.name];
-        return raw ? JSON.parse(raw).groups || [] : [];
+        const groups = raw ? JSON.parse(raw).groups || [] : [];
+        return groups
+            .map((group) => ({ ...group, rows: (group.rows || []).filter((row) => !this.empty(row)) }))
+            .filter((group) => group.rows.length);
+    }
+
+    empty(row) {
+        // A fact row that says nothing: a label beside no value.
+        return row.chevron === false && !row.value && !row.count && !row.tone
+            && !row.action && !row.destructive && !row.control && !row.pick && !row.disabled;
     }
 
     get footerGroup() {
@@ -113,7 +129,7 @@ export class MailProRows extends Component {
         // An action row (Run Now, Catch Up) has no chevron and is still the
         // click: its label is in the link colour instead.
         return !row.control && !row.disabled
-            && (row.chevron !== false || row.destructive || row.action);
+            && (row.chevron !== false || row.destructive || row.action || row.pick);
     }
 
     rowClass(row) {
@@ -166,6 +182,8 @@ export class MailProRows extends Component {
             this.dialog.add(ConfirmationDialog, {
                 body: row.confirm,
                 confirmLabel: row.label,
+                // Archive and Disconnect: the confirm is as red as the row.
+                confirmClass: row.destructive ? "btn-danger" : "btn-primary",
                 confirm: () => this.run(row),
                 cancel: () => {},
             });
@@ -185,6 +203,14 @@ export class MailProRows extends Component {
         }
     }
 
+    keepSettingsApp() {
+        const controller = this.action.currentController;
+        const current = controller && controller.action;
+        if (current && current.res_model === "res.config.settings") {
+            current.context = { ...(current.context || {}), module: "pan_mail_pro" };
+        }
+    }
+
     async execute(row) {
         const record = this.props.record;
         // A settings page is not saved for a click; a level is, if it changed
@@ -198,6 +224,21 @@ export class MailProRows extends Component {
         }
         const ids = settings ? [] : [record.resId];
         const action = await this.orm.call(record.resModel, "action_open_row", [ids, row.key]);
+        if (settings && action && action.type === "ir.actions.act_window") {
+            // The crumb back is Settings, and Settings opens on the app its
+            // action names (`module`, settings_form_controller.js): on the
+            // card the row was on, not on General Settings.
+            this.keepSettingsApp();
+        }
+        if (action && action.type === "ir.actions.act_window_close" && action.mailpro_back) {
+            // A choice in a picker: back to the level it was made for.
+            if (this.env.inDialog) {
+                await this.action.doAction({ type: "ir.actions.act_window_close" });
+            } else {
+                await this.action.restore();
+            }
+            return;
+        }
         // A button's action is cleaned by the server (`clean_action`) and its
         // help made markup by the action service; an orm call's is neither,
         // and doAction wants the views spelled out and the help as markup.

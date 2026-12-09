@@ -180,6 +180,7 @@
             'pan_mail_pro/static/src/scss/sync_level.scss',
             'pan_mail_pro/static/src/js/mailbox_list_controller.js',
             'pan_mail_pro/static/src/js/domain_list_controller.js',
+            'pan_mail_pro/static/src/js/host_field.js',
             'pan_mail_pro/static/src/js/sync_level_field.js',
             'pan_mail_pro/static/src/js/setup_rows.js',
             'pan_mail_pro/static/src/js/connect_banner.js',

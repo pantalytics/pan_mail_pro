@@ -101,6 +101,12 @@ $mailpro-rows-primary: if(global-variable-exists(o-brand-primary), $o-brand-prim
     color: $mailpro-rows-link;
 }
 
+// The chosen row of a picker (the Notification Mailbox level): Apple's
+// check where the chevron would be, in the colour of what can be clicked.
+.o_mailpro_row_check {
+    color: $mailpro-rows-link;
+}
+
 // A reason, and a row that destroys: the one red.
 .o_mailpro_row_danger .o_mailpro_row_label,
 .o_mailpro_row_destructive .o_mailpro_row_label {

@@ -87,9 +87,11 @@
     </record>
 
     <!-- A customer's own Azure app registration (#369), one level down from
-         Signed In As: its three values, so an expiring secret can be
-         rotated; the address Microsoft sends the sign-in back to; Sign In;
-         and the move to Mail Pro's own app. Same shape as Google's. -->
+         the Your Azure App row: why it is red first, in one to three red
+         words, with the row that fixes it under them; its three values, so
+         an expiring secret can be rotated; the address Microsoft sends the
+         sign-in back to; Sign In; and the move to Mail Pro's own app. The
+         fix is not repeated further down. Same shape as Google's. -->
     <record id="view_pan_mail_provider_azure_form" model="ir.ui.view">
         <field name="name">pan.mail.provider.form.azure</field>
         <field name="model">pan.mail.provider</field>
@@ -99,6 +101,25 @@
                 <sheet>
                     <div class="oe_title">
                         <h1>Your Azure App</h1>
+                    </div>
+                    <field name="registration_fix" invisible="1"/>
+                    <div class="list-group o_mailpro_rows o_mailpro_google o_mailpro_azure_reason mb-3"
+                         invisible="not registration_reason">
+                        <div class="list-group-item d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_static o_mailpro_row_danger text-danger"
+                             data-key="reason">
+                            <field name="registration_reason" nolabel="1" readonly="1"
+                                   class="o_mailpro_row_label flex-grow-1"/>
+                        </div>
+                        <a name="action_sign_in" type="object" role="button" data-key="sign_in"
+                           invisible="registration_fix != 'sign_in'"
+                           class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_sign_in">
+                            <span class="o_mailpro_row_label flex-grow-1">Sign In with Microsoft</span>
+                        </a>
+                        <a name="action_switch_to_pantalytics" type="object" role="button" data-key="switch"
+                           invisible="registration_fix != 'switch'"
+                           class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_switch">
+                            <span class="o_mailpro_row_label flex-grow-1">Use Mail Pro's Microsoft App</span>
+                        </a>
                     </div>
                     <div class="list-group o_mailpro_rows o_mailpro_google o_mailpro_azure mb-3" role="list">
                         <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
@@ -119,16 +140,40 @@
                                    class="flex-grow-1"/>
                         </div>
                         <a name="action_sign_in" type="object" role="button"
+                           invisible="registration_fix == 'sign_in'"
                            class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_sign_in">
                             <span class="o_mailpro_row_label flex-grow-1">Sign In with Microsoft</span>
                         </a>
                     </div>
-                    <div class="list-group o_mailpro_rows o_mailpro_google mb-3" role="list">
+                    <div class="list-group o_mailpro_rows o_mailpro_google mb-3" role="list"
+                         invisible="registration_fix == 'switch'">
                         <a name="action_switch_to_pantalytics" type="object" role="button"
                            class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_switch">
                             <span class="o_mailpro_row_label flex-grow-1">Use Mail Pro's Microsoft App</span>
                         </a>
                     </div>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- The Notification Mailbox level, one down from its row on the Email
+         Provider level: every mailbox as a row, a check on the one that
+         sends Odoo's own email, a red count on one that could not. A click
+         on another row moves the job to it and goes back; New Mailbox, in
+         the link colour, makes one ticked already. -->
+    <record id="view_pan_mail_provider_notification_form" model="ir.ui.view">
+        <field name="name">pan.mail.provider.form.notification</field>
+        <field name="model">pan.mail.provider</field>
+        <field name="priority">22</field>
+        <field name="arch" type="xml">
+            <form string="Notification Mailbox" create="0" delete="0" duplicate="0" edit="0"
+                  class="o_mailpro_level o_mailpro_notification_level">
+                <sheet>
+                    <div class="oe_title">
+                        <h1>Notification Mailbox</h1>
+                    </div>
+                    <field name="notification_rows" widget="mailpro_rows" nolabel="1" readonly="1"/>
                 </sheet>
             </form>
         </field>

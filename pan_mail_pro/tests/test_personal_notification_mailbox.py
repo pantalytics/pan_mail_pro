@@ -10,6 +10,7 @@ longer hides or skips anything (the mailbox syncs whatever its level says),
 and step 5 is amber (step 4 until #415), read off the mailbox's own type,
 until a shared mailbox carries the flag.
 """
+import json
 from datetime import timedelta
 
 from lxml import etree
@@ -77,7 +78,11 @@ class TestPersonalNotificationMailbox(MailProTestCase):
         self.assertNotIn('tone', notification['rows'][0])
         self.assertNotIn('footer', notification)
         action = row.action_open_row('notification')
-        self.assertEqual(action['res_id'], self.personal_mailbox.id)
+        picker = self.env.ref('pan_mail_pro.view_pan_mail_provider_notification_form')
+        self.assertEqual((action['res_id'], action['views'][0][0]), (row.id, picker.id))
+        picked = [r for g in json.loads(row.notification_rows)['groups'] for r in g['rows']
+                  if r.get('check')]
+        self.assertEqual([r['key'] for r in picked], ['notify:%s' % self.personal_mailbox.id])
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestMailboxFormOnePage(MailProTestCase):
