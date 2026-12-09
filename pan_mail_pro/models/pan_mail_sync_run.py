@@ -17,9 +17,23 @@ same as the error ledger.
 import json
 import logging
 
+from babel.dates import format_skeleton
+
 from odoo import api, fields, models, _
+from odoo.tools.misc import babel_locale_parse
 
 _logger = logging.getLogger(__name__)
+
+
+def short_stamp(record, value):
+    """A moment as the web client writes one beside it: month, day and
+    time in the reader's language and time zone ("Dec 9, 6:16 PM",
+    "9 dec, 18:16"), so a row's text matches the date fields around it."""
+    if not value:
+        return ''
+    when = fields.Datetime.context_timestamp(record, value)
+    lang = record.env.lang or 'en_US'
+    return format_skeleton('MMMdjmm', when, locale=babel_locale_parse(lang))
 
 # How long a run that read nothing and failed nothing is kept.
 EMPTY_RUN_RETENTION_DAYS = 1
@@ -277,8 +291,7 @@ class PanMailSyncRun(models.Model):
             else:
                 run.run_label = kinds.get(run.kind, '')
             run.took_text = _('%s s', round(run.took)) if run.state != 'running' else ''
-            when = fields.Datetime.context_timestamp(run, run.started) if run.started else None
-            run.started_text = '%s %s' % (when.day, when.strftime('%b %H:%M')) if when else ''
+            run.started_text = short_stamp(run, run.started)
             run.failed_count = (run.error_count or 1) if run.state == 'failed' else 0
 
     @api.depends('run_label', 'took_text', 'read_count', 'linked_count', 'state', 'message',
@@ -340,7 +353,6 @@ class PanMailSyncRun(models.Model):
     def _compute_display_name(self):
         kinds = dict(self._fields['kind']._description_selection(self.env))
         for run in self:
-            when = fields.Datetime.context_timestamp(run, run.started) if run.started else None
             run.display_name = '%s, %s' % (
                 kinds.get(run.kind, ''),
-                when.strftime('%d %b %H:%M') if when else _('not started'))
+                short_stamp(run, run.started) or _('not started'))

@@ -20,7 +20,7 @@ from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .pan_mail_mailbox_cursor import SYNC_STATE_FIELDS
 from .pan_mail_domain import HOST_RE, MAX_DOMAIN_LENGTH, ascii_host, normalize_address
-from .pan_mail_sync_run import error_text, failure_kind, failure_text, unreachable
+from .pan_mail_sync_run import short_stamp, error_text, failure_kind, failure_text, unreachable
 
 
 _logger = logging.getLogger(__name__)
@@ -1132,8 +1132,7 @@ class PanMailMailbox(models.Model):
             if not last:
                 record.last_run_text = _('No Run Yet')
                 continue
-            when = fields.Datetime.context_timestamp(record, last.started)
-            stamp = '%s %s' % (when.day, when.strftime('%b %H:%M'))
+            stamp = short_stamp(record, last.started)
             record.last_run_text = _('%s, Failed', stamp) if last.state == 'failed' else stamp
 
     @api.depends('sync_status', 'last_sync_date')
@@ -1531,8 +1530,7 @@ class PanMailMailbox(models.Model):
         for record in self:
             checked = ''
             if record.access_checked_date:
-                when = fields.Datetime.context_timestamp(record, record.access_checked_date)
-                checked = '%s %s' % (when.day, when.strftime('%b %H:%M'))
+                checked = short_stamp(record, record.access_checked_date)
             facts = [
                 record._row('access_value', _('Access'), record._access_summary(),
                             chevron=False),
