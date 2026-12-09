@@ -30,6 +30,39 @@ RUN_RETENTION_DAYS = 30
 # counters find it without every method in the chain taking an argument.
 RUN_CTX = 'pan_mail_sync_run_id'
 
+# What a failure that never reached the provider reads like: the network,
+# TLS, a name that does not resolve. requests and urllib3 say it in these.
+_UNREACHABLE = ('could not reach', 'httpsconnectionpool', 'connectionerror',
+                'connection refused', 'connection reset', 'connection aborted',
+                'timed out', 'timeout', 'sslerror', 'name or service not known',
+                'temporary failure in name resolution', 'max retries exceeded',
+                'network is unreachable')
+
+
+def unreachable(error):
+    """Did this failure never get an answer from the provider? Read off the
+    whole chain: a client raises its own UserError from inside the except
+    that caught the network error, so the cause is one `__context__` down."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        name = type(error).__name__.lower()
+        if name in ('connectionerror', 'timeout', 'sslerror', 'connecttimeout',
+                    'readtimeout') or any(word in str(error).lower() for word in _UNREACHABLE):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def failure_words(message):
+    """A run's failure in one to three words, for a red row: whether the
+    provider could not be reached or answered no. The sentence it said is
+    in the error ledger, never on the row."""
+    text = (message or '').lower()
+    if any(word in text for word in _UNREACHABLE):
+        return _('Could Not Connect')
+    return _('Provider Refused')
+
 
 class PanMailSyncRun(models.Model):
     _name = 'pan.mail.sync.run'
@@ -121,18 +154,16 @@ class PanMailSyncRun(models.Model):
         action['context'] = {}
         return action
 
-    # The rows of a run and its line in the list (15-drill-down.md): grey
-    # values, and a red count only on a run that failed.
-    run_label = fields.Char(string='Started As', compute='_compute_row_values')
-    took_text = fields.Char(string='Took Text', compute='_compute_row_values')
-    started_text = fields.Char(string='Started Text', compute='_compute_row_values')
-    failed_badge = fields.Char(string='Failed', compute='_compute_row_values')
-    mails_footer = fields.Char(string='Mails Footer', compute='_compute_row_values')
-    rows = fields.Text(compute='_compute_row_values')
+    # A run's line in the list, and its rows (15-drill-down.md): grey values,
+    # and a red count only on a run that failed.
+    run_label = fields.Char(string='Started As', compute='_compute_list_values')
+    took_text = fields.Char(string='Took Text', compute='_compute_list_values')
+    started_text = fields.Char(string='Started Text', compute='_compute_list_values')
+    failed_count = fields.Integer(string='Failed', compute='_compute_list_values')
+    rows = fields.Text(compute='_compute_rows')
 
-    @api.depends('kind', 'started_by', 'took', 'started', 'state', 'error_count',
-                 'message', 'log_ids.needs_review')
-    def _compute_row_values(self):
+    @api.depends('kind', 'started_by', 'took', 'started', 'state', 'error_count')
+    def _compute_list_values(self):
         kinds = dict(self._fields['kind']._description_selection(self.env))
         for run in self:
             if run.kind == 'incoming':
@@ -142,18 +173,27 @@ class PanMailSyncRun(models.Model):
             run.took_text = _('%s s', round(run.took)) if run.state != 'running' else ''
             when = fields.Datetime.context_timestamp(run, run.started) if run.started else None
             run.started_text = '%s %s' % (when.day, when.strftime('%b %H:%M')) if when else ''
-            run.failed_badge = str(run.error_count or 1) if run.state == 'failed' else False
-            review = run.log_ids.filtered('needs_review')[:1]
-            run.mails_footer = run.message if run.state == 'failed' else (
-                review.suggested_reason or review.reason or False)
-            groups = [{'rows': [
+            run.failed_count = (run.error_count or 1) if run.state == 'failed' else 0
+
+    @api.depends('run_label', 'took_text', 'read_count', 'linked_count', 'state', 'message',
+                 'log_ids.needs_review', 'log_ids.target_name')
+    def _compute_rows(self):
+        for run in self:
+            facts = [
                 {'key': 'run', 'label': _('Run'), 'value': run.run_label, 'chevron': False},
                 {'key': 'took', 'label': _('Took'), 'value': run.took_text, 'chevron': False},
                 {'key': 'read', 'label': _('Read'), 'value': str(run.read_count),
                  'chevron': False},
                 {'key': 'linked', 'label': _('Linked'), 'value': str(run.linked_count),
                  'chevron': False},
-            ]}]
+            ]
+            groups = []
+            if run.state == 'failed':
+                # Why, in one to three red words; the sentence is in the
+                # error ledger.
+                groups.append({'rows': [{'key': 'reason', 'label': failure_words(run.message),
+                                         'tone': 'danger', 'chevron': False}]})
+            groups.append({'rows': facts})
             mails = []
             for log in run.log_ids:
                 row = {'key': 'log:%s' % log.id,
@@ -163,9 +203,8 @@ class PanMailSyncRun(models.Model):
                 else:
                     row['value'] = log.target_name or ''
                 mails.append(row)
-            if mails or run.mails_footer:
-                groups.append({'title': _('Mails'), 'rows': mails,
-                               'footer': run.mails_footer or ''})
+            if mails:
+                groups.append({'title': _('Mails'), 'rows': mails})
             run.rows = json.dumps({'groups': groups})
 
     def action_open_row(self, key):

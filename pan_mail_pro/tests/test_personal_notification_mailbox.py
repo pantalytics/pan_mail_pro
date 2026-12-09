@@ -95,19 +95,43 @@ class TestMailboxFormOnePage(MailProTestCase):
         self.assertNotIn('Not tested', etree.tostring(arch, encoding='unicode'))
 
     def test_the_owner_is_one_plain_field_read_only_by_the_owner_rule(self):
-        # A saved mailbox shows its owner on the Owner level (A2), one field.
-        level = etree.fromstring(self.env['pan.mail.mailbox'].get_view(
-            self.env.ref('pan_mail_pro.view_pan_mail_mailbox_owner_form').id, 'form')['arch'])
-        owner, = level.xpath("//field[@name='owner_user_id']")
-        self.assertEqual(owner.get('readonly'), 'owner_is_address and id')
-        self.assertFalse(owner.get('groups'), 'no developer-mode copy')
-        self.assertEqual(owner.get('required'), 'is_notification_mailbox')
+        """The owner is Odoo's own picker in its row (the rows widget's
+        `control`), read only on a saved mailbox whose owner is its address,
+        required on the one that carries the system email."""
+        import json
+
+        def owner_row(mailbox, field):
+            rows = [row for group in json.loads(mailbox[field])['groups']
+                    for row in group['rows']]
+            row, = [row for row in rows if row['key'] == 'owner_pick']
+            return row
+
+        self.personal_mailbox.is_notification_mailbox = True
+        row = owner_row(self.personal_mailbox, 'rows_owner')
+        self.assertEqual((row['control'], row['field']), ('many2one', 'owner_user_id'))
+        self.assertTrue(row['readonly'], 'a personal mailbox is owned by its address')
+        self.assertTrue(row['required'], 'it carries the system email')
+        self.assertFalse(owner_row(self.shared_mailbox, 'rows_owner')['readonly'])
         # The mailbox page picks it only while the record is new.
-        owner, = self.arch().xpath("//field[@name='owner_user_id']")
-        self.assertFalse(owner.get('groups'), 'no developer-mode copy')
-        self.assertEqual(owner.get('required'), 'is_notification_mailbox')
-        card, = owner.xpath("ancestor::div[contains(@class, 'o_mailpro_card')]")
-        self.assertEqual(card.get('invisible'), 'id')
+        self.assertNotIn('owner_pick', self.shared_mailbox.rows_main)
+        new = self.env['pan.mail.mailbox'].new({'email': 'new@company.test'})
+        self.assertEqual(json.loads(new.rows_main)['groups'][0]['rows'][0]['key'],
+                         'owner_pick')
+        # An onchange on a saved mailbox is not a new one.
+        edited = self.env['pan.mail.mailbox'].new(origin=self.shared_mailbox)
+        self.assertNotIn('owner_pick', edited.rows_main)
+        # The view carries the field the row draws, and no copy of it.
+        # Hidden by class, not by `invisible`: an invisible many2one is read
+        # without its display name, and the row said "Unnamed".
+        for view in ('view_pan_mail_mailbox_form', 'view_pan_mail_mailbox_owner_form'):
+            arch = etree.fromstring(self.env['pan.mail.mailbox'].get_view(
+                self.env.ref('pan_mail_pro.%s' % view).id, 'form')['arch'])
+            owner, = arch.xpath("//field[@name='owner_user_id']")
+            self.assertFalse(owner.get('invisible'), view)
+            self.assertIn('d-none', owner.get('class', ''), view)
+            self.assertFalse(owner.get('groups'), 'no developer-mode copy')
+        routing, = self.arch().xpath("//field[@name='alias_id']")
+        self.assertFalse(routing.get('invisible'))
 
     def test_owner_is_address_follows_the_owner_rule(self):
         emovr = self.env['pan.mail.mailbox'].create({

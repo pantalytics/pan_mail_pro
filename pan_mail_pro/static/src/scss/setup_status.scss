@@ -1,16 +1,29 @@
-// Settings → Mail Pro, and the Email Provider level (#508).
+// `mailpro_rows`, the one rows widget (static/src/xml/setup_rows.xml): the
+// Settings card, the Email Provider level, the mailbox page and its levels,
+// a run, and My Preferences' Signed In As. Every style of the widget is in
+// this file, so no screen grows a look-alike.
 //
 // One card of rows, the way a phone's Settings app lists them: Bootstrap's
-// list-group and Odoo's badge, so no colour of ours. The rows' markup is
-// `mailpro_rows` (static/src/xml/setup_rows.xml).
+// list-group and Odoo's badge. A row is label, grey value, chevron; red is a
+// count or a reason, and the one colour an action wears is Odoo's link
+// colour (pantalytics-brand 15-drill-down.md). Nothing is green.
 
 // Light and dark: Odoo compiles this file once per colour scheme, see the
-// palette at the top of conversation_view.scss.
+// palette at the top of conversation_view.scss. On a dark page each a lighter
+// shade, so the word still reads.
 $mailpro-dark: if(global-variable-exists(o-webclient-color-scheme),
                   $o-webclient-color-scheme == dark, false);
 // The amber of "something to know that is not broken", on a light page a
 // darker shade so text in it reads.
 $mailpro-attention-text: if($mailpro-dark, #e8a317, #8a5a00);
+$mailpro-rows-red: if($mailpro-dark, #ff7a6b, #d93025);
+$mailpro-rows-on-red: if($mailpro-dark, #001d21, #fff);
+$mailpro-rows-link: if(global-variable-exists(link-color), $link-color,
+                       if($mailpro-dark, #4fc3c9, #017e84));
+$mailpro-rows-muted: if(global-variable-exists(text-muted), $text-muted,
+                        if($mailpro-dark, #99a5a6, #6c757d));
+$mailpro-rows-primary: if(global-variable-exists(o-brand-primary), $o-brand-primary,
+                          if($mailpro-dark, #9b99ff, #714b67));
 
 // The card does not stretch to a 2000px window: a label on the left and a
 // value on the far right is two things, not one line.
@@ -22,8 +35,11 @@ $mailpro-attention-text: if($mailpro-dark, #e8a317, #8a5a00);
 }
 
 // A level is a narrow sheet in the middle of the window, the way a phone's
-// Settings shows one: not a white band across a 2000px screen.
+// Settings shows one: not a white band across a 2000px screen. One rule for
+// every level, the mailbox page included: the sheet takes its full width up
+// to the cap, never the width of its longest row.
 .o_mailpro_level .o_form_sheet {
+    width: 100%;
     max-width: 52rem;
     margin-inline: auto;
 }
@@ -33,7 +49,9 @@ $mailpro-attention-text: if($mailpro-dark, #e8a317, #8a5a00);
     width: 100%;
 }
 
-.o_mailpro_rows_group + .o_mailpro_rows_group {
+.o_mailpro_rows_group + .o_mailpro_rows_group,
+.o_mailpro_rows_group + .o_mailpro_advanced,
+.o_mailpro_advanced + .o_mailpro_rows_group {
     margin-top: 1.5rem;
 }
 
@@ -45,18 +63,20 @@ $mailpro-attention-text: if($mailpro-dark, #e8a317, #8a5a00);
     text-align: start;
 
     // A row with nothing behind it (Signed In As) is not a button to the eye.
-    &.o_mailpro_row_static:not(.o_mailpro_row_destructive) {
+    &.o_mailpro_row_static {
         cursor: default;
-        &:hover, &:focus {
-            background-color: transparent;
-        }
     }
-    // Disconnect, alone at the bottom like Apple's Sign Out.
+    // Disconnect and Archive, alone at the bottom like Apple's Sign Out.
     &.o_mailpro_row_destructive {
         justify-content: center;
         .o_mailpro_row_text {
             flex-grow: 0 !important;
         }
+    }
+    // A field in a row sits on the row's line.
+    .o_field_widget {
+        width: auto;
+        margin-bottom: 0;
     }
 }
 
@@ -66,16 +86,66 @@ $mailpro-attention-text: if($mailpro-dark, #e8a317, #8a5a00);
     min-width: 0;
 }
 
-.o_mailpro_row_line {
-    font-size: 0.875em;
-}
-
 // A value never wraps; a long one is cut.
 .o_mailpro_row_value {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 60%;
+}
+
+// The one colour an action wears: Set Up, Sign In, Run Now, Open Admin
+// Center. Odoo's own link colour, so it reads as the link it is.
+.o_mailpro_row_link,
+.o_mailpro_row_action .o_mailpro_row_label {
+    color: $mailpro-rows-link;
+}
+
+// A reason, and a row that destroys: the one red.
+.o_mailpro_row_danger .o_mailpro_row_label,
+.o_mailpro_row_destructive .o_mailpro_row_label {
+    color: $mailpro-rows-red;
+}
+
+// While Run Now runs the row says so, and does not take a second click.
+.o_mailpro_row_busy {
+    pointer-events: none;
+}
+
+// The red count, in the one red the design gives it; also the list's.
+.o_mailpro_row_count,
+.o_mailpro_count_cell .badge.text-bg-danger {
+    background-color: $mailpro-rows-red !important;
+    color: $mailpro-rows-on-red !important;
+}
+
+// A setting in its row: a toggle, a date, a record picker.
+.o_mailpro_row_setting {
+    min-height: 3rem;
+
+    .o_mailpro_row_select {
+        flex: 0 1 55%;
+        min-width: 0;
+
+        .o_input,
+        input {
+            border: 0;
+            background: transparent;
+            text-align: end !important;
+            color: $mailpro-rows-muted;
+        }
+    }
+
+    .o_field_boolean_toggle .form-check {
+        margin-bottom: 0;
+    }
+
+    // On is the theme's colour, never green: green says "fine", and a row
+    // that is fine says nothing.
+    .form-switch .form-check-input:checked {
+        background-color: $mailpro-rows-primary;
+        border-color: $mailpro-rows-primary;
+    }
 }
 
 .o_mailpro_row_tile {
@@ -96,15 +166,32 @@ $mailpro-attention-text: if($mailpro-dark, #e8a317, #8a5a00);
     }
 }
 
-.o_mailpro_rows_footer {
-    padding: 0.375rem 1rem 0;
-    font-size: 0.875em;
+// A group's title (a run's Mails) and Advanced's fold.
+.o_mailpro_rows_title {
+    padding: 0 1rem 0.4rem;
+    font-size: 0.8rem;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+.o_mailpro_advanced > summary {
+    cursor: pointer;
+    margin-bottom: 0.25rem;
+
+    .o_mailpro_row_count {
+        margin-inline-start: 0.4rem;
+    }
 }
 
 // The Google Workspace level: a label column, the input beside it.
 .o_mailpro_google .o_mailpro_row_label {
     flex: none;
     width: 8.5rem;
+}
+
+.o_mailpro_rows_footer {
+    padding: 0.375rem 1rem 0;
+    font-size: 0.875em;
 }
 
 // A copy (staging, a restore): one line above the card. Not an alert box:

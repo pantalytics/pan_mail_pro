@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
+import datetime
 import json
 import logging
 import re
+
+import pytz
 from odoo import fields, models, api, _
 from odoo.exceptions import AccessError, ValidationError, UserError
 from .mail_provider_client import (
@@ -16,6 +19,8 @@ from .mail_provider_client import (
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .pan_mail_mailbox_cursor import SYNC_STATE_FIELDS
+from .pan_mail_domain import HOST_RE, MAX_DOMAIN_LENGTH
+from .pan_mail_sync_run import failure_words, unreachable
 
 _logger = logging.getLogger(__name__)
 
@@ -804,7 +809,7 @@ class PanMailMailbox(models.Model):
         if self.address_kind == 'none':
             # The usual case while adding a team mailbox: the address is
             # planned in Odoo before it exists at the provider.
-            return _('Create it in your mail admin, then Check Again.')
+            return _('Create it in your mail admin, then Check Now.')
         if self.address_kind in ('resource', 'alias'):
             return _('Use the address of a real mailbox.')
         if any(row.can_read == 'no' for row in rows):
@@ -996,7 +1001,7 @@ class PanMailMailbox(models.Model):
             self.write(vals)
 
     # -------------------------------------------------------------------------
-    # The mailbox page and its Sync page (the Mail Pro canvas, 04 to 09)
+    # The mailbox page and its levels (the Mail Pro canvas, 04 to 09)
     # -------------------------------------------------------------------------
     sync_status = fields.Selection([
         ('not_checked', 'Not Checked'),
@@ -1008,40 +1013,45 @@ class PanMailMailbox(models.Model):
     ], string='Mailbox Status', compute='_compute_sync_status')
     sign_in_name = fields.Char(string='Sign-In', compute='_compute_sign_in')
     sign_in_problem = fields.Char(compute='_compute_sign_in')
-    # Whether the Sign-In row offers Sign In: this mailbox lacks a working
+    # Whether the Owner level offers Sign In: this mailbox lacks a working
     # sign-in, and Mail Pro knows whose to start for the person looking.
     can_sign_in = fields.Boolean(compute='_compute_sign_in')
     issue_count = fields.Integer(string='Issues', compute='_compute_issue_count')
-    issue_text = fields.Char(string='Issue Summary', compute='_compute_issue_count')
     run_ids = fields.One2many('pan.mail.sync.run', 'mailbox_id', string='Runs')
-    last_run_text = fields.Char(string='Last Run', compute='_compute_runs_rows')
-    # The Sync row of the mailbox page: its value (the last run, or Off), and
-    # a red word next to it when the sync fails or stopped.
-    sync_value = fields.Char(string='Sync Summary', compute='_compute_runs_rows')
-    sync_problem = fields.Char(compute='_compute_runs_rows')
-    next_run = fields.Datetime(string='Next Run', compute='_compute_runs_rows')
-    # One line under the switch: where the sync stands, in words (canvas 06).
-    sync_phase_text = fields.Char(string='Sync Phase', compute='_compute_sync_phase')
+    last_run_text = fields.Char(string='Last Run', compute='_compute_last_run_text')
     # Stopped or off with a cursor: the way back offers Catch Up and Skip Missed Mail.
-    can_resume = fields.Boolean(compute='_compute_sync_phase')
+    can_resume = fields.Boolean(compute='_compute_can_resume')
     # The answer to "does this mailbox exist, and may its owner use it", said
-    # on the mailbox page the moment it is saved: a check, or the sentence
-    # that names the fix and where to make it.
+    # on the Access level the moment it is saved.
     access_verified = fields.Boolean(compute='_compute_access_feedback')
-    # The same answer as a status word, so the Owner row shows Odoo's own
-    # badge rather than a hand-made check.
     access_state = fields.Selection([('verified', 'Verified')], string='Access',
                                     compute='_compute_access_feedback')
     access_message = fields.Char(compute='_compute_access_feedback')
     access_message_level = fields.Char(compute='_compute_access_feedback')
     admin_console_url = fields.Char(compute='_compute_access_feedback')
 
+    def _last_incoming_runs(self):
+        """The newest finished run that read each mailbox, by mailbox id:
+        one query for a whole list, not one per line."""
+        ids = [record._origin.id for record in self if record._origin.id]
+        if not ids:
+            return {}
+        Run = self.env['pan.mail.sync.run'].sudo()
+        newest = Run._read_group(
+            [('mailbox_id', 'in', ids), ('kind', '=', 'incoming'), ('state', '!=', 'running')],
+            ['mailbox_id'], ['id:max'])
+        runs = Run.browse([run_id for _mailbox, run_id in newest])
+        return {run.mailbox_id.id: run for run in runs}
+
     @api.depends('sync_enabled', 'sync_failure_count', 'health_status',
                  'last_check_date', 'access_checked_date')
     def _compute_sync_status(self):
         """One word for the badge, said once. Never Syncing before anything
         was checked: a mailbox nobody has read yet is Not Checked."""
+        from .pan_mail_fetcher import FETCH_BATCH_SIZE
+        runs = self._last_incoming_runs()
         for record in self:
+            run = runs.get(record._origin.id)
             if not record.sync_enabled:
                 record.sync_status = 'stopped' \
                     if record.sync_failure_count >= SYNC_FAILURE_LIMIT else 'off'
@@ -1051,34 +1061,20 @@ class PanMailMailbox(models.Model):
                 record.sync_status = 'not_checked'
             elif record.sync_failure_count or record._sync_is_stale():
                 record.sync_status = 'failing'
-            elif record._is_catching_up():
+            elif run and run.state != 'failed' and run.read_count >= FETCH_BATCH_SIZE:
+                # More mail is waiting than one run reads: the first sync
+                # from Import From, or the way back after a stop. A run reads
+                # at most one batch per folder, oldest first, so a full batch
+                # means the next run has more of the same.
                 record.sync_status = 'catching_up'
             else:
                 record.sync_status = 'syncing'
-
-    def _last_incoming_run(self):
-        """The newest finished run that read this mailbox, or an empty one."""
-        self.ensure_one()
-        if not self.id:
-            return self.env['pan.mail.sync.run']
-        return self.env['pan.mail.sync.run'].sudo().search([
-            ('mailbox_id', '=', self.id), ('kind', '=', 'incoming'),
-            ('state', '!=', 'running')], limit=1)
-
-    def _is_catching_up(self):
-        """More mail is waiting than one run reads: the first sync from
-        Import From, or the way back after a stop. A run reads at most one
-        batch per folder, oldest first, so a full batch means the next run
-        has more of the same. Nothing is asked of the provider for it."""
-        from .pan_mail_fetcher import FETCH_BATCH_SIZE
-        run = self._last_incoming_run()
-        return bool(run) and run.state != 'failed' and run.read_count >= FETCH_BATCH_SIZE
 
     @api.depends('owner_user_id', 'provider', 'email', 'address_kind',
                  'access_ids.can_read', 'access_ids.account_id')
     def _compute_sign_in(self):
         """Who reads this mailbox, and, when it cannot, a problem of one to
-        three words for the Owner row (No Access, Not Signed In)."""
+        three words for the Owner level (No Access, Not Signed In)."""
         for record in self:
             record.sign_in_name = False
             record.sign_in_problem = False
@@ -1093,7 +1089,9 @@ class PanMailMailbox(models.Model):
             who = account and (account.user_id.name or account.email)
             record.sign_in_name = who or False
             if record._needs_credentials() and not (account and account.connected):
-                record.sign_in_problem = _('Not Signed In')
+                # A sign-in that was there and no longer works expired; one
+                # that never was is still to be made.
+                record.sign_in_problem = _('Sign-In Expired') if account else _('Not Signed In')
                 record.can_sign_in = record.signs_in_as_itself or (
                     record.owner_user_id == self.env.user
                     and record.provider != 'imap')
@@ -1107,79 +1105,30 @@ class PanMailMailbox(models.Model):
 
     def _compute_issue_count(self):
         counts = {}
-        if self.ids:
+        ids = [record._origin.id for record in self if record._origin.id]
+        if ids:
             for mailbox, count in self.env['pan.mail.error'].sudo()._read_group(
-                    [('mailbox_id', 'in', self.ids)], ['mailbox_id'], ['__count']):
+                    [('mailbox_id', 'in', ids)], ['mailbox_id'], ['__count']):
                 counts[mailbox.id] = count
         for record in self:
-            count = counts.get(record.id, 0)
-            record.issue_count = count
-            record.issue_text = _('%s Errors', count) if count > 1 else (
-                _('1 Error') if count else _('None'))
+            record.issue_count = counts.get(record._origin.id, 0)
 
-    def _compute_runs_rows(self):
-        Run = self.env['pan.mail.sync.run'].sudo()
-        cron = self.env.ref('pan_mail_pro.ir_cron_pan_mail_fetch_incoming_mail',
-                            raise_if_not_found=False)
+    def _compute_last_run_text(self):
+        runs = self._last_incoming_runs()
         for record in self:
-            last = Run.search([('mailbox_id', '=', record.id), ('kind', '=', 'incoming'),
-                               ('state', '!=', 'running')], limit=1) if record.id else Run
-            if last:
-                when = fields.Datetime.context_timestamp(record, last.started)
-                if last.state == 'failed':
-                    record.last_run_text = _('%s, failed', when.strftime('%d %b %H:%M'))
-                else:
-                    record.last_run_text = _('%(when)s, %(linked)s linked',
-                                             when=when.strftime('%d %b %H:%M'),
-                                             linked=last.linked_count)
-            else:
-                record.last_run_text = _('No run yet')
-            labels = dict(record._fields['sync_status']._description_selection(self.env))
-            record.sync_value = labels['off'] if record.sync_status == 'off' \
-                else record.last_run_text
-            record.sync_problem = labels[record.sync_status] \
-                if record.sync_status in ('failing', 'stopped') else False
-            record.next_run = cron.sudo().nextcall if cron and cron.sudo().active \
-                and record.sync_enabled else False
+            last = runs.get(record._origin.id)
+            if not last:
+                record.last_run_text = _('No Run Yet')
+                continue
+            when = fields.Datetime.context_timestamp(record, last.started)
+            stamp = '%s %s' % (when.day, when.strftime('%b %H:%M'))
+            record.last_run_text = _('%s, Failed', stamp) if last.state == 'failed' else stamp
 
-    @api.depends('sync_status', 'sync_start_date', 'last_sync_date', 'sync_enabled')
-    def _compute_sync_phase(self):
-        cron = self.env.ref('pan_mail_pro.ir_cron_pan_mail_fetch_incoming_mail',
-                            raise_if_not_found=False)
+    @api.depends('sync_status', 'last_sync_date')
+    def _compute_can_resume(self):
         for record in self:
-            status = record.sync_status
-            record.can_resume = status in ('stopped', 'off') and bool(record.last_sync_date)
-            if status == 'catching_up':
-                record.sync_phase_text = _(
-                    'Catching up from %(start)s, read up to %(upto)s. New mail follows.',
-                    upto=record._short_date(record.last_sync_date),
-                    start=record._short_date(record.sync_start_date))
-            elif status in ('syncing', 'not_checked') and cron:
-                record.sync_phase_text = _('Checks for new mail %s.',
-                                           record._cadence(cron.sudo()))
-            elif status == 'off' and record.last_sync_date:
-                record.sync_phase_text = _('Read up to %s.',
-                                           record._short_date(record.last_sync_date))
-            else:
-                record.sync_phase_text = False
-
-    def _short_date(self, value):
-        if not value:
-            return ''
-        # "2 Oct 2026", the way people read a date (brand: Product UI).
-        local = fields.Datetime.context_timestamp(self, value)
-        return '%s %s' % (local.day, local.strftime('%b %Y'))
-
-    @api.model
-    def _cadence(self, cron):
-        """How often the fetch cron runs, said the way people say it. Read
-        off the cron, so the sentence stays true if somebody changes it."""
-        number, unit = cron.interval_number, cron.interval_type
-        if number == 1:
-            return {'minutes': _('every minute'), 'hours': _('every hour'),
-                    'days': _('every day')}.get(unit, _('on a schedule'))
-        return {'minutes': _('every %s minutes'), 'hours': _('every %s hours'),
-                'days': _('every %s days')}.get(unit, _('on a schedule %s')) % number
+            record.can_resume = record.sync_status in ('stopped', 'off') \
+                and bool(record.last_sync_date)
 
     @api.depends('state', 'provider', 'owner_user_id', 'address_kind', 'access_checked_date',
                  'access_ids.can_read', 'access_ids.can_send', 'access_ids.error')
@@ -1205,11 +1154,20 @@ class PanMailMailbox(models.Model):
             record.access_state = 'verified' if record.access_verified else False
 
     def action_check_access(self):
-        """Check Again: ask the provider now, after a fix in its admin center."""
+        """Check Now: ask the provider now, after a fix in its admin center."""
         self.ensure_one()
         self._check_manager()
         self._verify_access()
         return True
+
+    def action_open_admin_center(self):
+        """The provider's admin center, where a right is granted: Odoo never
+        grants one itself."""
+        self.ensure_one()
+        url = self._get_client().admin_console_url if self.provider else False
+        if not url:
+            return False
+        return {'type': 'ir.actions.act_url', 'url': url, 'target': 'new'}
 
     def action_resume_catch_up(self):
         """Turn the sync back on where it stopped: everything since then comes in."""
@@ -1270,9 +1228,9 @@ class PanMailMailbox(models.Model):
             record.display_name = name or record.email or ''
 
     def action_sign_in(self):
-        """The one Sign In on the mailbox page. Mail Pro decides whose
-        sign-in it starts: the address's own where the provider only reaches
-        the signed-in mailbox (Gmail, `signs_in_as_itself`), the owner's
+        """The one Sign In of a mailbox. Mail Pro decides whose sign-in it
+        starts: the address's own where the provider only reaches the
+        signed-in mailbox (Gmail, `signs_in_as_itself`), the owner's
         otherwise -- which is the person pressing it, or nobody."""
         self.ensure_one()
         if self.signs_in_as_itself:
@@ -1320,7 +1278,7 @@ class PanMailMailbox(models.Model):
 
     def action_open_access(self):
         """The Access row's level: what the provider said the sign-ins may
-        do here, and Check Again after a fix in its admin center."""
+        do here, and Check Now after a fix in its admin center."""
         return self._open_level('pan_mail_pro.view_pan_mail_mailbox_access_form',
                                 _('Access'), 'access')
 
@@ -1345,130 +1303,242 @@ class PanMailMailbox(models.Model):
     # -------------------------------------------------------------------------
     # The rows (pantalytics-odoo-ui 15-drill-down.md): a grey value per row,
     # and a red count only where something broke. A level's counts add up on
-    # the row that opens it, and on the mailbox's line in the list.
+    # the row that opens it, and on the mailbox's line in the list. Why it
+    # broke is said on the level, as a short red row with the fix under it.
     # -------------------------------------------------------------------------
-    sync_onoff = fields.Char(string='Sync On or Off', compute='_compute_row_values')
-    owner_count = fields.Integer(compute='_compute_row_values')
-    sync_count = fields.Integer(compute='_compute_row_values')
-    level_count = fields.Integer(compute='_compute_row_values')
-    access_count = fields.Integer(compute='_compute_row_values')
-    attention_count = fields.Integer(compute='_compute_row_values')
-    # The list's badge: Odoo's badge widget draws a Char, not an Integer.
-    attention_badge = fields.Char(string='Problems', compute='_compute_row_values')
-    access_value = fields.Char(string='Access Summary', compute='_compute_row_values')
-    mail_log_today = fields.Char(string='Mail Log Today', compute='_compute_row_values')
-    runs_today = fields.Char(string='Runs Today', compute='_compute_row_values')
-    sync_level_label = fields.Char(string='Sync Level Label', compute='_compute_row_values')
-    stop_reason = fields.Char(string='Why It Stopped', compute='_compute_row_values')
+    # The list's line: cheap, and all a line needs.
+    sync_onoff = fields.Char(string='Sync On or Off', compute='_compute_counts')
+    owner_count = fields.Integer(compute='_compute_counts')
+    sync_count = fields.Integer(compute='_compute_counts')
+    level_count = fields.Integer(compute='_compute_counts')
+    access_count = fields.Integer(compute='_compute_counts')
+    attention_count = fields.Integer(string='Problems', compute='_compute_counts')
 
-    def _compute_row_values(self):
-        today = fields.Datetime.to_datetime(fields.Date.context_today(self))
-        logs, runs = {}, {}
-        if self.ids:
-            for mailbox, count in self.env['pan.mail.routing.log'].sudo()._read_group(
-                    [('mailbox_id', 'in', self.ids), ('create_date', '>=', today)],
-                    ['mailbox_id'], ['__count']):
-                logs[mailbox.id] = count
-            for mailbox, count in self.env['pan.mail.sync.run'].sudo()._read_group(
-                    [('mailbox_id', 'in', self.ids), ('started', '>=', today)],
-                    ['mailbox_id'], ['__count']):
-                runs[mailbox.id] = count
-        levels = dict(self._fields['sync_level']._description_selection(self.env))
+    def _compute_counts(self):
         for record in self:
             broken = record.sync_status in ('failing', 'stopped')
-            record.sync_onoff = _('On') if record.sync_enabled else _('Off')
-            record.sync_level_label = levels.get(record.sync_level, '')
+            if not record.sync_enabled:
+                record.sync_onoff = _('Off')
+            elif record.sync_status == 'catching_up':
+                record.sync_onoff = _('Catching Up')
+            else:
+                record.sync_onoff = _('On')
             record.level_count = 1 if record.routing_problem else 0
             record.sync_count = (1 if broken else 0) + record.level_count
             record.owner_count = 1 if record.sign_in_problem else 0
             record.access_count = 1 if (record.access_message_level == 'error'
                                         and not record.sign_in_problem) else 0
-            total = record.owner_count + record.sync_count + record.access_count
-            record.attention_count = total
-            record.attention_badge = str(total) if total else False
-            record.access_value = record._access_summary()
-            record.mail_log_today = _('%s today', logs.get(record.id, 0))
-            record.runs_today = _('%s today', runs.get(record.id, 0))
-            if record.sync_status == 'stopped':
-                record.stop_reason = _('Stopped after %s failed runs',
-                                       record.sync_failure_count)
-            elif record.sync_status == 'failing':
-                record.stop_reason = _('Failing')
-            elif record.can_resume:
-                record.stop_reason = record.sync_phase_text or _('Off')
-            else:
-                record.stop_reason = False
+            record.attention_count = record.owner_count + record.sync_count \
+                + record.access_count
 
-    # The groups of rows the mailbox page and its Sync page draw with
-    # `mailpro_rows` (static/src/js/setup_rows.js); a click comes back as
-    # `action_open_row(key)`. Settings (Routing, Notification Mailbox, the
-    # Sync switch, Import From) are Odoo's own fields in rows of the same
-    # markup beside them, in the view.
-    rows_main = fields.Text(compute='_compute_rows')
-    rows_log = fields.Text(compute='_compute_rows')
-    rows_advanced = fields.Text(compute='_compute_rows')
-    rows_archive = fields.Text(compute='_compute_rows')
-    rows_stop = fields.Text(compute='_compute_rows')
-    rows_level = fields.Text(compute='_compute_rows')
-    rows_runs = fields.Text(compute='_compute_rows')
+    def _local_midnight(self):
+        """Today's midnight where the reader is, in UTC as the database
+        stores it: "today" is the reader's day, not Greenwich's."""
+        tz = pytz.timezone(self.env.context.get('tz') or self.env.user.tz or 'UTC')
+        local = tz.localize(datetime.datetime.combine(
+            fields.Date.context_today(self), datetime.time.min))
+        return local.astimezone(pytz.utc).replace(tzinfo=None)
 
-    def _compute_rows(self):
-        def dump(*groups):
-            return json.dumps({'groups': [g for g in groups if g['rows']]})
+    def _today_counts(self, model, date_field):
+        ids = [record._origin.id for record in self if record._origin.id]
+        if not ids:
+            return {}
+        return {mailbox.id: count for mailbox, count in self.env[model].sudo()._read_group(
+            [('mailbox_id', 'in', ids), (date_field, '>=', self._local_midnight())],
+            ['mailbox_id'], ['__count'])}
 
-        def counted(row, count):
-            if count:
-                row['count'] = count
-            return row
+    def _stop_words(self):
+        """Why the sync stopped, in one to three words, or False while it
+        does not need anybody. What the provider said is in the error
+        ledger and the chatter; the level says what kind of trouble it is."""
+        self.ensure_one()
+        if self.sync_status not in ('failing', 'stopped'):
+            return False
+        if self.sign_in_problem:
+            return self.sign_in_problem
+        if self.access_count:
+            return self._access_words()
+        if self.error_message:
+            return failure_words(self.error_message)
+        if self._sync_is_stale():
+            return _('Not Running')
+        return _('Stopped') if self.sync_status == 'stopped' else _('Failing')
 
+    def _access_words(self):
+        """What the access check found wrong, in one to three words."""
+        self.ensure_one()
+        if not self.access_message_level:
+            return False
+        words = {'none': _('No Mailbox'), 'resource': _('Not a Mailbox'),
+                 'alias': _('Alias Only')}
+        if self.address_kind in words:
+            return words[self.address_kind]
+        rows = self.access_ids.sudo()
+        if any(row.can_read == 'no' for row in rows):
+            return _('No Access')
+        if any(row.can_send == 'no' for row in rows):
+            return _('Send As Refused')
+        if self.address_kind == 'user' and self.mailbox_type == 'shared':
+            return _('User Mailbox')
+        return _('Check Incomplete')
+
+    def _row(self, key, label, value='', count=0, **extra):
+        row = {'key': key, 'label': label, 'value': value or ''}
+        if count:
+            row['count'] = count
+        row.update(extra)
+        return row
+
+    def _action_row(self, key, label):
+        return {'key': key, 'label': label, 'action': True, 'chevron': False}
+
+    rows_main = fields.Text(compute='_compute_rows_main')
+    rows_owner = fields.Text(compute='_compute_rows_owner')
+    rows_access = fields.Text(compute='_compute_rows_access')
+    rows_sync = fields.Text(compute='_compute_rows_sync')
+
+    @api.depends('owner_user_id', 'is_notification_mailbox', 'alias_id', 'sync_enabled',
+                 'active', 'email')
+    def _compute_rows_main(self):
+        """The mailbox page: Owner, Sync and Routing; the Mail Log; Advanced
+        (Notification Mailbox, Access, Errors); Archive alone at the end. A
+        new mailbox picks its owner and nothing else until it is saved."""
+        logs = self._today_counts('pan.mail.routing.log', 'create_date')
         for record in self:
-            record.rows_main = dump({'rows': [
-                counted({'key': 'owner', 'label': _('Owner'),
-                         'value': record.owner_user_id.name or ''}, record.owner_count),
-                counted({'key': 'sync', 'label': _('Sync'),
-                         'value': record.sync_onoff}, record.sync_count),
-            ]})
-            record.rows_log = dump({'rows': [
-                {'key': 'mail_log', 'label': _('Mail Log'), 'value': record.mail_log_today}]})
-            advanced = [counted({'key': 'access', 'label': _('Access'),
-                                 'value': record.access_value}, record.access_count)]
+            owner_select = {
+                'key': 'owner_pick', 'label': _('Owner'), 'control': 'many2one',
+                'field': 'owner_user_id', 'required': record.is_notification_mailbox,
+                'options': {'no_create': True, 'no_open': True}}
+            if not record._origin.id:
+                record.rows_main = json.dumps({'groups': [{'rows': [owner_select]}]})
+                continue
+            main = [
+                record._row('owner', _('Owner'), record.owner_user_id.name,
+                            record.owner_count),
+                record._row('sync', _('Sync'), record.sync_onoff, record.sync_count),
+                {'key': 'routing', 'label': _('Routing'), 'control': 'many2one',
+                 'field': 'alias_id', 'placeholder': _("Sender's Contact"),
+                 'context': "{'pan_mail_alias_target': True}",
+                 'options': {'no_create': True, 'no_create_edit': True, 'no_open': True}},
+            ]
+            advanced = [
+                {'key': 'notification', 'label': _('Notification Mailbox'),
+                 'control': 'toggle', 'field': 'is_notification_mailbox'},
+                record._row('access', _('Access'), record._access_summary(),
+                            record.access_count),
+            ]
             if record.issue_count:
-                advanced.append({'key': 'errors', 'label': _('Errors'),
-                                 'value': str(record.issue_count)})
-            record.rows_advanced = dump({'rows': advanced})
+                advanced.append(record._row('errors', _('Errors'), str(record.issue_count)))
             if record.active:
                 archive = {'key': 'archive', 'label': _('Archive'), 'destructive': True,
                            'chevron': False,
                            'confirm': _('Mail Pro stops reading and sending with %s.',
                                         record.email or _('this mailbox'))}
             else:
-                archive = {'key': 'unarchive', 'label': _('Unarchive'), 'action': True,
-                           'chevron': False}
-            record.rows_archive = dump({'rows': [archive]})
-            stop = []
-            if record.stop_reason:
-                stop.append({'key': 'reason', 'label': record.stop_reason, 'chevron': False,
-                             'tone': 'danger' if record.sync_status in ('failing', 'stopped')
-                             else ''})
-                if record.can_resume:
-                    stop += [{'key': 'catch_up', 'label': _('Catch Up'), 'action': True,
-                              'chevron': False},
-                             {'key': 'skip_missed', 'label': _('Skip Missed Mail'),
-                              'action': True, 'chevron': False}]
-            record.rows_stop = json.dumps({'groups': [
-                {'rows': stop, 'footer': record.error_message or ''}] if stop else []})
-            record.rows_level = dump({'rows': [counted(
-                {'key': 'sync_level', 'label': _('Sync Level'),
-                 'value': record.sync_level_label}, record.level_count)]})
-            record.rows_runs = dump({'rows': [
-                {'key': 'last_run', 'label': _('Last Run'), 'value': record.last_run_text,
-                 'chevron': False},
-                {'key': 'runs', 'label': _('Runs'), 'value': record.runs_today},
-                {'key': 'run_now', 'label': _('Run Now'), 'action': True, 'chevron': False},
+                archive = record._action_row('unarchive', _('Unarchive'))
+            record.rows_main = json.dumps({'groups': [
+                {'rows': main},
+                {'rows': [record._row('mail_log', _('Mail Log'),
+                                      _('%s Today', logs.get(record._origin.id, 0)))]},
+                {'section': 'advanced', 'rows': advanced},
+                {'rows': [archive]},
             ]})
 
+    @api.depends('owner_user_id', 'owner_is_address', 'is_notification_mailbox', 'provider')
+    def _compute_rows_owner(self):
+        """The Owner level: who it is and whose sign-in reads it; when that
+        sign-in does not work, the reason in red and Sign In under it."""
+        for record in self:
+            rows = [
+                {'key': 'owner_pick', 'label': _('Owner'), 'control': 'many2one',
+                 'field': 'owner_user_id',
+                 'readonly': bool(record.owner_is_address and record._origin.id),
+                 'required': record.is_notification_mailbox,
+                 'options': {'no_create': True, 'no_open': True}},
+                record._row('signed_in', _('Signed In As'), record.sign_in_name,
+                            chevron=False),
+            ]
+            fix = []
+            if record.sign_in_problem:
+                fix.append({'key': 'reason', 'label': record.sign_in_problem,
+                            'tone': 'danger', 'chevron': False})
+                if record.can_sign_in:
+                    fix.append(record._action_row('sign_in', _('Sign In')))
+            if record.provider == 'imap':
+                # The only way from an IMAP mailbox to its password.
+                fix.append(record._action_row('server_login', _('Edit Server Login')))
+            groups = [{'rows': rows}] + ([{'rows': fix}] if fix else [])
+            record.rows_owner = json.dumps({'groups': groups})
+
+    @api.depends('address_kind', 'access_checked_date', 'access_ids.can_read',
+                 'access_ids.can_send', 'access_ids.error')
+    def _compute_rows_access(self):
+        """The Access level: what the provider said; when it said no, the
+        kind of no in red and the two places to fix it; Check Now."""
+        kinds = dict(self._fields['address_kind']._description_selection(self.env))
+        for record in self:
+            checked = ''
+            if record.access_checked_date:
+                when = fields.Datetime.context_timestamp(record, record.access_checked_date)
+                checked = '%s %s' % (when.day, when.strftime('%b %H:%M'))
+            facts = [
+                record._row('access_value', _('Access'), record._access_summary(),
+                            chevron=False),
+                record._row('kind', _('Kind'), kinds.get(record.address_kind, ''),
+                            chevron=False),
+                record._row('checked', _('Checked'), checked or _('Never'), chevron=False),
+            ]
+            fix = []
+            words = record._access_words()
+            if words:
+                fix.append({'key': 'reason', 'label': words, 'tone': 'danger',
+                            'chevron': False})
+                if record.admin_console_url:
+                    fix.append(record._action_row('admin_center', _('Open Admin Center')))
+            fix.append(record._action_row('check_access', _('Check Now')))
+            record.rows_access = json.dumps({'groups': [{'rows': facts}, {'rows': fix}]})
+
+    @api.depends('sync_enabled', 'sync_level', 'sync_start_date', 'sync_failure_count',
+                 'error_message')
+    def _compute_rows_sync(self):
+        """The Sync page. When the sync stopped: the reason in one to three
+        red words and the fix under it. Then the switch, the level and
+        Import From; then the runs with Run Now."""
+        runs = self._today_counts('pan.mail.sync.run', 'started')
+        levels = dict(self._fields['sync_level']._description_selection(self.env))
+        for record in self:
+            groups = []
+            stop = []
+            words = record._stop_words() if record._origin.id else False
+            if words:
+                stop.append({'key': 'reason', 'label': words, 'tone': 'danger',
+                             'chevron': False})
+                if record.sign_in_problem and record.can_sign_in:
+                    stop.append(record._action_row('sign_in', _('Sign In Again')))
+                elif record.access_count:
+                    stop.append(record._row('access', _('Access'), record._access_summary()))
+            if record.can_resume:
+                stop += [record._action_row('catch_up', _('Catch Up')),
+                         record._action_row('skip_missed', _('Skip Missed Mail'))]
+            if stop:
+                groups.append({'rows': stop})
+            groups.append({'rows': [
+                {'key': 'sync_switch', 'label': _('Sync'), 'control': 'toggle',
+                 'field': 'sync_enabled'},
+                record._row('sync_level', _('Sync Level'), levels.get(record.sync_level, ''),
+                            record.level_count),
+                {'key': 'import_from', 'label': _('Import From'), 'control': 'date',
+                 'field': 'sync_start_date'},
+            ]})
+            groups.append({'rows': [
+                record._row('last_run', _('Last Run'), record.last_run_text, chevron=False),
+                record._row('runs', _('Runs'), _('%s Today', runs.get(record._origin.id, 0))),
+                record._action_row('run_now', _('Run Now')),
+            ]})
+            record.rows_sync = json.dumps({'groups': groups})
+
     def action_open_row(self, key):
-        """What a row of the mailbox page or its Sync page opens
+        """What a row of the mailbox page or one of its levels opens
         (`mailpro_rows`): the existing action behind it, nothing new."""
         self.ensure_one()
         actions = {
@@ -1484,6 +1554,10 @@ class PanMailMailbox(models.Model):
             'sync_level': self.action_open_sync_level,
             'runs': self.action_open_runs,
             'run_now': self.action_sync_now,
+            'sign_in': self.action_sign_in,
+            'server_login': self.action_open_account,
+            'check_access': self.action_check_access,
+            'admin_center': self.action_open_admin_center,
         }
         if key not in actions:
             return False
@@ -1512,47 +1586,13 @@ class PanMailMailbox(models.Model):
             return _('No Access')
         return _('Not Checked')
 
-    # -------------------------------------------------------------------------
-    # The inspection surface: two counters on the form, no fields to fill in
-    # -------------------------------------------------------------------------
-    routing_log_count = fields.Integer(
-        string='Routed here', compute='_compute_routing_log_count')
-    subtitle = fields.Char(compute='_compute_subtitle')
-
-    def _compute_routing_log_count(self):
-        """How much mail this mailbox has delivered, for the smart button.
-
-        The answer to "is it working" that the form never had: the routing log
-        already knows, and one count next to the address says it before anyone
-        opens a log.
-        """
-        counts = {}
-        if self.ids:
-            for mailbox, count in self.env['pan.mail.routing.log']._read_group(
-                    [('mailbox_id', 'in', self.ids)], ['mailbox_id'], ['__count']):
-                counts[mailbox.id] = count
-        for record in self:
-            record.routing_log_count = counts.get(record.id, 0)
-
-    @api.depends('provider_type', 'owner_user_id', 'is_notification_mailbox')
-    def _compute_subtitle(self):
-        """The identity in one grey line under the address: read, not filled in."""
-        for record in self:
-            parts = []
-            if record.provider_type:
-                parts.append(_('Shared mailbox') if record.provider_type == 'shared'
-                             else _('Personal mailbox'))
-            if record.owner_user_id:
-                parts.append(record.owner_user_id.name)
-            if record.is_notification_mailbox:
-                parts.append(_('carries the system email'))
-            record.subtitle = '  \u00b7  '.join(parts)
-
     def action_open_routing_log(self):
-        """The routing log, filtered on this mailbox."""
+        """The Mail Log: the routing log, filtered on this mailbox, under
+        the name of the row that opens it."""
         self.ensure_one()
         action = self.env['ir.actions.act_window']._for_xml_id(
             'pan_mail_pro.action_pan_mail_routing_log')
+        action['name'] = _('Mail Log')
         action['domain'] = [('mailbox_id', '=', self.id)]
         action['context'] = {}
         return action
@@ -1801,10 +1841,24 @@ class PanMailMailbox(models.Model):
         processor = self.env['pan.mail.fetcher']
         run = self.env['pan.mail.sync.run']._start(self)
         try:
-            stall = processor.with_context(pan_mail_sync_run_id=run.id)._process_mailbox(self)
-        except Exception as error:
+            with self.env.cr.savepoint():
+                stall = processor.with_context(pan_mail_sync_run_id=run.id)._process_mailbox(self)
+        except Exception as error:  # noqa: BLE001 - every failure is said the same way
+            # Recorded the way the cron records it: the run failed, the
+            # mailbox counts a failure, the ledger keeps what the provider
+            # said. The person who pressed it reads one plain sentence; a
+            # raise would roll all three back and show a traceback's first
+            # line instead.
+            _logger.warning('[Incoming Mail] Run Now on %s failed: %s', self.email, error)
+            sentence = self._run_failed_sentence(error)
             run._finish(error=error)
-            raise
+            self._record_sync_failure(sentence)
+            self.env['pan.mail.error']._record('incoming.mailbox_failed', error, mailbox=self)
+            return {
+                'type': 'ir.actions.client',
+                'tag': 'display_notification',
+                'params': {'message': sentence, 'type': 'danger', 'sticky': False},
+            }
         run._finish(error=stall if stall and not isinstance(stall, ThrottledError) else None)
 
         if isinstance(stall, ThrottledError):
@@ -1831,6 +1885,19 @@ class PanMailMailbox(models.Model):
             'views': [(False, 'form')],
             'target': 'current',
         }
+
+    def _run_failed_sentence(self, error):
+        """One plain sentence for a run that failed: could the provider not
+        be reached, or did it say no. Never the exception's own words."""
+        if self.provider == 'imap':
+            provider = _('the mail server')
+        elif self.provider:
+            provider = self._get_client().provider_label()
+        else:
+            provider = _('the provider')
+        if unreachable(error):
+            return _('Could not reach %s.', provider)
+        return _('%s refused the request.', provider)
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -1877,9 +1944,28 @@ class PanMailMailbox(models.Model):
         themselves. `_verify_access` never raises."""
         if not self.env.context.get('pan_mail_verify_on_save'):
             return
+        self._check_team_address_is_internal()
         for record in self:
             if record.active and record.provider and record.email:
                 record._verify_access()
+
+    def _check_team_address_is_internal(self):
+        """A team mailbox typed on the form is on one of the company's own
+        domains. One outside them (info@gmail.com on Microsoft 365) is a
+        typo or somebody else's address: the internal-domain filter would
+        not know its colleagues, and the sync would start reading it the
+        moment it saved. A personal mailbox is whatever its owner signed in
+        with, and is left alone. Asked from the form only, behind the same
+        key as the access check."""
+        Domain = self.env['pan.mail.domain']
+        domains = Domain.get_domains()
+        for record in self:
+            if record.mailbox_type == 'shared' and record.email \
+                    and not Domain.is_internal(record.email, domains=domains):
+                raise ValidationError(_(
+                    '%(email)s is not on your internal domains (%(domains)s). Use an '
+                    'address on one of them, or add its domain under Internal Domains.',
+                    email=record.email, domains=', '.join(domains)))
 
     @api.model
     def _activate_smtp_takeover(self):
@@ -2118,10 +2204,15 @@ class PanMailMailbox(models.Model):
 
     @api.constrains('email')
     def _check_email_format(self):
-        """Validate email format"""
-        email_pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+        """An address a mail server would take: a local part of at most 64
+        characters (RFC 5321) and a domain that is a host name."""
+        email_pattern = r'^[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
         for record in self:
-            if record.email and not re.match(email_pattern, record.email):
+            if not record.email:
+                continue
+            domain = record.email.rsplit('@', 1)[-1].lower()
+            if len(record.email) > 254 or not re.match(email_pattern, record.email) \
+                    or len(domain) > MAX_DOMAIN_LENGTH or not HOST_RE.match(domain):
                 raise ValidationError(_('Invalid email address format: %s') % record.email)
 
     @api.constrains('email')

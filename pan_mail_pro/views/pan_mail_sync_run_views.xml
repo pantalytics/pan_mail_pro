@@ -15,8 +15,7 @@
                 <field name="took_text" string="Took" class="text-end"/>
                 <field name="read_count"/>
                 <field name="linked_count"/>
-                <field name="failed_badge" string="" nolabel="1" widget="badge"
-                       decoration-danger="state == 'failed'"
+                <field name="failed_count" string="" nolabel="1" widget="mailpro_count"
                        class="o_mailpro_count_cell"/>
             </list>
         </field>
@@ -24,12 +23,13 @@
 
     <!-- A run (A7): its numbers as rows, then one row per mail it read with
          the record it went to, or a red count when that mail waits for
-         review, and one grey line with the reason (`mailpro_rows`). -->
+         review (`mailpro_rows`). A failed run says why first, in one to three
+         red words; the provider's sentence is in the error ledger. -->
     <record id="view_pan_mail_sync_run_form" model="ir.ui.view">
         <field name="name">pan.mail.sync.run.form</field>
         <field name="model">pan.mail.sync.run</field>
         <field name="arch" type="xml">
-            <form string="Run" create="false" edit="false" delete="false"
+            <form string="Run" create="false" edit="false" delete="false" duplicate="false"
                   class="o_mailpro_level o_mailpro_run_form">
                 <sheet>
                     <div class="oe_title">

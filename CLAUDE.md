@@ -646,6 +646,23 @@ After every `/compact`, update the **Lessons Learned** section below with new in
 
 ## Lessons Learned
 
+### A setting in its row, and the name it was read without (19.0.49.0.0)
+
+- **An `invisible="1"` many2one is read without its display name.** The
+  rows widget draws Odoo's own field in a row (`control` + `field`), and the
+  view declares that field so the record carries it. Declared invisible, the
+  Owner level read "Unnamed" for a mailbox the page beside it called
+  Administrator. Hide it with `class="d-none"`; `tests/
+  test_personal_notification_mailbox.py` reads the class and
+  `tools/ui_check.py` fails on "Unnamed".
+- **An orm call's action is not a button's.** `action_open_row` returns the
+  action through `orm.call`, so nobody turns its `help` into markup and the
+  Mail Log's empty page showed `<p>` as text. The widget does it, once.
+- **An onchange record is a NewId with an origin.** A compute that asked
+  `isinstance(record.id, int)` to tell a new mailbox from a saved one showed
+  a saved mailbox as new on every onchange. `record._origin.id` is the
+  question.
+
 ### The row that keeps a copy quiet also hides its catcher (19.0.45.0.0)
 
 - **Odoo's neutralization beats the host's catcher.** Base's `neutralize.sql`

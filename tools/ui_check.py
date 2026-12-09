@@ -164,20 +164,29 @@ class Checks:
         return [r for r in page.query_selector_all(self.CARD_ROW) if r.is_visible()]
 
     def read_row(self, row):
-        """What a row says: its key, label, value, red count and red line,
-        and whether the value is in the link colour."""
+        """What a row says: its key, label, value and red count, whether
+        the value is in the link colour, and any line under the label (there
+        must be none: one way to say broken is the count)."""
         def text(selector):
             node = row.query_selector(selector)
             return ' '.join(node.inner_text().split()) if node and node.is_visible() else ''
         value = row.query_selector('.o_mailpro_row_value')
+        badge = row.query_selector('.o_mailpro_row_count')
+        count = text('.o_mailpro_row_count')
+        if count and not (badge and badge.query_selector('.visually-hidden')):
+            self.fail(f'the count on the {row.get_attribute("data-key")} row says '
+                      'nothing to a screen reader')
         return {
             'key': row.get_attribute('data-key'),
             'label': text('.o_mailpro_row_label'),
             'value': text('.o_mailpro_row_value'),
-            'count': text('.o_mailpro_row_count'),
-            'line': text('.o_mailpro_row_line'),
-            'link': bool(value and 'text-primary' in (value.get_attribute('class') or '')),
+            'count': count.split()[0] if count else '',
+            'line': text('.o_mailpro_row_line, .o_mailpro_row_text .small, '
+                         '.o_mailpro_row_text .text-danger'),
+            'link': bool(value and 'o_mailpro_row_link' in (value.get_attribute('class') or '')),
             'chevron': bool(row.query_selector('.o_mailpro_row_chevron')),
+            'role': row.get_attribute('role'),
+            'tag': row.evaluate('el => el.tagName.toLowerCase()'),
         }
 
     def card(self):
@@ -236,12 +245,12 @@ class Checks:
             self.fail(f'the account row reads {by["account"]}, not "Connected"')
         # The seed signs in through its own Azure app (#369): broken after
         # set-up, a count of one and one red line.
-        if (by['provider']['count'], by['provider']['line']) != ('1', 'Sign In Again'):
+        if (by['provider']['count'], by['provider']['line']) != ('1', ''):
             self.fail(f'the provider row on an own app reads {by["provider"]}')
         if not by['domains']['value']:
             self.fail('the domains row has no value')
         # The seed has two stopped mailboxes.
-        if (by['mailboxes']['count'], by['mailboxes']['line']) != ('2', '2 stopped syncing'):
+        if (by['mailboxes']['count'], by['mailboxes']['line']) != ('2', ''):
             self.fail(f'the mailboxes row with two stopped reads {by["mailboxes"]}')
         badge = rows[3].query_selector('.o_mailpro_row_count')
         if badge and not {'badge', 'rounded-pill', 'text-bg-danger'} <= set(
@@ -262,6 +271,12 @@ class Checks:
         of its own, and a click on its label lands on the row."""
         for row in rows:
             key = row.get_attribute('data-key')
+            tag = row.evaluate('el => el.tagName.toLowerCase()')
+            if tag == 'button' and row.get_attribute('role'):
+                self.fail(f'{where}: the {key} row is a button with role '
+                          f'"{row.get_attribute("role")}"; a button is a button')
+            if tag != 'button' and (row.get_attribute('tabindex') or '') not in ('', '-1'):
+                self.fail(f'{where}: the {key} row opens nothing and is in the tab order')
             inner = [' '.join((c.inner_text() or c.get_attribute('title') or '').split())
                      for c in row.query_selector_all('button, a') if c.is_visible()]
             if inner:
@@ -403,7 +418,7 @@ class Checks:
             if [r['key'] for r in card] != self.CARD_ORDER:
                 self.fail(f'a refused key hides rows that were reached: {[r["key"] for r in card]}')
             account = by.get('account', {})
-            if (account.get('count'), account.get('line')) != ('1', 'Disconnected'):
+            if (account.get('count'), account.get('line')) != ('1', ''):
                 self.fail(f'a refused key reads {account} on the account row')
             text = self.page.inner_text('div.app_settings_block[data-key=pan_mail_pro]')
             for leaked in ('Key Refused', 'recognises', 'Pantalytics app'):
@@ -435,7 +450,7 @@ class Checks:
             if [r['key'] for r in card] != self.CARD_ORDER:
                 self.fail(f'over the mail limit the card shows {[r["key"] for r in card]}')
                 return
-            if (card[0]['count'], card[0]['line']) != ('1', 'Incoming Paused'):
+            if (card[0]['count'], card[0]['line']) != ('1', ''):
                 self.fail(f'the account row over the mail limit reads {card[0]}')
             self.rows_only_report(rows, 'over the mail limit')
             self.click_row(rows[0])
@@ -3778,7 +3793,7 @@ class Checks:
         rows = {r['key']: r for r in map(self.read_row, self.level())}
         self.shot('provider-level-own-app.png')
         who = rows.get('signed_in', {})
-        if (who.get('count'), who.get('line')) != ('1', 'Sign In Again'):
+        if (who.get('count'), who.get('line')) != ('1', ''):
             self.fail(f'Signed In As on an own app reads {who}')
         text = self.page.inner_text('.o_form_view')
         for gone in ('Application (client) ID', 'Directory (tenant) ID', 'Pantalytics app',
@@ -3831,7 +3846,7 @@ class Checks:
             card = {r['key']: r for r in self.card()}
             self.shot('settings-no-provider.png')
             if (card.get('provider', {}).get('count'), card.get('provider', {}).get('line')) \
-                    != ('1', 'Not Signed In'):
+                    != ('1', ''):
                 self.fail(f'with mailboxes and nobody signed in the provider row reads '
                           f'{card.get("provider")}')
             if not self.open_provider_row():
@@ -3974,15 +3989,14 @@ class Checks:
             read = {r['key']: r for r in map(self.read_row, level)}
             if read['signed_in']['value'] != mine[0]['email'] or read['signed_in']['chevron']:
                 self.fail(f'Signed In As reads {read["signed_in"]}')
-            # The seed's notification mailbox is personal: Set Up, and the
-            # footer names the mailbox that sends meanwhile.
+            # The seed's notification mailbox is personal: Set Up in the link
+            # colour, and no footer: the rows draw no explaining sentence.
             if carrier['provider_type'] != 'shared':
                 if (read['notification']['value'], read['notification']['link']) != ('Set Up', True):
                     self.fail(f'with a personal notification mailbox the row reads '
                               f'{read["notification"]}')
-                footer = ' '.join(page.inner_text('.o_form_view .o_mailpro_rows_footer').split())
-                if footer != f'Notifications go out from {carrier["email"]} for now.':
-                    self.fail(f'the notification footer reads "{footer}"')
+                if page.query_selector('.o_form_view .o_mailpro_rows_footer'):
+                    self.fail('the Email Provider level still draws a footer under its rows')
             disconnect = level[-1]
             if 'text-danger' not in (disconnect.get_attribute('class') or ''):
                 self.fail('Disconnect is not red')
@@ -4058,7 +4072,8 @@ class Checks:
         self.form_text(f'{self.base}/odoo/action-{action}/{carrier["id"]}')
         if not page.query_selector('.o_form_view .o_mailpro_row[data-key="sync"]'):
             self.fail('the notification mailbox has no way to its Sync page')
-        owner = '.o_form_view .o_field_widget[name="owner_user_id"]'
+        owner = ('.o_form_view .o_mailpro_row[data-key="owner_pick"] '
+                 '.o_field_widget[name="owner_user_id"]')
 
         def owner_level():
             page.click('.o_form_view .o_mailpro_row[data-key="owner"]')
@@ -4203,9 +4218,70 @@ class Checks:
             if 'Last synced' in text:
                 self.fail('the form still labels the fetch cursor "Last synced"')
 
+            # One way to say a thing: no line under a label, no footer, no
+            # explaining sentence, Advanced written once.
+            if self.page.query_selector('.o_form_view .o_mailpro_row_line, '
+                                        '.o_form_view .o_mailpro_rows_footer'):
+                self.fail('the mailbox page still draws a line or a footer under its rows')
+            if len(self.page.query_selector_all('.o_form_view .o_mailpro_advanced')) != 1:
+                self.fail('Advanced is not written exactly once on the mailbox page')
+            if self.page.query_selector('.o_form_view .o_mailpro_join'):
+                self.fail('the mailbox page still joins hand-built rows to the widget')
+            self.rows_only_report(
+                [r for r in self.page.query_selector_all('.o_form_view .o_mailpro_row')
+                 if r.is_visible() and not r.query_selector('.o_field_widget')],
+                'the mailbox page')
+            colours = self.page.evaluate('''() => {
+                const label = document.querySelector(
+                    '.o_form_view .o_mailpro_row_destructive .o_mailpro_row_label');
+                return label ? getComputedStyle(label).color : null; }''')
+            if colours and colours.replace(' ', '') not in ('rgb(217,48,37)', 'rgb(255,122,107)'):
+                self.fail(f'Archive is not the one red: {colours}')
+
+            # Owner and the Mail Log open their level; the Mail Log page is
+            # named the same as its row and shows no raw markup.
+            self.page.click('.o_form_view .o_mailpro_row[data-key="owner"]')
+            self.page.wait_for_selector('.o_form_view.o_mailpro_mailbox_owner', timeout=30000)
+            self.page.wait_for_timeout(800)
+            self.shot('mailbox-owner.png')
+            if self.page.query_selector('.o_form_view .o_form_statusbar button, '
+                                        '.o_form_view header button'):
+                self.fail('the Owner level has a header button')
+            if not self.visible('.o_form_view .o_mailpro_row[data-key="owner_pick"] '
+                                '.o_field_widget[name="owner_user_id"]'):
+                self.fail('the Owner level does not draw the owner in its row')
+            if 'Unnamed' in self.page.inner_text('.o_form_view'):
+                self.fail('the Owner level reads "Unnamed": the field it draws was read '
+                          'without its display name')
+            self.error_free('the Owner level')
+            self.form_text(url)
+            self.page.evaluate('''() => document.querySelector(
+                '.o_form_view .o_mailpro_advanced')?.setAttribute('open', '')''')
+            self.page.click('.o_form_view .o_mailpro_row[data-key="access"]')
+            self.page.wait_for_selector('.o_form_view.o_mailpro_mailbox_access', timeout=30000)
+            self.page.wait_for_timeout(800)
+            self.shot('mailbox-access.png')
+            if self.page.query_selector('.o_form_view header button, '
+                                        '.o_form_view .o_form_statusbar button'):
+                self.fail('the Access level has a header button')
+            self.error_free('the Access level')
+            self.form_text(url)
+            self.page.click('.o_form_view .o_mailpro_row[data-key="mail_log"]')
+            self.page.wait_for_selector('.o_list_view, .o_view_nocontent', timeout=30000)
+            self.page.wait_for_timeout(800)
+            self.shot('mailbox-mail-log.png')
+            crumbs = ' '.join(self.page.inner_text('.o_breadcrumb').split()) \
+                if self.page.query_selector('.o_breadcrumb') else ''
+            if not crumbs.endswith('Mail Log'):
+                self.fail(f'the Mail Log row opens a page called {crumbs!r}')
+            body = self.page.inner_text('.o_action_manager')
+            if '<p' in body or '</p>' in body:
+                self.fail('the Mail Log page shows its help as raw markup')
+            self.form_text(url)
+
             # Routing is a row of the mailbox page, whatever the level.
             if 'Routing' not in text or self.visible(
-                    '.o_form_view .o_mailpro_row_routing .o_field_widget[name="alias_id"]') is False:
+                    '.o_form_view .o_mailpro_row[data-key="routing"] .o_field_widget[name="alias_id"]') is False:
                 self.fail('the mailbox page has no Routing row to pick a team')
 
             # The Sync page: the same record, settings, the switch and runs.
@@ -4253,8 +4329,16 @@ class Checks:
             self.page.click('.o_form_view .o_mailpro_row[data-key="sync"]')
             self.page.wait_for_selector('.o_form_view.o_mailpro_mailbox_sync', timeout=30000)
             self.page.wait_for_timeout(800)
-            if 'Failing' not in self.page.inner_text('.o_form_view'):
-                self.fail('the Sync page of a mailbox that stopped being read does not say Failing')
+            # One way to say broken: a red reason of one to three words on
+            # the level, the fix as rows under it, no sentence.
+            reason = self.page.query_selector('.o_form_view .o_mailpro_row[data-key="reason"]')
+            words = ' '.join(reason.inner_text().split()) if reason else ''
+            if not words or len(words.split()) > 3 or 'o_mailpro_row_danger' not in (
+                    reason.get_attribute('class') or ''):
+                self.fail('the Sync page of a mailbox that stopped being read gives no '
+                          f'red reason of one to three words: {words!r}')
+            elif reason.evaluate('el => el.tagName.toLowerCase()') != 'div':
+                self.fail('the red reason on the Sync page is a button; it opens nothing')
             self.shot('mailbox-stale-sync.png')
             self.page.goto(f'{self.base}/odoo/action-{action}', wait_until='domcontentloaded')
             self.page.wait_for_selector('.o_list_view', timeout=30000)
@@ -4928,6 +5012,38 @@ class Checks:
                 self.fail('My Preferences does not say which address the user is signed in as')
             if page.query_selector('.modal .o_form_view .o_mailpro_sync_level'):
                 self.fail('My Preferences draws the slider inline; it is a level of its own')
+
+            # Signed In As opens its level: the address, the Default Mailbox
+            # in its row, and Disconnect a red row alone at the end. No
+            # button in a header.
+            page.click('.modal .o_mailpro_row[data-key="signed_in"]')
+            try:
+                page.wait_for_selector(
+                    '.modal .o_field_widget[name="x_pan_mail_signed_in_rows"] '
+                    '.o_mailpro_row[data-key="disconnect"]', timeout=30000)
+            except Exception:
+                self.fail('Signed In As does not open its level with Disconnect')
+            else:
+                page.wait_for_timeout(600)
+                if self.out:
+                    page.screenshot(path=os.path.join(self.out, 'preferences-signed-in.png'))
+                level = page.query_selector(
+                    '.modal .o_field_widget[name="x_pan_mail_signed_in_rows"]')
+                groups = level.query_selector_all('.o_mailpro_rows_group')
+                last = groups[-1].query_selector_all('.o_mailpro_row') if groups else []
+                if len(last) != 1 or last[0].get_attribute('data-key') != 'disconnect':
+                    self.fail('Disconnect is not alone in the last card of Signed In As')
+                elif 'o_mailpro_row_destructive' not in (last[0].get_attribute('class') or ''):
+                    self.fail('Disconnect is not a red row')
+                if not level.query_selector('.o_mailpro_row[data-key="default_mailbox"] '
+                                            '.o_field_widget[name="x_default_mailbox_id"]'):
+                    self.fail('Signed In As does not draw the Default Mailbox in its row')
+                if page.query_selector('.modal .o_form_view button[name="action_disconnect_mailbox"]'):
+                    self.fail('Signed In As still carries a Disconnect button')
+                closers = [b for b in page.query_selector_all('.modal .btn-close') if b.is_visible()]
+                if closers:
+                    closers[-1].click()
+                    page.wait_for_timeout(800)
 
             # The Sync Level row opens the slider over the dialog, every
             # stop clicked; it ends on the widest.
