@@ -441,6 +441,23 @@ class TestOAuthCallback(HttpCase):
         self.assertFalse(self.env['pan.mail.mailbox'].sudo().with_context(
             active_test=False).search([('owner_user_id', '=', self.user.id)]))
 
+    def test_an_admins_first_grant_proposes_the_domain_and_claims_the_mailbox(self):
+        """#508 point 8: the first sign-in of a mailbox manager fills an
+        empty domain list with the signed-in domain, and then the mailbox
+        claim the empty list would have refused goes through."""
+        self.env['pan.mail.domain'].sudo().search([]).unlink()
+        self.user.sudo().write({groups_field(self.env): [
+            (4, self.env.ref('pan_mail_pro.group_mail_mailbox_manager').id)]})
+        self._arm_state()
+        exchange, me = self._grant('nora@company.test')
+        with exchange, me:
+            response = self._callback(code='authcode', state='nonce-123')
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.env['pan.mail.domain'].sudo().get_domains(), ['company.test'])
+        mailbox = self.env['pan.mail.mailbox'].sudo().search(
+            [('email', '=ilike', 'nora@company.test')])
+        self.assertEqual(mailbox.owner_user_id, self.user)
+
     def test_a_portal_user_is_refused_at_the_callback(self):
         """A customer with a portal login and the callback URL: no account."""
         portal = self.env['res.users'].create({

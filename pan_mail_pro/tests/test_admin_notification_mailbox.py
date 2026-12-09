@@ -90,10 +90,14 @@ class TestAdminNotificationMailbox(TransactionCase):
         self.assertEqual(self.env['pan.mail.setup'].step_dots()['notification'], 'attention')
         settings = self.settings()
         self.assertEqual(settings.x_notification_mailbox_email, 'admin@fallback.test')
-        self.assertEqual(settings.x_notification_dot, 'attention')
-        arch = self.env['res.config.settings'].get_view(
-            self.env.ref('pan_mail_pro.res_config_settings_view_form').id, 'form')['arch']
-        self.assertIn('We recommend a dedicated notifications mailbox', arch)
+        # The Email Provider level asks for a shared one and says which
+        # mailbox sends meanwhile (#508).
+        Provider = self.env['pan.mail.provider']
+        row = Provider.current() or Provider.create({'provider': 'outlook'})
+        notification = row._signed_in_groups()[1]
+        self.assertEqual(notification['rows'][0]['value'], 'Set Up')
+        self.assertEqual(notification['footer'],
+                         'Notifications go out from admin@fallback.test for now.')
 
     def test_a_copy_routes_it_the_same_way(self):
         """A copy archives every mailbox and drops every credential, and still
