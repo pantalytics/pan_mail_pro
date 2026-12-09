@@ -372,8 +372,12 @@ class PanMailMailbox(models.Model):
         vals = {'access_checked_date': now}
         # The kind is the address's, whichever sign-in asked; a sign-in that
         # was refused at the door learned nothing about it, so `unknown`
-        # from a refusal does not overwrite what an earlier check found.
-        if answer['kind'] != 'unknown' or self.address_kind == 'unknown':
+        # from a refusal does not overwrite what an earlier check found. Nor
+        # does `mailbox`, which only says one exists: a `shared` that a
+        # grant with the inspection scope found stays when a sending grant
+        # checks next. It does replace a `none`: the address was created.
+        if (answer['kind'] not in ('unknown', 'mailbox') or self.address_kind == 'unknown'
+                or (answer['kind'] == 'mailbox' and self.address_kind == 'none')):
             vals['address_kind'] = answer['kind']
         self.sudo().write(vals)
         account.sudo().write({'verified_date': now})
@@ -452,14 +456,14 @@ class PanMailMailbox(models.Model):
     def _compute_provider_type(self):
         """The Type on screen: what the provider said, Personal or Shared.
 
-        While the kind is `unknown` (not checked yet, or a grant without the
-        scope that asks) the owner rule stands in. Empty only where the
-        provider answered with no type: an IMAP login (`account`) or no
+        While the kind is `unknown` (not checked yet) or `mailbox` (a grant
+        without the scope that asks which kind) the owner rule stands in.
+        Empty only where the provider answered with no type: an IMAP login (`account`) or no
         mailbox at all (`none`). The notification flag never counts.
         """
         for record in self:
             kind = ADDRESS_KIND_TYPES.get(record.address_kind)
-            if not kind and record.address_kind == 'unknown':
+            if not kind and record.address_kind in ('unknown', 'mailbox'):
                 kind = record._owner_rule_type()
             if kind == 'personal' and record.signs_in_as_itself:
                 # Google calls every address that signs in as itself a user.

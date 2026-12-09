@@ -49,6 +49,16 @@ class TestTeamMailbox(MailProTestCase):
         self.assertEqual(mailbox.access_state, 'verified')
         self.assertFalse(mailbox.access_message)
 
+    def test_a_mailbox_without_the_kind_is_still_verified(self):
+        """The usual Microsoft answer: no inspection scope, so `mailbox`.
+        It exists and the owner reads it, which is what the badge says; the
+        Type is the owner rule's, not a guess at user or shared."""
+        mailbox, _probe = self._add(self._answer(kind='mailbox'))
+        self.assertEqual(mailbox.address_kind, 'mailbox')
+        self.assertEqual(mailbox.access_state, 'verified')
+        self.assertFalse(mailbox.access_message)
+        self.assertEqual(mailbox.provider_type, 'shared')
+
     def test_a_missing_mailbox_says_where_to_create_it(self):
         mailbox, _probe = self._add(self._answer(kind='none', can_read='no'))
         self.assertFalse(mailbox.access_verified)

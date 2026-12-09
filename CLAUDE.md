@@ -645,6 +645,23 @@ After every `/compact`, update the **Lessons Learned** section below with new in
 
 ## Lessons Learned
 
+### A check that hides behind the switch it is meant to precede
+
+- **The hourly access check lived inside the sync loop**, so it asked only
+  about mailboxes whose sync was on. A team mailbox is named in Odoo before
+  its sync goes on, which made it the one mailbox nobody had seen exist:
+  `administratie@` at Juffermans had no access row after weeks.
+  `_verify_unsynced_mailboxes` reaches the rest, once an hour each.
+- **A positive answer stored as "unknown" reads as no answer.** Without the
+  inspection scope the inbox probe still answered 200, and the form said
+  "Kind: Not checked yet" on a mailbox checked that hour. A 200 proves a
+  mailbox exists; `mailbox` says that and nothing more, and never overwrites
+  a `shared` a wider grant found. Say what the evidence proves, not what it
+  fails to prove.
+- **Research a scope-free call before asking for a scope.** getMailTips
+  needs only `Mail.Read` but tells a list from a recipient, never shared
+  from user; the research is in `docs/research/provider-probes.md`.
+
 ### A trust question is not a feature (19.0.44.2.0)
 
 - **"How do we trust the sync before it goes on" got a Test Run**: a button,
