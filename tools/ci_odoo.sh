@@ -20,6 +20,8 @@
 #   TEST_TAGS=... run only these (default pan_mail_pro), e.g.
 #                  /pan_mail_pro:TestCopyScreens while iterating
 #   LOG_DIR=path   where to write the Odoo logs (default: repo root)
+#   PAN_APPS_REF=  the pan_apps ref to fetch (tools/pan_apps_fetch.sh), or
+#   PAN_APPS_SRC=  a local checkout of odoo-pantalytics-app-store to take it from
 #
 # .github/workflows/ci.yml calls this file instead of inlining docker commands,
 # so what CI runs and what you can run yourself cannot drift apart.
@@ -136,6 +138,13 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 
+# ---------------------------------------------------------------------------
+# pan_apps, the module Mail Pro depends on, from its own repository: on an
+# addons path entry of its own, the way Cloudpepper attaches each repository.
+# ---------------------------------------------------------------------------
+PAN_APPS_DIR=$(mktemp -d)
+"$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR"
+
 # 1 while the mount is the whole repository: a test that reads a repository
 # file (tests/common.py's repo_file) then fails when it is missing rather than
 # skipping. The module-only mode turns it off, because there it must skip.
@@ -153,11 +162,12 @@ odoo_run() {
     # symlink, which resolves inside the mount too, so both shapes load.
     docker run --rm --network "$NET" \
         -v "${tree}:/mnt/extra-addons:ro" \
+        -v "${PAN_APPS_DIR}:/mnt/pan-apps:ro" \
         -e PAN_TEST_IMAP_HOST="$MAIL" "${repo_env[@]}" \
         --entrypoint odoo "odoo:${SERIES}" \
         -d "$db" \
         --db_host="$DB" --db_port=5432 --db_user=odoo --db_password=odoo \
-        --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons \
+        --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/pan-apps \
         --stop-after-init --max-cron-threads=0 "$@"
 }
 
@@ -166,6 +176,7 @@ cleanup_all() {
     cleanup
     [ -n "$BASE_ADDONS" ] && rm -rf "$BASE_ADDONS"
     [ -n "$CUT_TREE" ] && rm -rf "$CUT_TREE"
+    rm -rf "$PAN_APPS_DIR"
     return 0
 }
 trap cleanup_all EXIT

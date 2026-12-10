@@ -1,0 +1,275 @@
+# -*- coding: utf-8 -*-
+"""Mail Pro on pan_apps' heartbeat (models/pan_apps.py, docs/plans/
+pan-apps-as-base.md step 3).
+
+pan_apps connected: its heartbeat carries Mail Pro's own body as `mail_pro`,
+and the signed answer drives the license, the gate and the copy check, with no
+heartbeat of Mail Pro's own beside it. pan_apps not connected, or without an
+answer for Mail Pro: the own key and the own heartbeat, exactly as before.
+
+The platform is stood in for at pan_apps' one door (`platform.call`), with a
+key made here; Mail Pro's own door (`requests.post`) is patched to fail the
+test, or to answer, per case. Signatures are real Ed25519.
+"""
+import base64
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from odoo.tests import TransactionCase, tagged
+
+from odoo.addons.pan_apps.models import platform
+from odoo.addons.pan_mail_pro.models import encryption_utils
+from odoo.addons.pan_mail_pro.models.neutralization import database_is_copy
+
+from . import test_license
+
+KEY = 'mp_' + 'A' * 52
+REAL = {'pan_mail_pro_real_gate': True}
+OWN_HEARTBEAT = '/api/v1/license/heartbeat'
+
+
+class _Platform:
+    """The platform as pan_apps meets it: its own signed answer, and per
+    carried app whatever `apps` the case sets."""
+
+    def __init__(self, uuid):
+        self.private = Ed25519PrivateKey.generate()
+        self.public = base64.b64encode(self.private.public_key().public_bytes(
+            Encoding.Raw, PublicFormat.Raw)).decode()
+        self.uuid = uuid
+        self.calls = []
+        self.apps = None
+        self.staging = False
+
+    def signed(self, payload):
+        signature = self.private.sign(platform.canonical_json(payload))
+        return {'entitlement': payload, 'signature': base64.b64encode(signature).decode()}
+
+    def __call__(self, path, body, key=None, method='POST'):
+        self.calls.append((path, body))
+        if path == platform.HEARTBEAT_PATH:
+            answer = self.signed({
+                'app': 'pan_apps', 'db_uuid': self.uuid, 'status': 'active',
+                'staging': self.staging, 'valid_until': '2099-01-01T00:00:00+00:00'})
+            if self.apps is not None:
+                answer['apps'] = self.apps
+            return 200, answer
+        if path == platform.STATE_PATH:
+            return 200, {'apps': [], 'auto_update': None}
+        return 200, {'status': 'ok'}
+
+    def heartbeats(self):
+        return [body for path, body in self.calls if path == platform.HEARTBEAT_PATH]
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestPanAppsCarried(TransactionCase):
+
+    def setUp(self):
+        super().setUp()
+        self.uuid = self.env['ir.config_parameter'].sudo().get_param('database.uuid')
+        self.platform = _Platform(self.uuid)
+        for target, value in (
+                ('odoo.addons.pan_apps.models.platform.call', self.platform),
+                ('odoo.addons.pan_apps.models.platform.public_key',
+                 lambda: self.platform.public)):
+            patcher = patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.own_calls = []
+        patcher = patch(test_license.POST, side_effect=self._own_door)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.own_answer = None
+        self.License = self.env['pan.mail.license'].with_context(**REAL)
+        self.Link = self.env['pan.apps.link']
+
+    # --- helpers ------------------------------------------------------------
+
+    def _own_door(self, url, json=None, headers=None, timeout=None):
+        """Mail Pro's own heartbeat. Refused unless the case answers it."""
+        self.own_calls.append(url)
+        if self.own_answer is None:
+            raise AssertionError(f'Mail Pro called {url} itself')
+        return test_license._response(200, self.own_answer)
+
+    def entitlement(self, **over):
+        payload = {
+            'db_uuid': self.uuid, 'status': 'active', 'plan': 'standard',
+            'valid_until': (datetime.now(timezone.utc) + timedelta(days=14)).replace(
+                microsecond=0).isoformat(),
+            'workspace_name': 'Carried',
+        }
+        payload.update(over)
+        return payload
+
+    def carry(self, **over):
+        self.platform.apps = {'mail_pro': self.platform.signed(self.entitlement(**over))}
+
+    def connect_pan_apps(self):
+        self.Link.accept_key(KEY)
+        return self.Link.current()
+
+    def paired_through_mail_pro(self, **over):
+        """A database paired through Mail Pro's own key, before this release."""
+        link = self.License.current() or self.License.sudo().create({})
+        link.write({
+            'key_encrypted': encryption_utils.encrypt_value(self.env, 'mpk_live_key'),
+            'status': 'active', 'plan': 'own', 'signature': 'own-signature',
+            'entitlement_json': '{"plan": "own"}',
+            'valid_until': datetime.now() + timedelta(days=14),
+            **over,
+        })
+        return link
+
+    # --- not connected: the own path, as before ------------------------------
+
+    def test_without_pan_apps_nothing_is_carried(self):
+        self.assertNotIn('mail_pro', self.env['pan.apps.carried']._pan_apps_sections())
+        self.assertFalse(self.License.carried())
+
+    def test_without_pan_apps_the_own_heartbeat_runs(self):
+        link = self.paired_through_mail_pro()
+        with patch.object(type(link), '_heartbeat_guarded') as own:
+            self.License._cron_heartbeat()
+        own.assert_called_once()
+
+    # --- connected: pan_apps carries it ---------------------------------------
+
+    def test_the_section_is_mail_pros_own_heartbeat_body(self):
+        self.carry()
+        self.connect_pan_apps()
+        sent = self.platform.heartbeats()[-1]['apps']['mail_pro']
+        self.assertEqual(sent['db_uuid'], self.uuid)
+        self.assertLessEqual(set(sent), test_license.HEARTBEAT_FIELDS)
+        self.assertEqual(set(sent), set(self.License.current()._heartbeat_body()))
+        self.assertNotIn('staging', sent)
+
+    def test_a_carried_answer_drives_the_license(self):
+        """A database paired only through pan_apps: the row is made, and the
+        gate opens on pan_apps' answer."""
+        self.assertFalse(self.License.current())
+        self.assertFalse(self.License.sync_allowed())
+        self.carry()
+        self.connect_pan_apps()
+        link = self.License.current()
+        self.assertEqual(link.status, 'active')
+        self.assertEqual(link.plan, 'standard')
+        self.assertEqual(link.workspace_name(), 'Carried')
+        self.assertFalse(link.key_encrypted)
+        self.assertTrue(self.License.carried())
+        self.assertTrue(self.License.sync_allowed())
+        self.assertEqual(self.own_calls, [])
+        settings = self.env['res.config.settings'].with_context(**REAL).create({})
+        self.assertEqual(settings.x_license_state, 'connected')
+
+    def test_a_carried_answer_replaces_the_own_one(self):
+        link = self.paired_through_mail_pro()
+        self.carry(plan='carried', mails_included=500, mails_used_month=500)
+        self.connect_pan_apps()
+        self.assertEqual(link.plan, 'carried')
+        self.assertTrue(link.incoming_paused())
+        # The own key stays: it is the way back if pan_apps stops carrying.
+        self.assertTrue(link.key_encrypted)
+
+    def test_no_second_heartbeat_while_carried(self):
+        link = self.paired_through_mail_pro()
+        self.carry()
+        self.connect_pan_apps()
+        beats = len(self.platform.heartbeats())
+        self.License._cron_heartbeat()
+        self.assertEqual(self.own_calls, [])
+        self.assertEqual(len(self.platform.heartbeats()), beats)
+        # A setup step answered pushes within the minute, through pan_apps.
+        link.write({'setup_reported': 'stale', 'last_check': datetime.now() - timedelta(minutes=5)})
+        self.License._report_setup_if_changed()
+        self.assertEqual(self.own_calls, [])
+        self.assertEqual(len(self.platform.heartbeats()), beats + 1)
+        self.assertIn('mail_pro', self.platform.heartbeats()[-1]['apps'])
+        self.assertNotEqual(link.setup_reported, 'stale')
+
+    def test_no_answer_for_mail_pro_keeps_the_own_heartbeat(self):
+        """A platform that does not carry apps yet answers pan_apps alone:
+        Mail Pro keeps reporting itself."""
+        link = self.paired_through_mail_pro()
+        self.connect_pan_apps()
+        self.assertIn('mail_pro', self.platform.heartbeats()[-1]['apps'])
+        self.assertFalse(self.License.carried())
+        self.assertEqual(link.plan, 'own')
+        with patch.object(type(link), '_heartbeat_guarded') as own:
+            self.License._cron_heartbeat()
+        own.assert_called_once()
+
+    def test_a_refusal_shows_only_without_a_key_of_its_own(self):
+        self.platform.apps = {'mail_pro': {'status': 'owned_elsewhere'}}
+        self.connect_pan_apps()
+        link = self.License.current()
+        self.assertEqual(link.status, 'invalid')
+        self.assertIn('owned_elsewhere', link.last_error)
+        self.assertFalse(self.License.sync_allowed())
+
+    def test_a_refusal_leaves_a_mail_pro_key_to_its_own_heartbeat(self):
+        link = self.paired_through_mail_pro()
+        self.platform.apps = {'mail_pro': {'status': 'owned_elsewhere'}}
+        self.connect_pan_apps()
+        self.assertEqual((link.status, link.plan), ('active', 'own'))
+        self.assertFalse(self.License.carried())
+
+    def test_disconnecting_pan_apps_drops_its_answer(self):
+        self.carry()
+        pan_apps = self.connect_pan_apps()
+        pan_apps.action_disconnect()
+        link = self.License.current()
+        self.assertEqual(link.status, 'not_connected')
+        self.assertFalse(link.entitlement_json)
+        self.assertFalse(self.License.sync_allowed())
+
+    def test_disconnecting_pan_apps_hands_back_to_the_own_key(self):
+        link = self.paired_through_mail_pro()
+        self.carry(plan='carried')
+        pan_apps = self.connect_pan_apps()
+        self.own_answer = {}  # a bad minute on the own door: answered, unsigned
+        pan_apps.action_disconnect()
+        self.assertTrue(self.own_calls[-1].endswith(OWN_HEARTBEAT))
+        self.assertFalse(link.entitlement_json)
+        self.assertTrue(link.key_encrypted)
+
+    def test_disconnecting_pan_apps_keeps_an_own_answer(self):
+        """pan_apps never carried Mail Pro here: its answer is the own one."""
+        link = self.paired_through_mail_pro()
+        pan_apps = self.connect_pan_apps()
+        pan_apps.action_disconnect()
+        self.assertEqual((link.plan, link.entitlement_json), ('own', '{"plan": "own"}'))
+        self.assertEqual(self.own_calls, [])
+
+    # --- copies, on either source ---------------------------------------------
+
+    def test_a_carried_staging_answer_makes_a_copy(self):
+        self.carry()
+        self.connect_pan_apps()
+        self.assertFalse(database_is_copy(self.env))
+        self.carry(staging=True, mails_included=0)
+        self.Link.current()._heartbeat()
+        self.assertTrue(database_is_copy(self.env))
+
+    def test_pan_apps_own_staging_answer_makes_a_copy(self):
+        self.platform.staging = True
+        self.connect_pan_apps()
+        self.assertTrue(database_is_copy(self.env))
+
+    def test_a_neutralized_copy_says_staging_in_its_section(self):
+        self.env['ir.config_parameter'].sudo().set_param('database.is_neutralized', 'True')
+        self.carry()
+        self.connect_pan_apps()
+        self.assertIs(self.platform.heartbeats()[-1]['apps']['mail_pro']['staging'], True)
+        # pan_apps reads its answer back as staging on a copy, and so does the row.
+        self.assertIn('"staging": true', self.License.current().entitlement_json)
+        self.assertTrue(database_is_copy(self.env))
+
+    def test_an_own_staging_answer_still_makes_a_copy(self):
+        self.paired_through_mail_pro(entitlement_json='{"staging": true}')
+        self.connect_pan_apps()
+        self.assertTrue(database_is_copy(self.env))

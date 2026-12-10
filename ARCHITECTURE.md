@@ -464,7 +464,7 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 | `pan.mail.provider` | The application registration of the provider this database runs on. One row, and the default every new mailbox and account takes; has its own list under Settings → Technical → Email → Mail Pro, and its form is the Email Provider level (`level_rows`, #508). For Microsoft, `registration` says whose app: the Pantalytics app (default, nothing to register, §9.20) or the customer's own |
 | `pan.mail.domain` | One row per internal domain; the one definition of "is this address ours?". Has its own list under Settings → Technical → Email → Mail Pro |
 | `pan.mail.setup` | Setup steps 2 to 5 and the phase three of them add up to (abstract). Step 1, the Pantalytics account, is `pan.mail.license` |
-| `pan.mail.license` | This database's link to a Pantalytics account: the pairing, the encrypted key, who connected and when, and the last signed entitlement. One row, created on the first Connect. `sync_allowed()` gates incoming sync and new accounts, `incoming_paused()` pauses incoming over the month's mails without a card (§9.17) |
+| `pan.mail.license` | This database's link to a Pantalytics account: the pairing, the encrypted key, who connected and when, and the last signed entitlement, from its own heartbeat or from pan_apps' (`carried()`, §9.17). One row, created on the first Connect or on pan_apps' first answer for Mail Pro. `sync_allowed()` gates incoming sync and new accounts, `incoming_paused()` pauses incoming over the month's mails without a card (§9.17) |
 | `res.config.settings` | The setup card: three rows (the account, the provider, the mailboxes), computed by `_setup_rows()` and opened by `action_open_row()`. During the first setup only the rows up to the next step show. Holds no credentials of its own |
 | `res.users` | Default mailbox + OAuth state; **no** token fields since 19.0.5.0.0 |
 | `res.partner` | Contact block list field (`x_email_sync_blocked`) |
@@ -1071,6 +1071,7 @@ pan_mail_pro/
 │   ├── pan_mail_mailbox_access.py # What one sign-in may do with one mailbox, as the provider last said
 │   ├── pan_mail_provider.py       # The application registration: one row, no toggle (§9.13)
 │   ├── pan_mail_license.py        # The link to a Pantalytics account, the heartbeat, sync_allowed()
+│   ├── pan_apps.py                # Mail Pro's section on pan_apps' heartbeat, and its answer onto the license
 │   ├── pan_mail_domain.py         # Internal domains + the fail-closed gate
 │   ├── pan_mail_setup.py          # Setup vs syncing: the setup answers 2 to 5
 │   ├── pan_mail_fetcher.py        # Incoming processor (provider-neutral) + the gate ladder
@@ -3539,6 +3540,39 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   billing exists.
 - `PAN_MAIL_PRO_LICENSE_URL` and `PAN_MAIL_PRO_LICENSE_PUBLIC_KEY` point a
   deployment at a staging server. Environment only, never a settings field.
+- **Where the entitlement comes from: pan_apps first, the own key as the
+  way back** (19.0.56.0.0, odoo-pantalytics-app-store
+  `docs/plans/pan-apps-as-base.md`, step 3). `pan_apps` is the one module
+  that connects an Odoo to Pantalytics, and Mail Pro depends on it. While
+  pan_apps is connected, its daily heartbeat carries Mail Pro's own
+  `_heartbeat_body()`, unchanged, as the `mail_pro` section
+  (`models/pan_apps.py`, `pan.apps.carried._pan_apps_sections`); the
+  platform runs Mail Pro's own heartbeat logic on it and answers with a
+  signed Mail Pro entitlement, which pan_apps verifies against the same
+  platform key and keeps. After each pan_apps heartbeat
+  `_take_carried()` reads it (`pan.apps.link.entitlement('mail_pro')`, and
+  `app_status` for a refusal) and stores it on this row through
+  `_store_answer`, the same write the own heartbeat makes, so
+  `is_entitled`, `sync_allowed`, `mail_usage`, `workspace_name`,
+  `improve_*`, the account page and `database_is_copy` read one row
+  whichever door the answer came through. A carried answer is stored with
+  no `signature`; that is how `_drop_carried` (pan_apps disconnected) tells
+  it from an own one. While pan_apps holds a current answer for Mail Pro
+  (`carried()`) the own daily heartbeat is not sent, which the platform
+  would answer `too_soon`, and the minute-pushes (`_retry_if_stuck`, the
+  setup and error pushes, Check again) send pan_apps' heartbeat instead
+  (`_report_in`). Without one (pan_apps not connected, refused, lapsed, or
+  a platform that does not carry apps yet) the own key and heartbeat work
+  exactly as before. A refusal through pan_apps is shown only on a row
+  without a key of its own; a row with one goes back to its own heartbeat.
+  **A database paired through Mail Pro keeps its key**: no migration moves
+  it, nothing changes until pan_apps is connected, and the platform adopts
+  the existing installation when pan_apps' heartbeat carries it. A copy is a
+  copy on either source: the section carries `staging` like the own
+  heartbeat, pan_apps marks its answer staging on a copy, and
+  `neutralization.pan_apps_says_staging` reads pan_apps' own answer too.
+  Signing a mailbox in through the Pantalytics app (`microsoft_start`) still
+  goes under Mail Pro's own key.
 
 ### 9.18 Read state belongs to the mailbox, not to a user
 
@@ -4104,7 +4138,7 @@ eight groups:
 | Sending | `test_outgoing_mail.py`, `test_outgoing_threading.py`, `test_recipient_split.py`, `test_recipient_columns.py`, `test_no_mailbox_fallback.py`, `test_system_notifications.py`, `test_admin_notification_mailbox.py`, `test_internal_notes.py` | Routing, threading, one mail for the To line and one send per follower, what leaves when nothing is configured, the admin's own mailbox while no notification mailbox is ticked, and what a note never does |
 | Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_setup_rows.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
 | The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_failed_reply.py`, `test_live_mailbox.py`, `test_remote_images.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py` | What the Inbox may show and to whom, every public method over RPC, read state, drafts, correcting a match and who may, a reply that failed and why, the live mailbox, remote images held until asked for, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
-| The outside | `test_oauth_routes.py`, `test_pantalytics_app.py`, `test_pantalytics_switch.py`, `test_connect_banner.py`, `test_license.py`, `test_inbox_gate.py`, `test_mail_limit.py`, `test_neutralized.py`, `test_copy.py`, `test_staging.py`, `test_hosting.py`, `test_errors.py`, `test_improve.py` | Every route this module opens and who may call it, signing in with Microsoft through the Pantalytics app and moving an own registration to it, the Pantalytics link and the Inbox's gate that connects it, the month's mails it counts and what it pauses over them, a copied database that must not talk to a provider and shows its outgoing mail in the host's catcher instead, and connects as staging of its production, where the Odoo runs and that an Odoo.sh staging branch is a copy, the error ledger, and what leaves for PostHog |
+| The outside | `test_oauth_routes.py`, `test_pantalytics_app.py`, `test_pantalytics_switch.py`, `test_connect_banner.py`, `test_license.py`, `test_pan_apps_carried.py`, `test_inbox_gate.py`, `test_mail_limit.py`, `test_neutralized.py`, `test_copy.py`, `test_staging.py`, `test_hosting.py`, `test_errors.py`, `test_improve.py` | Every route this module opens and who may call it, signing in with Microsoft through the Pantalytics app and moving an own registration to it, the Pantalytics link, the same link carried by pan_apps, and the Inbox's gate that connects it, the month's mails it counts and what it pauses over them, a copied database that must not talk to a provider and shows its outgoing mail in the host's catcher instead, and connects as staging of its production, where the Odoo runs and that an Odoo.sh staging branch is a copy, the error ledger, and what leaves for PostHog |
 | Migrations | `test_account_migration.py`, `test_rename_migration.py`, `test_provider_migration.py`, `test_sync_level_migration.py`, `test_session_schema_behind.py`, `test_cron_schema_behind.py`, `test_upgrade_columns.py`, `test_sync_cursor.py` | The scripts in `migrations/`, run against real rows, and the page load between a pull and the `-u` |
 
 `tests/common.py` provides the shared fixture -- a notification mailbox, a

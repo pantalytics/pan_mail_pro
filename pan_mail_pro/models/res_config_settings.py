@@ -208,10 +208,10 @@ class ResConfigSettings(models.TransientModel):
             state = 'not_connected'
         elif link.status == 'pending':
             state = 'pending'
-        elif not link.key_encrypted:
-            # No key: nothing can be asked of the platform, a sign-in
-            # through the app included. Connected is
-            # `pan.mail.provider._pantalytics_connected`, one definition.
+        elif not link._reports_in():
+            # No key and no pan_apps reporting for Mail Pro: nothing can be
+            # asked of the platform. A sign-in through the app still wants
+            # Mail Pro's own key (`pan.mail.provider._pantalytics_connected`).
             state = 'not_connected'
         else:
             state = 'connected'

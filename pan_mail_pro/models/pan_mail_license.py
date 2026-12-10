@@ -99,6 +99,19 @@ and to nothing else. A production key restored onto a copy whose database id
 changed meets `wrong_database` at its first heartbeat, and Connect again on
 the copy pairs it as staging. Signing a mailbox in still stops on a copy
 (`microsoft_start`), because that is a credential for a live mailbox.
+
+**pan_apps carries it once it can** (docs/plans/pan-apps-as-base.md in
+odoo-pantalytics-app-store, step 3). pan_apps is the one module that connects
+an Odoo to Pantalytics. While it is connected, its daily heartbeat carries
+`_heartbeat_body()` unchanged as the `mail_pro` section (`models/pan_apps.py`),
+the platform answers it with this module's own heartbeat logic, and the
+signed answer it hands back (`pan.apps.link.entitlement('mail_pro')`) is
+stored on this row by the same `_store_answer` the own heartbeat uses, so
+every reader keeps reading one row. While that answer stands (`carried()`)
+the own daily heartbeat is not sent, and the minute-pushes go through
+pan_apps. Without it, the own key and heartbeat work exactly as before: a
+database paired here keeps its key, and nothing changes for it until
+pan_apps is connected and answered for it.
 """
 import base64
 import hashlib
@@ -197,6 +210,14 @@ DEAD_STATUSES = ('invalid', 'revoked')
 # finished, a dead key. Anything else holds a key whose answer said no (no
 # plan, a lapsed answer), and connecting again does not change that answer.
 PAIRING_STATUSES = ('not_connected', 'pending') + DEAD_STATUSES
+
+# Mail Pro's code on pan_apps' heartbeat (docs/plans/pan-apps-as-base.md in
+# odoo-pantalytics-app-store): the section it adds, and the answer it reads.
+CARRIED_CODE = 'mail_pro'
+# What pan_apps' `app_status` may say without it being a refusal: a status
+# an entitlement carries (it lapsed, or was never answered), or a refusal
+# pan_apps itself keeps the last entitlement over.
+CARRIED_NOT_REFUSED = ('', 'too_soon', 'bad_request', 'canceled') + ENTITLED_STATUSES
 
 # Where Connect was pressed, for the way back from the approval page to land
 # on (#380). The platform sends every approval to one fixed path on this
@@ -412,7 +433,7 @@ class PanMailLicense(models.Model):
             paused = link.incoming_paused()
             link.mail_paused = paused
             link.check_again = bool(
-                link.sudo().key_encrypted and link.status in ENTITLED_STATUSES
+                link._reports_in() and link.status in ENTITLED_STATUSES
                 and (not link.is_entitled() or paused))
 
     # The account page as rows (`mailpro_rows`): what Pantalytics last said
@@ -868,12 +889,12 @@ class PanMailLicense(models.Model):
         """
         self.ensure_one()
         self._check_admin()
-        if self.key_encrypted and self.status in ENTITLED_STATUSES and (
+        if self._reports_in() and self.status in ENTITLED_STATUSES and (
                 not self.is_entitled() or self.incoming_paused()):
             # Connected, but the answer never came (or lapsed), or it paused
             # incoming over the month's mails: ask again now rather than at
             # the next daily heartbeat.
-            self._heartbeat_guarded()
+            self._report_in()
             return False
         token = encryption_utils.decrypt_link_secret(self.env, self.device_token_encrypted)
         if self.status != 'pending' or not token:
@@ -982,6 +1003,110 @@ class PanMailLicense(models.Model):
         })
 
     # -------------------------------------------------------------------------
+    # Carried by pan_apps (docs/plans/pan-apps-as-base.md, step 3)
+    # -------------------------------------------------------------------------
+
+    @api.model
+    def carried(self):
+        """Does pan_apps report for Mail Pro now?
+
+        Yes once pan_apps is connected and holds a signed, current answer for
+        `mail_pro` (`pan.apps.link.entitlement`). Until then, and as soon as
+        that stops (disconnected, refused, lapsed), this row's own key and own
+        heartbeat do it exactly as before: a database paired through Mail Pro
+        keeps working whatever pan_apps does, and the platform adopts its
+        installation when pan_apps reports it.
+        """
+        return self.env['pan.apps.link'].entitlement(CARRIED_CODE) is not None
+
+    @api.model
+    def _pan_apps_connected(self):
+        link = self.env['pan.apps.link'].current()
+        return bool(link) and link.status == 'active'
+
+    def _reports_in(self):
+        """Can this row ask Pantalytics anything: its own key, or pan_apps."""
+        self.ensure_one()
+        return bool(self.sudo().key_encrypted) or self.carried()
+
+    def _report_in(self):
+        """One heartbeat now, through whichever door reports for Mail Pro."""
+        self.ensure_one()
+        if self.carried():
+            self.env['pan.apps.link'].current()._heartbeat_guarded()
+        else:
+            self._heartbeat_guarded()
+
+    @api.model
+    def _carried_section(self):
+        """Mail Pro's section of pan_apps' heartbeat: `_heartbeat_body()`,
+        unchanged, which the platform hands to Mail Pro's own heartbeat logic.
+        None while pan_apps is not connected, and while a table the body
+        needs is behind the code (as `_cron_heartbeat` waits for `-u`).
+
+        The row is made here when pan_apps is the only link this database
+        has, so the answer has somewhere to land and the push clocks
+        (`setup_reported`, `errors_reported`, `last_check`) somewhere to run.
+        """
+        if not self._pan_apps_connected():
+            return None
+        if _tables_behind(self.env).intersection(HEARTBEAT_TABLES):
+            return None
+        link = self.current() or self.sudo().create({})
+        body = link._heartbeat_body()
+        link._note_reported(body, now=fields.Datetime.now())
+        return body
+
+    @api.model
+    def _take_carried(self):
+        """pan_apps' answer for `mail_pro`, onto this row.
+
+        A signed entitlement is stored as the own heartbeat stores one
+        (`_store_answer`); pan_apps checked its signature and database id
+        against the same platform key. A refusal (`app_status`) is shown
+        only on a row with no key of its own: one with a key goes back to its
+        own heartbeat, which `carried()` now says no to, and that answer is
+        the one that counts.
+        """
+        Link = self.env['pan.apps.link']
+        payload = Link.entitlement(CARRIED_CODE)
+        now = fields.Datetime.now()
+        link = self.current()
+        if payload is not None:
+            (link or self.sudo().create({}))._store_answer(payload, False, now)
+            return
+        status = Link.app_status(CARRIED_CODE)
+        if not link or link.sudo().key_encrypted or status in CARRIED_NOT_REFUSED:
+            return
+        _logger.warning('[License] Pantalytics refused Mail Pro through pan_apps: %s', status)
+        link.write({
+            'status': 'revoked' if status == 'revoked' else 'invalid',
+            'last_check': now,
+            'last_error': _('Pantalytics did not confirm Mail Pro for this Odoo '
+                            'instance (%s).') % status,
+            'entitlement_json': False, 'signature': False, 'valid_until': False,
+        })
+
+    @api.model
+    def _drop_carried(self):
+        """pan_apps was disconnected: the answer it brought no longer stands.
+
+        Only an answer that came through pan_apps is dropped, and that is the
+        one stored without a signature of its own (`_take_carried`); an
+        answer the own heartbeat stored keeps standing. A row with a key of
+        its own then asks its own heartbeat at once; one without goes back to
+        not connected, as Disconnect leaves it."""
+        link = self.current()
+        if not link or not link.entitlement_json or link.signature:
+            return
+        link.write({'entitlement_json': False, 'signature': False, 'valid_until': False})
+        if link.sudo().key_encrypted:
+            link._heartbeat_guarded()
+        else:
+            link.write({'status': 'not_connected', 'plan': False, 'improve': False,
+                        'improve_host': False, 'improve_token': False})
+
+    # -------------------------------------------------------------------------
     # Heartbeat
     # -------------------------------------------------------------------------
 
@@ -999,8 +1124,11 @@ class PanMailLicense(models.Model):
         # otherwise take the cron's transaction with it, and with it the
         # `setup_reported` / `errors_reported` it had just written, so the
         # fetch cron would push the same report again a minute later.
+        # While pan_apps carries Mail Pro, its own daily heartbeat is the one
+        # that reports for us: a second one the same day would meet the
+        # platform's too_soon, and say nothing the first did not.
         link = self.current()
-        if link:
+        if link and not self.carried():
             link._heartbeat_guarded()
         if paused:
             return
@@ -1018,14 +1146,14 @@ class PanMailLicense(models.Model):
         a card added at Pantalytics, or the 1st of the month, lifts it on the
         platform, and only an answer brings that here."""
         link = self.current()
-        if (not link or not link.key_encrypted
+        if (not link or not link._reports_in()
                 or link.status not in ENTITLED_STATUSES
                 or (link.is_entitled() and not link.incoming_paused())):
             return
         if link.last_check and fields.Datetime.now() - link.last_check < timedelta(
                 minutes=RETRY_MINUTES):
             return
-        link._heartbeat_guarded()
+        link._report_in()
 
     @api.model
     def _report_setup_if_changed(self):
@@ -1044,7 +1172,7 @@ class PanMailLicense(models.Model):
         for as long as it stays down.
         """
         link = self.current()
-        if not link or not link.key_encrypted:
+        if not link or not link._reports_in():
             return
         signature = setup_signature(self._setup_report())
         if signature == (link.setup_reported or ''):
@@ -1052,7 +1180,7 @@ class PanMailLicense(models.Model):
         if link.last_check and fields.Datetime.now() - link.last_check < timedelta(
                 seconds=SETUP_PUSH_SECONDS):
             return
-        link._heartbeat_guarded()
+        link._report_in()
 
     @api.model
     def _report_errors_if_new(self):
@@ -1067,7 +1195,7 @@ class PanMailLicense(models.Model):
         mailbox failing a hundred times today is one code, reported once.
         """
         link = self.current()
-        if not link or not link.key_encrypted:
+        if not link or not link._reports_in():
             return
         since = fields.Datetime.now() - timedelta(hours=24)
         signature = errors_signature(self._error_report(since))
@@ -1076,7 +1204,7 @@ class PanMailLicense(models.Model):
         if link.last_check and fields.Datetime.now() - link.last_check < timedelta(
                 seconds=SETUP_PUSH_SECONDS):
             return
-        link._heartbeat_guarded()
+        link._report_in()
 
     def _heartbeat_guarded(self):
         """A heartbeat that cannot take the caller's transaction down with it."""
@@ -1101,12 +1229,7 @@ class PanMailLicense(models.Model):
 
         now = fields.Datetime.now()
         report = self._heartbeat_body()
-        # What this one is about to report, recorded before the answer comes
-        # back rather than after: `_report_setup_if_changed` reads it to know
-        # whether the setup answers have moved since we last said so, and an
-        # attempt that never arrives must not turn into one a minute.
-        self.setup_reported = setup_signature(report['setup'])
-        self.errors_reported = errors_signature(report['errors'])
+        self._note_reported(report)
         try:
             code, body = self._post(
                 '/api/v1/license/heartbeat', report, key=key)
@@ -1166,6 +1289,28 @@ class PanMailLicense(models.Model):
             Error._record('license.heartbeat_failed', detail=problem)
             return
 
+        self._store_answer(payload, signature, now)
+
+    def _note_reported(self, report, now=None):
+        """What a heartbeat is about to report, recorded before the answer
+        comes back rather than after: `_report_setup_if_changed` and
+        `_report_errors_if_new` read it to know whether the answers have moved
+        since we last said so, and an attempt that never arrives must not turn
+        into one a minute. `now` also stamps `last_check`, the clock those two
+        and `_retry_if_stuck` wait on, for a heartbeat pan_apps sends."""
+        vals = {
+            'setup_reported': setup_signature(report.get('setup') or {}),
+            'errors_reported': errors_signature(report.get('errors') or []),
+        }
+        if now:
+            vals['last_check'] = now
+        self.write(vals)
+
+    def _store_answer(self, payload, signature, now):
+        """Keep a verified entitlement on the row: the one place either
+        source writes it, so every reader (`is_entitled`, `mail_usage`,
+        `database_is_copy`, the account page) reads one row whichever way the
+        answer came."""
         status = payload.get('status')
         self.write({
             'status': status if status in dict(STATUS_SELECTION) else 'invalid',
