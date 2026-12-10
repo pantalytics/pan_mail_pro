@@ -1774,6 +1774,11 @@ class PanMailMailbox(models.Model):
         reply lands on the same contact."""
         self.ensure_one()
         self._check_manager()
+        # The notification mail is created as the system, past
+        # `mail.mail._check_mailbox_permission`: without this a manager could
+        # send from a colleague's personal mailbox, with that colleague's token.
+        if not self._is_sendable_by(self.env.user, archived_ok=database_is_copy(self.env)):
+            raise AccessError(_('Only the owner of %s can send a test mail from it.', self.email))
         address = tools.email_normalize(self.test_mail_to or '')
         if not address:
             raise UserError(_('Enter the address to send the test mail to.'))

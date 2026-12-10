@@ -400,6 +400,13 @@ class TestFirstRunTestMail(_FirstRun):
         self.mailbox.action_start_sync()
         self.assertTrue(mailbox.sync_enabled, 'nothing else would ever switch it on')
 
+    def test_the_test_mail_goes_only_from_a_mailbox_the_reader_may_send_from(self):
+        _colleague, mailbox = self.colleague_mailbox()
+        mailbox.test_mail_to = 'rene.klercq@gmail.com'
+        with self.assertRaises(AccessError):
+            mailbox.with_user(self.admin).action_send_test_mail()
+        self.assertFalse(mailbox.test_mail_message_id)
+
     def test_on_a_copy_the_test_mail_goes_to_the_test_inbox(self):
         self.send()
         self.env['ir.config_parameter'].sudo().set_param('database.is_neutralized', 'True')
