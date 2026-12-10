@@ -32,6 +32,7 @@ from odoo.exceptions import AccessError
 from .neutralization import database_is_copy
 from .pan_mail_license import BROKEN_STATUSES, IMPROVE_REFUSED_PARAM, STATUS_SELECTION
 from .pan_mail_provider import PROVIDER_STATUS_SELECTION, notification_state, settle_set_up
+from .pan_mail_setup import FIRST_RUN_STEPS
 
 _logger = logging.getLogger(__name__)
 
@@ -351,8 +352,16 @@ class ResConfigSettings(models.TransientModel):
     # dependency is for 18's first onchange (see `_compute_is_copy`).
     @api.depends('company_id', 'x_internal_domain_ids')
     def _compute_setup_rows(self):
+        done = self.env['pan.mail.setup'].first_run_done()
         for record in self:
-            record.x_setup_rows = json.dumps({'groups': [{'rows': record._setup_rows()}]})
+            rows = record._setup_rows()
+            group = {'rows': rows}
+            if not done:
+                # The first run counts its steps over the card (the Mail Pro
+                # canvas, V1 to V10): the rows shown are the steps reached.
+                group['title'] = _('%(step)s of %(steps)s \u00b7 Mail on your records',
+                                   step=len(rows), steps=FIRST_RUN_STEPS)
+            record.x_setup_rows = json.dumps({'groups': [group]})
 
     def _setup_rows(self):
         """The card, in the order of the work (the Mail Pro canvas, S1, S2
@@ -372,12 +381,13 @@ class ResConfigSettings(models.TransientModel):
         self.ensure_one()
         provider = self.x_active_provider_id
         seen = bool(self.env['pan.mail.mailbox'].sudo().search_count([], limit=1))
+        done = self.env['pan.mail.setup'].first_run_done()
         rows = [self._account_row(seen)]
         if self.x_license_state == 'connected' or provider or seen:
             rows.append(self._provider_row(seen))
         if (self.x_provider_status == 'connected' and self.x_setup_domains_done) or seen:
-            rows.append(self._mailboxes_row())
-        if not seen:
+            rows.append(self._mailboxes_row(done))
+        if not done:
             # Up to and including the next step. A row after it stays only
             # when its step was reached (it has a value or a count): a row
             # never leaves, but nothing reads "None".
@@ -398,8 +408,11 @@ class ResConfigSettings(models.TransientModel):
         elif self.x_license_status in BROKEN_STATUSES \
                 or self.x_license_sync_blocked or self.x_license_mail_paused:
             row['count'] = 1
+        elif self.x_is_copy:
+            # A copy says so here and nowhere above the card (V11).
+            row['value'] = _('Staging')
         else:
-            row['value'] = _('Connected')
+            row['value'] = self.x_license_workspace_name or _('Connected')
         return row
 
     def _provider_row(self, seen):
@@ -429,10 +442,15 @@ class ResConfigSettings(models.TransientModel):
             row['todo'] = True
         return row
 
-    def _mailboxes_row(self):
+    def _mailboxes_row(self, done=True):
+        """`done`: the first run is over. Until then the row is its last
+        step, whatever the mailbox says: the test mail and Start Sync are on
+        the admin's own mailbox, which the row opens."""
         row = {'key': 'mailboxes', 'label': _('Mailboxes')}
         if self.x_mailboxes_broken:
             row['count'] = self.x_mailboxes_broken
+        elif not done:
+            row['todo'] = True
         elif self.x_mailboxes_working:
             row['value'] = self.x_mailboxes_summary
         else:
@@ -449,8 +467,14 @@ class ResConfigSettings(models.TransientModel):
         if key == 'provider':
             return self.env['pan.mail.provider'].action_open_current()
         if key == 'mailboxes':
-            return self.env['ir.actions.act_window']._for_xml_id(
+            first = self.env['pan.mail.setup'].first_run_mailbox()
+            action = self.env['ir.actions.act_window']._for_xml_id(
                 'pan_mail_pro.action_pan_mail_mailbox')
+            if first:
+                # The first run proves mail on the admin's own mailbox (V12).
+                action.update({'res_id': first.id, 'view_mode': 'form',
+                               'views': [(False, 'form')]})
+            return action
         return False
 
     def _open_account_row(self):
