@@ -139,22 +139,25 @@
                         </div>
                     </group>
 
-                    <!-- Signed In As and Sync Level (`x_pan_mail_rows`): each
-                         row opens its level over this dialog. Sync Level only
-                         once the connect flow has claimed the user's address,
-                         which it cannot before the internal domains are set.
-                         The level itself is read here, not set. -->
+                    <!-- Signed In As, My Mailbox, Sync and Last Run
+                         (`x_pan_mail_rows`), and above them the reason in red
+                         when the user's own sync stopped. Signed In As and
+                         Sync open their level over this dialog. The mailbox
+                         rows only once the connect flow has claimed the
+                         user's address, which it cannot before the internal
+                         domains are set. The level itself is read here, not
+                         set. -->
                     <field name="x_pan_mail_sync_level" invisible="1" readonly="1"/>
                     <field name="x_pan_mail_rows" widget="mailpro_rows" nolabel="1" readonly="1"
-                           invisible="not x_pan_mail_connected"/>
+                           invisible="not x_pan_mail_rows"/>
                 </page>
             </xpath>
         </field>
     </record>
 
-    <!-- Signed In As, a level of My Preferences: which sign-in this is, the
-         address it sends from unless another is picked (a setting in its
-         row), and Disconnect, red and alone at the end. -->
+    <!-- Signed In As, a level of My Preferences: which sign-in this is,
+         with which provider and since when, and Disconnect, red and alone
+         at the end. -->
     <record id="view_users_pan_mail_signed_in" model="ir.ui.view">
         <field name="name">res.users.pan.mail.signed.in</field>
         <field name="model">res.users</field>
@@ -163,7 +166,6 @@
             <form string="Signed In As" create="false" delete="false" duplicate="false" edit="1"
                   class="o_mailpro_level">
                 <sheet>
-                    <field name="x_default_mailbox_id" class="d-none"/>
                     <field name="x_pan_mail_signed_in_rows" widget="mailpro_rows" nolabel="1"
                            readonly="1"/>
                 </sheet>

@@ -35,6 +35,18 @@ deleting or re-keying, and nothing records an error about a row it is deleting.
 a failure row is in the days after it is written, and the heartbeat has long
 since carried its code.
 
+**A row is also an Issue** (19.0.53.0.0, the Mail Pro canvas C5 and A6):
+Connector Pro's model, where a run holds issues and an issue is a warning or
+an error that always says how to fix it. No second table: the ledger already
+knew the mailbox, the severity (`level`) and what was said. It gained the
+run it happened in (`run_ref`, an integer and not a foreign key: the run row
+is written in the transaction `_record` steps out of, and a key to a row the
+other cursor cannot see yet would refuse the insert), whether it is still
+`open`, and, computed from the code and the message, the problem in plain
+words and the one row that fixes it (`open_fix`). A run that goes through
+resolves its mailbox's open issues; a delivered mail resolves its mailbox's
+outgoing ones; a week settles the rest.
+
 In the test suite `tests/ledger.py` routes `record()` into the test's own
 transaction (a repeatable-read transaction cannot see a row committed beside
 it); `tests/test_errors.py` exercises the real cursor under registry test mode.
@@ -42,13 +54,22 @@ it); `tests/test_errors.py` exercises the real cursor under registry test mode.
 import logging
 import traceback as traceback_module
 
-from odoo import SUPERUSER_ID, api, fields, models
+import json
+
+from odoo import SUPERUSER_ID, _, api, fields, models
 
 from .mail_provider_client import PROVIDER_SELECTION
+from .pan_mail_sync_run import RUN_CTX, failure_kind, short_stamp
 
 _logger = logging.getLogger(__name__)
 
 RETENTION_DAYS = 30
+# An issue nothing resolved (no run went through, no mail went out) is
+# settled after this many days: it is history by then, not something to do.
+OPEN_DAYS = 7
+# The flows a delivered mail answers for (`_resolve`); a run's are in
+# pan_mail_sync_run.RUN_FLOWS.
+SEND_FLOWS = ('outgoing',)
 
 # The server accepts twenty codes of forty characters; the list below is the
 # whole vocabulary, so the caps only guard against a typo.
@@ -116,11 +137,115 @@ class PanMailError(models.Model):
     message = fields.Char(size=MAX_MESSAGE_LENGTH, help='The exception, first line.')
     traceback = fields.Text()
     description = fields.Char(compute='_compute_description')
+    # The run it happened in, as an id: see the module docstring for why it
+    # is not a Many2one. `run_id` reads it back, and finds nothing for a run
+    # whose transaction rolled back.
+    run_ref = fields.Integer(string='Run Ref', index='btree_not_null', copy=False)
+    run_id = fields.Many2one('pan.mail.sync.run', string='Run', compute='_compute_run')
+    run_text = fields.Char(string='Run Started', compute='_compute_run')
+    state = fields.Selection(
+        [('open', 'Open'), ('resolved', 'Resolved')], string='State',
+        default='open', required=True, index=True)
+    # The issue as the screens say it: the problem in plain words, and the
+    # one row that fixes it (`fix_label`, `open_fix`).
+    problem = fields.Char(string='Problem', compute='_compute_issue')
+    fix_key = fields.Char(compute='_compute_issue')
+    fix_label = fields.Char(string='How to Fix', compute='_compute_issue')
+    when_text = fields.Char(string='When', compute='_compute_issue')
+    rows = fields.Text(compute='_compute_rows')
 
     @api.depends('code')
     def _compute_description(self):
         for row in self:
             row.description = CODES.get(row.code, '')
+
+    @api.depends('run_ref')
+    def _compute_run(self):
+        runs = self.env['pan.mail.sync.run'].sudo().browse(
+            [ref for ref in set(self.mapped('run_ref')) if ref]).exists()
+        by_id = {run.id: run for run in runs}
+        for row in self:
+            run = by_id.get(row.run_ref)
+            row.run_id = run.id if run else False
+            row.run_text = short_stamp(run, run.started) if run else ''
+
+    @api.depends('code', 'message', 'mailbox_id', 'create_date')
+    def _compute_issue(self):
+        for row in self:
+            problem, fix = row._problem_and_fix()
+            row.problem = problem
+            row.fix_key = fix
+            row.fix_label = fix_label(row.env, fix, row.mailbox_id)
+            row.when_text = short_stamp(row, row.create_date) if row.create_date else ''
+
+    def _problem_and_fix(self):
+        """(problem, fix key): the problem in a short sentence, and the key
+        of the row that fixes it. Read off the code, and for a failure the
+        provider explained, off what it said (`failure_kind`)."""
+        self.ensure_one()
+        address = self.mailbox_id.email or self.account_id.email or _('this mailbox')
+        if self.code in KIND_CODES:
+            kind = KIND_CODES[self.code] or failure_kind(self.message)
+            return kind_problem(self.env, kind, address)
+        problem, fix = code_problem(self.env, self.code, address)
+        return problem, fix
+
+    @api.depends('problem', 'fix_label', 'level', 'mailbox_id', 'run_ref', 'state')
+    def _compute_rows(self):
+        levels = dict(self._fields['level']._description_selection(self.env))
+        for row in self:
+            facts = [
+                {'key': 'severity', 'label': _('Severity'),
+                 'value': levels.get(row.level, ''), 'chevron': False},
+                {'key': 'mailbox', 'label': _('Mailbox'),
+                 'value': row.mailbox_id.email or '', 'chevron': bool(row.mailbox_id)},
+                {'key': 'when', 'label': _('When'), 'value': row.when_text, 'chevron': False},
+                {'key': 'run', 'label': _('Run'), 'value': row.run_text,
+                 'chevron': bool(row.run_id)},
+            ]
+            groups = [{'rows': facts}]
+            if row.state == 'open' and row.fix_label:
+                groups.append({'rows': [{'key': 'fix', 'label': row.fix_label,
+                                         'action': True, 'chevron': False}]})
+            row.rows = json.dumps({'groups': groups})
+
+    def action_open_row(self, key):
+        self.ensure_one()
+        self.check_access('read')
+        if key == 'fix':
+            return self.action_fix()
+        if key == 'mailbox' and self.mailbox_id:
+            return {'type': 'ir.actions.act_window', 'res_model': 'pan.mail.mailbox',
+                    'res_id': self.mailbox_id.id, 'views': [(False, 'form')],
+                    'target': 'current'}
+        if key == 'run' and self.run_id:
+            return {'type': 'ir.actions.act_window', 'res_model': 'pan.mail.sync.run',
+                    'res_id': self.run_id.id, 'views': [(False, 'form')],
+                    'target': 'current'}
+        return False
+
+    def action_fix(self):
+        """What the fix row of this issue opens: the existing action behind
+        it, nothing new (`open_fix`)."""
+        self.ensure_one()
+        self.check_access('read')
+        return open_fix(self.env, self.fix_key, self.mailbox_id)
+
+    # ------------------------------------------------------------------ #
+    # Open and resolved
+    # ------------------------------------------------------------------ #
+
+    @api.model
+    def _resolve(self, mailbox, flows):
+        """Mark `mailbox`'s open issues of `flows` resolved: a run went
+        through, or a mail went out. One query while there is nothing to
+        resolve, which is nearly always."""
+        if not mailbox:
+            return
+        rows = self.sudo().search([('mailbox_id', 'in', mailbox.ids), ('state', '=', 'open'),
+                                   ('flow', 'in', list(flows))])
+        if rows:
+            rows.write({'state': 'resolved'})
 
     # ------------------------------------------------------------------ #
     # Writing
@@ -128,7 +253,7 @@ class PanMailError(models.Model):
 
     @api.model
     def _record(self, code, error=None, *, level='error', mailbox=None, account=None,
-               detail=None):
+               detail=None, run=None):
         """One row for one failure, committed on its own, never raising.
 
         `error` is the exception when there is one; `detail` is the sentence
@@ -138,14 +263,14 @@ class PanMailError(models.Model):
         if code not in CODES:
             _logger.error('[Mail Pro] Unknown error code %r; recorded as is', code)
         try:
-            vals = self._values(code, error, level, mailbox, account, detail)
+            vals = self._values(code, error, level, mailbox, account, detail, run)
             with self.pool.cursor() as cr:
                 env = api.Environment(cr, SUPERUSER_ID, {})
                 env['pan.mail.error'].create(vals)
         except Exception:  # noqa: BLE001 - a failure to record a failure is a log line
             _logger.exception('[Mail Pro] Could not record error %s', code)
 
-    def _values(self, code, error, level, mailbox, account, detail):
+    def _values(self, code, error, level, mailbox, account, detail, run=None):
         message = detail or ''
         trace = ''
         if error is not None:
@@ -166,6 +291,8 @@ class PanMailError(models.Model):
             'user_id': uid if uid and uid != SUPERUSER_ID else False,
             'message': message[:MAX_MESSAGE_LENGTH],
             'traceback': trace or False,
+            # The run passed in, or the one the fetch carries on its context.
+            'run_ref': (run.id if run else self.env.context.get(RUN_CTX)) or False,
         }
 
     # ------------------------------------------------------------------ #
@@ -199,3 +326,130 @@ class PanMailError(models.Model):
             _logger.info('[Mail Pro] Removing %s error row(s) older than %s days',
                          len(stale), RETENTION_DAYS)
             stale.unlink()
+
+    @api.autovacuum
+    def _gc_settle_issues(self):
+        """An issue nothing resolved in a week is history, not a task."""
+        cutoff = fields.Datetime.subtract(fields.Datetime.now(), days=OPEN_DAYS)
+        settled = self.sudo().search([('state', '=', 'open'), ('create_date', '<', cutoff)])
+        if settled:
+            settled.write({'state': 'resolved'})
+
+
+# ---------------------------------------------------------------------- #
+# Problem and fix, by code (the Mail Pro canvas, C5 and A6)
+# ---------------------------------------------------------------------- #
+
+# The codes whose problem is the provider's answer: read off the message by
+# `failure_kind`, or fixed to one kind where the code says it already.
+KIND_CODES = {
+    'incoming.mailbox_failed': None,
+    'outgoing.send_failed': None,
+    'incoming.throttled': 'busy',
+    'oauth.token_revoked': 'sign_in_expired',
+    'access.read_denied': 'access_denied',
+    'access.no_mailbox': 'no_mailbox',
+}
+
+
+def kind_problem(env, kind, address):
+    """(problem, fix) of a failure kind (`pan_mail_sync_run.failure_text`)."""
+    _t = env._
+    return {
+        'sign_in_expired': (_t('The sign-in for %s expired', address), 'sign_in'),
+        'app_refused': (_t('The provider refused the app Odoo signs in with'), 'provider'),
+        'no_sign_in': (_t('Nobody is signed in who can read %s', address), 'sign_in'),
+        'login_refused': (_t('The mail server refused the login for %s', address),
+                          'server_login'),
+        'no_mailbox': (_t('There is no mailbox at %s', address), 'check_access'),
+        'access_denied': (_t('The sign-in may not open %s', address), 'check_access'),
+        'unreachable': (_t('The provider could not be reached'), 'run_now'),
+        'busy': (_t('The provider asked Mail Pro to wait'), 'run_now'),
+        'refused': (_t('The provider refused the request for %s', address), 'check_access'),
+    }[kind]
+
+
+def code_problem(env, code, address):
+    """(problem, fix) of a code whose problem is Mail Pro's own words."""
+    _t = env._
+    table = {
+        'incoming.message_failed': (_t('A mail could not be imported'), 'run_now'),
+        'incoming.rule_failed': (_t('A mail may have landed on the wrong record'),
+                                 'mail_log'),
+        'incoming.index_failed': (_t('A reply may not land on its record'), 'mail_log'),
+        'incoming.attachments_failed': (_t('A mail was imported without its attachments'),
+                                        'mail_log'),
+        'incoming.sync_stale': (_t('The sync of %s is not running', address), 'run_now'),
+        'outgoing.no_route': (_t('No mailbox could send a mail'), 'notification'),
+        'outgoing.throttled': (_t('The provider asked a send to wait'), 'outgoing'),
+        'outgoing.provider_unavailable': (_t('The provider was down for a send'), 'outgoing'),
+        'outgoing.sent_copy_failed': (_t('A sent mail is missing from Sent'), 'check_access'),
+        'outgoing.after_send_failed': (_t('A sent mail was not recorded in Odoo'),
+                                       'outgoing'),
+        'oauth.callback_failed': (_t('A sign-in could not be saved'), 'sign_in'),
+        'oauth.tenant_mismatch': (_t('A sign-in from another organization was refused'),
+                                  'provider'),
+        'access.send_denied': (_t('The sign-in may not send as %s', address), 'check_access'),
+        'access.check_failed': (_t('The access check of %s failed', address), 'check_access'),
+        'license.heartbeat_failed': (_t('Pantalytics could not be reached'), 'license'),
+        'inbox.rpc_failed': (_t('A screen of the Inbox failed'), 'inbox'),
+        'schema.behind': (_t('Mail Pro is waiting for its upgrade'), 'upgrade'),
+    }
+    return table.get(code) or (CODES.get(code) or code, 'issues')
+
+
+# The fix rows that are a mailbox's own (`pan.mail.mailbox._fix_row`).
+MAILBOX_FIXES = ('sign_in', 'check_access', 'run_now', 'server_login', 'provider', 'mail_log')
+
+
+def fix_label(env, fix, mailbox):
+    """The words of the fix row, in the link colour: the mailbox's own row
+    where it has one, so a fix reads the same here as on its page."""
+    if not fix:
+        return ''
+    if mailbox and fix in MAILBOX_FIXES:
+        row = mailbox.sudo()._fix_row(fix)
+        if row:
+            return row['label']
+        if fix != 'mail_log':
+            return ''
+    _t = env._
+    return {
+        'sign_in': _t('Sign In'),
+        'check_access': _t('Check Access'),
+        'run_now': _t('Run Now'),
+        'server_login': _t('Edit Server Login'),
+        'provider': _t('Open Email Provider'),
+        'mail_log': _t('Open Mail Log'),
+        'notification': _t('Pick Notifications From'),
+        'outgoing': _t('Open Outgoing Mail'),
+        'license': _t('Open Pantalytics Account'),
+        'inbox': _t('Open Inbox'),
+        'upgrade': _t('Upgrade Mail Pro'),
+        'issues': _t('Open Issues'),
+    }.get(fix, '')
+
+
+def open_fix(env, fix, mailbox):
+    """The action a fix row opens."""
+    if mailbox and fix == 'mail_log':
+        return mailbox.action_open_routing_log()
+    if mailbox and fix in MAILBOX_FIXES:
+        return mailbox.action_open_row(fix)
+    if fix == 'provider':
+        return env['pan.mail.provider'].action_open_current()
+    if fix == 'notification':
+        return env['ir.actions.act_window']._for_xml_id('pan_mail_pro.action_pan_mail_mailbox')
+    if fix == 'outgoing':
+        action = env['ir.actions.act_window']._for_xml_id('mail.action_view_mail_mail')
+        action['domain'] = [('state', '=', 'exception')]
+        return action
+    if fix == 'license':
+        return env['pan.mail.license'].current().action_open()
+    if fix == 'inbox':
+        return env['ir.actions.actions']._for_xml_id('pan_mail_pro.action_pan_mail_conversation')
+    if fix == 'upgrade':
+        module = env['ir.module.module'].sudo().search([('name', '=', 'pan_mail_pro')], limit=1)
+        return {'type': 'ir.actions.act_window', 'res_model': 'ir.module.module',
+                'res_id': module.id, 'views': [(False, 'form')], 'target': 'current'}
+    return env['ir.actions.act_window']._for_xml_id('pan_mail_pro.action_pan_mail_error')

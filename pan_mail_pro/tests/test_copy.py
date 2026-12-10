@@ -35,7 +35,7 @@ from ..models.mail_provider_client import PROVIDER_CLIENTS, get_provider_client
 from ..models.neutralization import COPY_FROM_HEADER
 from .common import MailProTestCase, build_email, let_smtp_send, send_and_capture
 
-MARKER = 'This is a copy. Mail is shown, not sent.'
+MARKER = 'This is a copy. Mail goes to the test inbox, not to anyone.'
 MODULE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -134,8 +134,7 @@ class TestCopyOutgoing(MailProTestCase):
     def test_a_reply_reaches_the_catcher_as_the_mailbox_would_send_it(self):
         """The From is the mailbox, the reply threads, the loop guard is on.
 
-        The salesperson's default is the shared mailbox, archived by the
-        neutralization like every other: the copy still names it.
+        The salesperson's default is the shared mailbox: the copy names it.
         """
         mail = self._mail()
         message = mail.mail_message_id
@@ -160,6 +159,30 @@ class TestCopyOutgoing(MailProTestCase):
         self.assertEqual(msg['X-Odoo-Message-Id'], str(message.id))
         self.assertTrue(msg['X-Odoo-Db'])
         self.assertEqual(msg['To'], 'customer@example.com')
+
+    def test_the_inbox_sent_shows_what_the_catcher_got(self):
+        """Stamped as production stamps a sent mail, under the mailbox it
+        would have left from, with no account: nothing carried it."""
+        mail = self._mail()
+        message = mail.mail_message_id
+        stack, sent, _provider_sends, _transports = self._watched()
+        with stack:
+            send_and_capture(mail)
+
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(message.x_direction, 'outgoing')
+        self.assertEqual(message.x_mailbox_id, self.shared_mailbox)
+        self.assertFalse(message.x_account_id)
+        self.assertEqual(message.x_email_to, 'customer@example.com')
+
+    def test_a_refused_mail_is_not_in_sent(self):
+        mail = self._mail(author_id=self.other_user.partner_id.id)
+        message = mail.mail_message_id
+        stack, sent, _provider_sends, _transports = self._watched()
+        with stack:
+            send_and_capture(mail)
+        self.assertFalse(sent)
+        self.assertFalse(message.x_direction)
 
     def test_the_mailbox_a_person_chose_is_the_from(self):
         """Send From on the mail wins, archived or not."""

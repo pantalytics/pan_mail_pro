@@ -176,10 +176,8 @@ class TestOwnAzureApp(MailProTestCase):
 
     def test_the_row_is_named_after_the_level_it_opens(self):
         rows = self._level()
-        self.assertIs(rows['signed_in']['chevron'], False)
-        self.assertNotIn('count', rows['signed_in'])
-        self.assertEqual(rows['azure_app']['label'], 'Your Azure App')
-        action = self.provider.action_open_row('azure_app')
+        self.assertEqual(rows['app']['label'], 'Your Azure App')
+        action = self.provider.action_open_row('app')
         self.assertEqual(action['name'], 'Your Azure App')
 
     def test_a_working_own_app_is_not_red(self):
@@ -188,8 +186,8 @@ class TestOwnAzureApp(MailProTestCase):
         self.assertFalse(self.provider.registration_reason)
         self.assertFalse(self.provider.registration_fix)
         rows = self._level()
-        self.assertNotIn('count', rows['azure_app'])
-        self.assertEqual(rows['azure_app']['value'], 'app')
+        self.assertNotIn('count', rows['app'])
+        self.assertEqual(rows['app']['value'], 'Client ID \u2026app')
         self.assertEqual(self.provider.level_count(), 0)
         arch = self.env.ref('pan_mail_pro.view_pan_mail_provider_azure_form').arch
         self.assertNotIn("registration_fix == 'switch'", arch)
@@ -209,7 +207,7 @@ class TestOwnAzureApp(MailProTestCase):
         (accounts - still).write({'registration': 'own', 'refresh_token_encrypted': False})
         still.write({'registration': 'pantalytics'})
         rows = self._level()
-        self.assertEqual(rows['azure_app'].get('count'), 1)
+        self.assertEqual(rows['app'].get('count'), 1)
 
     def test_a_sign_in_through_it_that_died_is_sign_in_expired(self):
         self.env['pan.mail.account'].sudo().search([('provider', '=', 'outlook')]).write(
@@ -279,12 +277,10 @@ class TestNotificationPicker(MailProTestCase):
         with self.assertRaisesRegex(UserError, 'Email Provider, Notification Mailbox'):
             self.notification_mailbox.write({'is_notification_mailbox': False})
 
-    def test_a_broken_ticked_one_is_red_on_its_row(self):
+    def test_a_broken_ticked_one_is_red_on_the_mailboxes_row(self):
         self.disconnect(self.notif_owner)
-        self.provider.invalidate_recordset()
-        rows = {row['key']: row for row in _rows(self.provider, 'level_rows')}
-        self.assertEqual(rows['notification'].get('count'), 1)
-        self.assertGreaterEqual(self.provider.level_count(), 1)
+        settings = self.env['res.config.settings'].create({})
+        self.assertGreaterEqual(settings.x_mailboxes_broken, 1)
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

@@ -55,7 +55,7 @@ from odoo.tools.mail import html_sanitize, plaintext2html
 from odoo.tools.translate import LazyTranslate
 
 from .mail_message import READ_MIRROR_CTX
-from .neutralization import database_is_neutralized
+from .neutralization import database_is_copy, database_is_neutralized
 from .pan_mail_domain import address_key
 from .mail_provider_client import (
     FOLDER_ARCHIVE, FOLDER_INBOX, FOLDER_SENT, FOLDER_TRASH, interactive,
@@ -1151,6 +1151,10 @@ class PanMailConversation(models.AbstractModel):
         whether that means a sign-in screen or a password.
         """
         self._check_caller()
+        if database_is_copy(self.env):
+            # A copy reads no mailbox (ARCHITECTURE.md §9.9): a live folder
+            # would only ask for a sign-in the copy then refuses.
+            return []
         mailboxes = self.env['pan.mail.mailbox'].search([
             ('mailbox_type', '=', 'personal'),
             ('owner_user_id', '=', self.env.user.id),

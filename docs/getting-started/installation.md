@@ -79,18 +79,23 @@ takes a few minutes.
 ### On a staging copy
 
 A staging branch, or any restored copy of your database, is a copy as far as
-Mail Pro is concerned. Settings and the Inbox say so in one line: "This is a
-copy. Mail is shown, not sent."
+Mail Pro is concerned. Settings, the mailbox pages and the Inbox say so in
+one line: "This is a copy. Mail goes to the test inbox, not to anyone."
+
+The screens show what production set up: the provider, who signed in, every
+mailbox and its settings. Nothing on them is red because it is a copy, and
+nothing offers what a copy cannot do, such as Run Now or Sign In.
 
 - **Outgoing mail** leaves through your copy's own mail server, never through
   Microsoft 365, Gmail or your mail host. On Odoo.sh it lands on the branch's
   **Mails** tab; elsewhere it lands in whatever catches the copy's mail, such
   as Mailpit or MailHog. Each mail shows the address it would have been sent
-  from, and replies keep their thread.
+  from, and replies keep their thread. The Inbox lists it under **Sent** of
+  that mailbox.
 - **Incoming mail** is not read. A copy never marks mail as read or moves it
   in a real mailbox.
-- **Connecting to Pantalytics** does not work on a copy yet, so step 3 happens
-  on production.
+- **Connecting to Pantalytics** works on a copy: it is linked as a copy of
+  production and never billed (see step 3).
 
 ## Step 3: Connect to Pantalytics
 

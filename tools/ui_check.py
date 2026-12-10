@@ -37,6 +37,7 @@ import datetime
 import gzip
 import http.server
 import json
+import xml.etree.ElementTree as ET
 import os
 import sys
 import threading
@@ -148,9 +149,9 @@ class Checks:
     # value or a red count, a chevron, and the whole row is the click.
 
     CARD_ROW = '.o_mailpro_setup .o_mailpro_row'
-    CARD_ORDER = ['account', 'provider', 'domains', 'mailboxes']
+    CARD_ORDER = ['account', 'provider', 'mailboxes']
     CARD_LABELS = {'account': 'Pantalytics Account', 'provider': 'Email Provider',
-                   'domains': 'Internal Domains', 'mailboxes': 'Mailboxes'}
+                   'mailboxes': 'Mailboxes'}
 
     def open_card(self, wait=True):
         """The Mail Pro tab of Settings; its rows, as elements."""
@@ -238,8 +239,8 @@ class Checks:
                 self.fail(f'the page shows the selection code "{code}" instead of its label')
         if 'Pantalytics B.V.' in text or 'Elastic License' in text:
             self.fail('the Mail Pro settings still carry the About block')
-        if 'Notification Mailbox' in text:
-            self.fail('the Notification Mailbox is still on the overview; it is the provider\'s')
+        if 'Notification Mailbox' in text or 'Internal Domains' in text:
+            self.fail('the overview still names the Notification Mailbox or Internal Domains')
         if '—' in text:
             self.fail('the settings page carries an em dash')
         if 'Pantalytics app' in text:
@@ -257,14 +258,12 @@ class Checks:
         if (by['provider']['count'] or by['provider']['line']
                 or by['provider']['value'] != 'Microsoft 365'):
             self.fail(f'the provider row on a working own app reads {by["provider"]}')
-        if not by['domains']['value']:
-            self.fail('the domains row has no value')
         # The seed has two stopped mailboxes: the count, no red line.
         if (by['mailboxes']['count'], by['mailboxes']['line']) != ('2', ''):
             self.fail(f'the mailboxes row with two stopped reads {by["mailboxes"]}')
         if block.query_selector('.o_mailpro_row_line'):
             self.fail('a row of the card still carries a red line under its label')
-        badge = rows[3].query_selector('.o_mailpro_row_count')
+        badge = rows[2].query_selector('.o_mailpro_row_count')
         if badge and not {'badge', 'rounded-pill', 'text-bg-danger'} <= set(
                 (badge.get_attribute('class') or '').split()):
             self.fail('the count is not Odoo\'s red pill badge')
@@ -542,7 +541,7 @@ class Checks:
         Inbox it sits above the bar, never over a pane.
         """
         page = self.page
-        text = 'This is a copy. Mail is shown, not sent.'
+        text = 'This is a copy. Mail goes to the test inbox, not to anyone.'
 
         def open_settings():
             page.goto(f'{self.base}/odoo/settings', wait_until='domcontentloaded')
@@ -589,6 +588,79 @@ class Checks:
             self.error_free('Inbox on a copy')
         finally:
             self.call('ir.config_parameter', 'set_param', 'database.is_neutralized', False)
+
+    # The rows a copy refuses (docs/plans/staging.md): on a copy they would
+    # end in "This Odoo instance is neutralized".
+    COPY_REFUSED = ('run_now', 'catch_up', 'skip_missed', 'check_access', 'admin_center',
+                    'sign_in', 'server_login', 'pick_owner', 'disconnect')
+
+    def copy_screens(self):
+        """A copy shows production: Settings, the Email Provider level and a
+        mailbox page each carry the copy line, no red count and no row the
+        copy refuses (docs/plans/staging.md). The seed has two stopped
+        mailboxes, red outside a copy (`settings`): on a copy their health
+        is production's, so nothing here counts it."""
+        page = self.page
+        text = 'This is a copy. Mail goes to the test inbox, not to anyone.'
+        action = dict(module_menu_actions(self.call)).get('Mailboxes')
+        stopped = self.call('pan.mail.mailbox', 'search_read', [('state', '=', 'error')],
+                            fields=['email'], limit=1)
+
+        def judge(where, rows):
+            line = [m for m in page.query_selector_all('.o_mailpro_copy_marker')
+                    if m.is_visible()]
+            if len(line) != 1 or ' '.join(line[0].inner_text().split()) != text:
+                self.fail(f'{where} on a copy does not carry the copy line once: '
+                          f'{[m.inner_text() for m in line]}')
+            read = [self.read_row(r) for r in rows]
+            red = [r['key'] for r in read if r['count']]
+            if red:
+                self.fail(f'{where} on a copy is red on {red}')
+            refused = [r['key'] for r in read if r['key'] in self.COPY_REFUSED]
+            if refused:
+                self.fail(f'{where} on a copy offers {refused}, which a copy refuses')
+            if [r for r in read if r['value'] == 'Set Up']:
+                self.fail(f'{where} on a copy offers Set Up')
+            self.error_free(f'{where} on a copy')
+
+        # 1440, the laptop a tester opens staging on; the card's 2000 is
+        # `settings`'s.
+        was = dict(page.viewport_size)
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        self.call('ir.config_parameter', 'set_param', 'database.is_neutralized', 'True')
+        try:
+            rows = self.open_card()
+            self.shot('copy-settings.png')
+            judge('Settings', rows)
+
+            if self.open_provider_row():
+                rows = self.level()
+                self.shot('copy-provider-level.png')
+                judge('the Email Provider level', rows)
+
+            if action and stopped:
+                page.goto(f'{self.base}/odoo/action-{action}/{stopped[0]["id"]}',
+                          wait_until='domcontentloaded')
+                rows = self.level()
+                self.shot('copy-mailbox.png')
+                judge('a stopped mailbox page', rows)
+                page.click('.o_form_view .o_mailpro_row[data-key="sync"]')
+                page.wait_for_selector('.o_form_view .o_mailpro_row[data-key="sync_switch"]',
+                                       timeout=30000)
+                page.wait_for_timeout(800)
+                rows = [r for r in page.query_selector_all('.o_form_view .o_mailpro_row')
+                        if r.is_visible()]
+                self.shot('copy-mailbox-sync.png')
+                read = [self.read_row(r) for r in rows]
+                bad = [r['key'] for r in read if r['count'] or r['key'] in self.COPY_REFUSED]
+                if bad:
+                    self.fail(f'the Sync level of a stopped mailbox on a copy shows {bad}')
+                self.error_free('the Sync level on a copy')
+            else:
+                self.fail('the seed has no stopped mailbox to open on a copy')
+        finally:
+            self.call('ir.config_parameter', 'set_param', 'database.is_neutralized', False)
+            page.set_viewport_size(was)
 
     def inbox_no_mailbox(self):
         """A database with no mailbox yet opens the Inbox on the way back to
@@ -1156,6 +1228,39 @@ class Checks:
             self.page.wait_for_timeout(2000)
             self.error_free(name)
             self.shot(f'view-{slug(name)}.png')
+        self.issues_list()
+
+    def issues_list(self):
+        """Issues (C5): the columns a person fixes from, and the list opens
+        on what is open. Rows are the suite's (tests/test_issues.py): the
+        ledger takes no create over RPC, so the columns are read off the
+        list view the screen draws, and the screen is looked at."""
+        page = self.page
+        action = dict(module_menu_actions(self.call)).get('Issues')
+        if not action:
+            self.fail('there is no Issues menu')
+            return
+        arch = self.call('pan.mail.error', 'get_views', [[False, 'list']])['views']['list']['arch']
+        root = ET.fromstring(arch)
+        shown = [f.get('string') or f.get('name') for f in root.iter('field')
+                 if f.get('column_invisible') not in ('1', 'True')
+                 and f.get('optional') != 'hide']
+        wanted = ['Severity', 'Mailbox', 'Problem', 'How to Fix', 'When', 'Run']
+        if shown != wanted:
+            self.fail(f'the Issues list has the columns {shown}, expected {wanted}')
+        was = dict(page.viewport_size)
+        try:
+            page.set_viewport_size({'width': 1440, 'height': 900})
+            page.goto(f'{self.base}/odoo/action-{action}', wait_until='domcontentloaded')
+            page.wait_for_selector('.o_searchview', timeout=30000)
+            page.wait_for_timeout(1200)
+            self.shot('issues-list.png')
+            facets = ' '.join(page.inner_text('.o_searchview').split())
+            if 'Open' not in facets:
+                self.fail(f'the Issues list does not open on Open: {facets!r}')
+            self.error_free('the Issues list')
+        finally:
+            page.set_viewport_size(was)
 
     # -- The Inbox ------------------------------------------------------------
 
@@ -3846,9 +3951,9 @@ class Checks:
         return True
 
     def provider_level_own_app(self):
-        """The seed's own Azure app (#369), working: Signed In As states who,
-        and a row named after the level it opens, Your Azure App, shows its
-        client id and no red, because a working own app is not a fault. That
+        """The seed's own Azure app (#369), working: a row named after the
+        level it opens, Your Azure App, shows the end of its client id and
+        no red, because a working own app is not a fault. That
         level shows the Azure values with Sign In as a row, and the move to
         Mail Pro's app as an ordinary action row. A sign-in that ran out is
         red: the level leads with Sign-In Expired and Sign In under it, and
@@ -3859,21 +3964,19 @@ class Checks:
         level = self.level()
         rows = {r['key']: r for r in map(self.read_row, level)}
         self.shot('provider-level-own-app.png')
-        who = rows.get('signed_in', {})
-        if who.get('count') or who.get('line'):
-            self.fail(f'Signed In As on an own app reads {who}; the count belongs '
-                      'on the row of the level that explains it')
-        app = rows.get('azure_app', {})
+        app = rows.get('app', {})
         if (app.get('label'), app.get('line'), app.get('chevron')) != (
                 'Your Azure App', '', True) or app.get('count'):
             self.fail(f'a working own app reads {app}; a plain "Your Azure App" row, no red')
+        if not app.get('value', '').startswith('Client ID \u2026'):
+            self.fail(f'Your Azure App reads {app.get("value")!r}, not its client id\'s end')
         text = page.inner_text('.o_form_view')
         for gone in ('Application (client) ID', 'Directory (tenant) ID', 'Pantalytics app',
                      'deprecated', 'Sign in through', 'Client Secret'):
             if gone in text:
                 self.fail(f'the Email Provider level shows "{gone}"')
         self.level_bare('the own-app level')
-        self.click_row(next(r for r in level if r.get_attribute('data-key') == 'azure_app'))
+        self.click_row(next(r for r in level if r.get_attribute('data-key') == 'app'))
         try:
             page.wait_for_selector('.o_form_view .o_mailpro_azure', timeout=30000)
         except Exception:
@@ -4030,9 +4133,13 @@ class Checks:
             labels = [r['label'] for r in choice]
             if labels != ['Microsoft 365', 'Google Workspace', 'Other (IMAP/SMTP)']:
                 self.fail(f'the choice reads {labels}')
-            for row, read in zip(level, choice):
-                if not row.query_selector('.o_mailpro_row_tile') or not read['chevron']:
+            for row, read, glyph in zip(level, choice, ('microsoft', 'google', 'envelope')):
+                tile = row.query_selector('.o_mailpro_row_tile')
+                if not tile or not read['chevron']:
                     self.fail(f'{read["label"]} has no tile or no chevron')
+                elif tile.get_attribute('data-glyph') != glyph \
+                        or not tile.query_selector('svg') or tile.query_selector('img'):
+                    self.fail(f'{read["label"]} is not drawn with the {glyph} logo inline')
             self.level_bare('the choice level')
             self.rows_only_report(level, 'the choice level')
 
@@ -4069,13 +4176,16 @@ class Checks:
             if title != 'Google Workspace':
                 self.fail(f'the Google level is titled "{title}"')
             text = page.inner_text('.o_form_view')
-            for wanted in ('Client ID', 'Client Secret', 'Create in Google Cloud'):
+            for wanted in ('Client ID', 'Client Secret'):
                 if wanted not in text:
                     self.fail(f'the Google level does not show "{wanted}"')
-            cloud = page.query_selector('.o_form_view a:has-text("Create in Google Cloud")')
-            if not cloud or cloud.get_attribute('target') != '_blank' \
-                    or not cloud.query_selector('.fa-external-link'):
-                self.fail('"Create in Google Cloud" is not an external link with its icon')
+            if 'Create in Google Cloud' in text:
+                self.fail('the Google level still shows "Create in Google Cloud"')
+            guide = page.query_selector(
+                '.o_form_view a.o_mailpro_help[aria-label="How to create a Google app"]')
+            if not guide or guide.get_attribute('target') != '_blank' \
+                    or 'knowledge/article/116' not in (guide.get_attribute('href') or ''):
+                self.fail('Client ID has no (?) opening the guide in a new tab')
             if self.sheet_buttons():
                 self.fail(f'the Google level has a button {self.sheet_buttons()}; '
                           'Sign In is a row')
@@ -4116,33 +4226,25 @@ class Checks:
             self.call('pan.mail.license', 'write', link, {'key_encrypted': 'ui-check'})
 
     def provider_level_signed_in(self):
-        """Signed in: the provider's name as the title, then Signed In As,
-        My Mailbox and Internal Domains; the Notification Mailbox naming the
-        ticked mailbox, or, with none ticked, a footer naming who sends for
-        now (#509); Disconnect in red, alone,
-        behind a confirm. After it the level is the choice again."""
+        """Signed in: the provider's name as the title, then what is the
+        company's: Provider (it opens the reader's own Signed In As),
+        Internal Domains, and on Mail Pro's own Microsoft app no app row.
+        Who is signed in and their own mailbox are My Preferences', the
+        notification mailbox the mailbox's own switch. Disconnect in red,
+        alone, behind a confirm that says it is everybody's sign-in."""
         page = self.page
         rows = self.call('pan.mail.provider', 'search_read', [], fields=self.PROVIDER_FIELDS)
         link = self.call('pan.mail.license', 'search', [])
         self.call('pan.mail.license', 'write', link, {'key_encrypted': 'ui-check'})
-        mine = self.call('pan.mail.account', 'search_read',
-                         [('provider', '=', 'outlook'), ('user_id.login', '=', 'admin')],
-                         fields=['email', 'refresh_token_encrypted', 'access_token_encrypted',
-                                 'token_expiry'],
-                         context={'active_test': False})
-        mailboxes = self.call('pan.mail.mailbox', 'search_read', [],
-                              fields=['email', 'is_notification_mailbox', 'provider_type'])
-        carrier = next((m for m in mailboxes if m['is_notification_mailbox']), None)
-        shared = next((m for m in mailboxes if m['provider_type'] == 'shared'
-                       and not m['is_notification_mailbox']), None)
+        accounts = self.call('pan.mail.account', 'search_read', [('provider', '=', 'outlook')],
+                             fields=['refresh_token_encrypted', 'access_token_encrypted',
+                                     'token_expiry'],
+                             context={'active_test': False})
         self.call('pan.mail.provider', 'unlink', [r['id'] for r in rows])
         self.call('pan.mail.provider', 'create', {
             'provider': 'outlook', 'registration': 'pantalytics',
             'pantalytics_client_id': 'ui-check'})
         try:
-            if not mine or not carrier or not shared:
-                self.fail('the seed lacks an admin sign-in, a notification or a shared mailbox')
-                return
             card = {r['key']: r for r in self.card()}
             if card['provider']['value'] != 'Microsoft 365' or card['provider']['count']:
                 self.fail(f'signed in, the provider row reads {card["provider"]}')
@@ -4155,41 +4257,40 @@ class Checks:
             groups = page.query_selector_all('.o_form_view .o_mailpro_rows_group')
             keys = [[r.get_attribute('data-key') for r in g.query_selector_all('.o_mailpro_row')]
                     for g in groups]
-            if keys != [['signed_in', 'my_mailbox', 'domains'], ['notification'], ['disconnect']]:
+            if keys != [['provider_name', 'domains'], ['disconnect']]:
                 self.fail(f'the signed-in level groups its rows as {keys}')
                 return
             read = {r['key']: r for r in map(self.read_row, level)}
-            if read['signed_in']['value'] != mine[0]['email'] or read['signed_in']['chevron']:
-                self.fail(f'Signed In As reads {read["signed_in"]}')
-            links = [key for key, row in read.items() if row['link']]
-            if len(links) > 1:
-                self.fail(f'the level says Set Up on more than one row: {links}')
-            # The seed's notification mailbox is personal and ticked: its
-            # address, no Set Up and no footer (the footer is for the
-            # fallback only).
-            if (read['notification']['value'], read['notification']['link']) != (
-                    carrier['email'], False):
-                self.fail(f'with a ticked personal notification mailbox the row reads '
-                          f'{read["notification"]}')
+            if read['provider_name']['value'] != 'Microsoft 365' \
+                    or not read['provider_name']['chevron']:
+                self.fail(f'the Provider row reads {read["provider_name"]}')
+            text = page.inner_text('.o_form_view')
+            for gone in ('Signed In As', 'My Mailbox', 'Notification Mailbox'):
+                if gone in text:
+                    self.fail(f'the Email Provider level still shows "{gone}"')
             if page.query_selector('.o_form_view .o_mailpro_rows_footer'):
-                self.fail('the footer shows while a mailbox is ticked')
+                self.fail('the Email Provider level still carries a footer')
             disconnect = level[-1]
             if 'text-danger' not in (disconnect.get_attribute('class') or ''):
                 self.fail('Disconnect is not red')
             self.level_bare('the signed-in level')
-            if '—' in page.inner_text('.o_form_view'):
+            if '\u2014' in text:
                 self.fail('the level carries an em dash')
 
-            # A shared mailbox ticked: its address, no footer.
-            self.call('pan.mail.mailbox', 'write', [shared['id']], {'is_notification_mailbox': True})
-            self.open_provider_row()
-            read = {r['key']: r for r in map(self.read_row, self.level())}
-            if read['notification']['value'] != shared['email']:
-                self.fail(f'a shared notification mailbox reads {read["notification"]}')
-            if page.query_selector('.o_form_view .o_mailpro_rows_footer'):
-                self.fail('the footer stays once a shared mailbox carries the notifications')
-
-            self.call('pan.mail.mailbox', 'write', [carrier['id']], {'is_notification_mailbox': True})
+            # Provider opens the reader's own sign-in, one level down.
+            self.click_row(level[0])
+            page.wait_for_timeout(1500)
+            # Over the level, in a dialog: the rows after the level's own.
+            keys = [r.get_attribute('data-key') for r in
+                    page.query_selector_all('.modal .o_mailpro_rows .o_mailpro_row')
+                    if r.is_visible()]
+            # Signed In is a fact, hidden while the account has no date (the
+            # seeded sign-ins were made, not signed in).
+            if [k for k in keys if k != 'connected_date'] != ['address', 'provider', 'disconnect']:
+                self.fail(f'Provider does not open the reader\'s Signed In As: {keys}')
+            self.shot('provider-level-my-sign-in.png')
+            page.keyboard.press('Escape')
+            page.wait_for_timeout(600)
 
             # Disconnect, behind a confirm that names the consequence.
             self.open_provider_row()
@@ -4200,27 +4301,25 @@ class Checks:
                 self.fail('Disconnect runs without asking first')
                 return
             sentence = ' '.join(page.inner_text('.modal .modal-body').split())
-            if sentence != ('Mailboxes that send or sync with your sign-in stop '
-                            'until someone signs in again.'):
+            if sentence != ('Every sign-in with Microsoft 365 is removed, for everybody. '
+                            'Mail stops until someone signs in again.'):
                 self.fail(f'the Disconnect confirm reads "{sentence}"')
             self.shot('provider-disconnect-confirm.png')
             if not page.query_selector('.modal .modal-footer button.btn-danger'):
                 self.fail('the Disconnect confirm is not a red button')
             page.click('.modal .modal-footer button.btn-danger')
             page.wait_for_timeout(2500)
-            self.open_provider_row()
-            after = [r.get_attribute('data-key') for r in self.level()]
-            title = ' '.join(page.inner_text('.o_form_view .oe_title').split())
-            if (title, after) != ('Microsoft 365', ['sign_in']):
-                self.fail(f'after Disconnect the level is "{title}" {after}, not Sign In Again')
+            left = self.call('pan.mail.account', 'search_count',
+                             [('provider', '=', 'outlook'),
+                              ('refresh_token_encrypted', '!=', False)],
+                             context={'active_test': False})
+            if left:
+                self.fail(f'after Disconnect {left} Microsoft sign-in(s) are still there')
         finally:
-            for account in mine:
+            for account in accounts:
                 self.call('pan.mail.account', 'write', [account['id']], {
                     name: account[name] for name in
                     ('refresh_token_encrypted', 'access_token_encrypted', 'token_expiry')})
-            if carrier:
-                self.call('pan.mail.mailbox', 'write', [carrier['id']],
-                          {'is_notification_mailbox': True})
             self.call('pan.mail.provider', 'unlink', self.call('pan.mail.provider', 'search', []))
             for old in rows:
                 self.call('pan.mail.provider', 'create',
@@ -4269,135 +4368,6 @@ class Checks:
         if not page.query_selector(f'{owner} input'):
             self.fail('the shared mailbox does not let its owner be picked')
         self.shot('mailbox-notification-sync.png')
-
-    def notification_picker(self):
-        """The Notification Mailbox row opens a level of that name: the
-        mailboxes as rows, a check on the one that sends, New Mailbox last
-        in the link colour. A click on another mailbox makes it the one in
-        a single write and comes back; the row then names it. Switched back
-        after, so the seed is as it was."""
-        page = self.page
-        carrier = self.call('pan.mail.mailbox', 'search_read',
-                            [('is_notification_mailbox', '=', True)], fields=['email'])
-        if not carrier:
-            self.fail('the seed has no notification mailbox for the picker')
-            return
-        carrier = carrier[0]
-
-        def picker():
-            if not self.open_provider_row():
-                return None
-            row = next((r for r in self.level()
-                        if r.get_attribute('data-key') == 'notification'), None)
-            if not row:
-                self.fail('the Email Provider level has no Notification Mailbox row')
-                return None
-            self.click_row(row)
-            try:
-                page.wait_for_selector('.o_form_view .o_mailpro_row[data-key^="notify:"]',
-                                       timeout=30000)
-            except Exception:
-                self.fail('Notification Mailbox does not open a picker: '
-                          + (self.dialog_in_the_way() or page.url))
-                return None
-            page.wait_for_timeout(800)
-            return [r for r in page.query_selector_all('.o_form_view .o_mailpro_row')
-                    if r.is_visible()]
-
-        def choose(rows, mailbox):
-            target = next((r for r in rows if r.get_attribute('data-key')
-                           == f'notify:{mailbox["id"]}'), None)
-            if not target:
-                self.fail(f'the picker has no row for {mailbox["email"]}')
-                return False
-            self.click_row(target)
-            try:
-                page.wait_for_selector('.o_form_view .o_mailpro_row[data-key="notification"]',
-                                       timeout=30000)
-            except Exception:
-                self.fail(f'choosing {mailbox["email"]} does not come back to the Email '
-                          'Provider level: ' + (self.dialog_in_the_way() or page.url))
-                return False
-            page.wait_for_timeout(1000)
-            now = self.call('pan.mail.mailbox', 'search_read',
-                            [('is_notification_mailbox', '=', True)], fields=['email'])
-            if [m['email'] for m in now] != [mailbox['email']]:
-                self.fail(f'after choosing {mailbox["email"]} the notification mailboxes '
-                          f'are {[m["email"] for m in now]}')
-            row = page.query_selector('.o_form_view .o_mailpro_row[data-key="notification"]')
-            if mailbox['email'] not in ' '.join(row.inner_text().split()):
-                self.fail(f'back on the level the Notification Mailbox row reads '
-                          f'"{" ".join(row.inner_text().split())}", not {mailbox["email"]}')
-            return True
-
-        rows = picker()
-        if rows is None:
-            return
-        self.shot('notification-picker.png')
-        title = ' '.join(page.inner_text('.o_breadcrumb .active').split()) \
-            if page.query_selector('.o_breadcrumb .active') else ''
-        if title != 'Notification Mailbox':
-            self.fail(f'the row says Notification Mailbox and its level is "{title}"')
-        checked = [r.get_attribute('data-key') for r in rows
-                   if r.query_selector('.o_mailpro_row_check')]
-        if checked != [f'notify:{carrier["id"]}']:
-            self.fail(f'the picker ticks {checked}, not the notification mailbox')
-        last = rows[-1]
-        if last.get_attribute('data-key') != 'new_mailbox' or \
-                'o_mailpro_row_action' not in (last.get_attribute('class') or ''):
-            self.fail('New Mailbox is not the last row of the picker, in the link colour')
-        self.rows_only_report(rows, 'the Notification Mailbox picker')
-        healthy = [r for r in rows if (r.get_attribute('data-key') or '').startswith('notify:')
-                   and not r.query_selector('.o_mailpro_row_check')
-                   and not r.query_selector('.o_mailpro_row_count')]
-        if not healthy:
-            self.fail('the picker has no other mailbox that could take over')
-            return
-        other_id = int(healthy[0].get_attribute('data-key').split(':')[1])
-        other = self.call('pan.mail.mailbox', 'read', [other_id], ['email'])[0]
-        try:
-            if not choose(rows, other):
-                return
-            self.shot('notification-picker-switched.png')
-            rows = picker()
-            if rows is not None:
-                choose(rows, carrier)
-            self.shot('notification-picker-back.png')
-            # Alone on the stack (a reload, a link): no level to go back
-            # to, and a choice opens the Email Provider level in its place
-            # rather than throwing ControllerNotFoundError.
-            provider = self.call('pan.mail.provider', 'search', [('provider', '!=', False)],
-                                 limit=1)
-            action = self.call('pan.mail.provider', 'action_open_row', provider, 'notification')
-            page.evaluate(
-                "(action) => odoo.__WOWL_DEBUG__.root.env.services.action.doAction("
-                "action, {clearBreadcrumbs: true})", action)
-            try:
-                page.wait_for_selector('.o_form_view .o_mailpro_row[data-key^="notify:"]',
-                                       timeout=30000)
-            except Exception:
-                self.fail('the Notification Mailbox level does not open on its own: '
-                          + (self.dialog_in_the_way() or page.url))
-                return
-            page.wait_for_timeout(800)
-            alone = [r for r in page.query_selector_all('.o_form_view .o_mailpro_row')
-                     if r.is_visible()]
-            if len(page.query_selector_all('.o_breadcrumb .breadcrumb-item')) > 1:
-                self.fail('the picker opened alone still has a crumb to go back to')
-            choose(alone, other)
-            self.error_free('the Notification Mailbox picker opened on its own')
-        finally:
-            self.call('pan.mail.mailbox', 'write', [carrier['id']],
-                      {'is_notification_mailbox': True})
-        self.error_free('the Notification Mailbox picker')
-        # The stored host reads back in Unicode, and a label that decodes to
-        # nothing a host could be stays as stored.
-        decoded = page.evaluate(
-            "() => { const m = odoo.loader.modules.get('@pan_mail_pro/js/host_field');"
-            " return ['xn--bcher-kva.de', 'xn--.de', 'xn--abc.de', 'company.test']"
-            ".map((h) => m.unicodeHost(h)); }")
-        if decoded != ['bücher.de', 'xn--.de', 'xn--abc.de', 'company.test']:
-            self.fail(f'unicodeHost reads {decoded}')
 
     def breadcrumb_back_to_mail_pro(self):
         """A level opened from the Mail Pro card says Settings in its
@@ -4459,7 +4429,8 @@ class Checks:
                 self.fail(f'the Email Provider level draws fact rows with no value: {found}')
 
     def domain_suggestion(self):
-        """The domains row reports; the Internal domains list it opens offers
+        """The domains row (on the Email Provider level) reports; the
+        Internal domains list it opens offers
         what can be read off the database, one button beside New, only while
         the list is empty, and never the Odoo host (#382)."""
         page = self.page
@@ -4469,14 +4440,16 @@ class Checks:
                   {'email': 'info@ui-check-db.odoo.com'})
         self.call('pan.mail.domain', 'unlink', self.call('pan.mail.domain', 'search', []))
         try:
-            rows = self.open_card()
+            # The row is the Email Provider level's since the card has three.
+            self.open_provider_row()
+            rows = self.level()
             self.rows_only_report(rows, 'with no internal domains')
             domains = next((r for r in rows if r.get_attribute('data-key') == 'domains'), None)
             if not domains:
-                self.fail('with no internal domains the card hides the domains row')
+                self.fail('with no internal domains the Email Provider level hides the domains row')
                 return
             if 'example.com' in domains.inner_text():
-                self.fail('the domains row still names a domain to add on the overview')
+                self.fail('the domains row still names a domain to add on the level')
             self.click_row(domains)
             page.wait_for_selector('.o_list_view', timeout=30000)
             page.wait_for_timeout(1200)
@@ -5422,8 +5395,13 @@ class Checks:
                 page.screenshot(path=os.path.join(self.out, 'preferences-mail-pro.png'))
 
             text = page.inner_text('.modal .o_form_view')
-            # Two rows (A4), each a level of its own.
-            for row in ('Signed In As', 'Sync Level'):
+            # Four rows (B1): Signed In As and Sync open a level, My Mailbox
+            # and Last Run are facts.
+            keys = [r.get_attribute('data-key') for r in page.query_selector_all(
+                '.modal .o_field_widget[name="x_pan_mail_rows"] .o_mailpro_row')]
+            if keys != ['signed_in', 'my_mailbox', 'sync_level', 'last_run']:
+                self.fail(f'My Preferences shows the rows {keys}')
+            for row in ('Signed In As', 'My Mailbox', 'Sync', 'Last Run'):
                 if row not in text:
                     self.fail(f'My Preferences has no "{row}" row')
             # Signed in as: the address, where "connected" used to be a tick.
@@ -5432,9 +5410,9 @@ class Checks:
             if page.query_selector('.modal .o_form_view .o_mailpro_sync_level'):
                 self.fail('My Preferences draws the slider inline; it is a level of its own')
 
-            # Signed In As opens its level: the address, the Default Mailbox
-            # in its row, and Disconnect a red row alone at the end. No
-            # button in a header.
+            # Signed In As opens its level (B3): the account, its provider,
+            # when it signed in, and Disconnect a red row alone at the end.
+            # No button in a header, no Default Mailbox.
             page.click('.modal .o_mailpro_row[data-key="signed_in"]')
             try:
                 page.wait_for_selector(
@@ -5454,9 +5432,15 @@ class Checks:
                     self.fail('Disconnect is not alone in the last card of Signed In As')
                 elif 'o_mailpro_row_destructive' not in (last[0].get_attribute('class') or ''):
                     self.fail('Disconnect is not a red row')
-                if not level.query_selector('.o_mailpro_row[data-key="default_mailbox"] '
-                                            '.o_field_widget[name="x_default_mailbox_id"]'):
-                    self.fail('Signed In As does not draw the Default Mailbox in its row')
+                facts = [r.get_attribute('data-key') for r in
+                         groups[0].query_selector_all('.o_mailpro_row')] if groups else []
+                if [k for k in facts if k != 'connected_date'] != ['address', 'provider']:
+                    self.fail(f'Signed In As shows {facts}, not Account, Provider, Signed In')
+                level_text = level.inner_text()
+                if 'Microsoft 365' not in level_text or login not in level_text:
+                    self.fail(f'Signed In As reads {level_text!r}')
+                if level.query_selector('.o_mailpro_row[data-key="default_mailbox"]'):
+                    self.fail('Signed In As still draws the Default Mailbox')
                 if page.query_selector('.modal .o_form_view button[name="action_disconnect_mailbox"]'):
                     self.fail('Signed In As still carries a Disconnect button')
                 closers = [b for b in page.query_selector_all('.modal .btn-close') if b.is_visible()]
@@ -5488,9 +5472,58 @@ class Checks:
                               fields=['sync_level'])[0]['sync_level']
             if level != 'everyone':
                 self.fail(f'My Preferences saved, the mailbox still reads {level}')
+            self.preferences_stopped(page, uid, mailbox)
         finally:
             page.context.close()
         self.preferences_dark(login)
+
+    def preferences_stopped(self, page, uid, mailbox):
+        """The user's own sync stopped on an expired sign-in (B1b): the
+        reason in red on top, Sign In Again under it in the link colour.
+        Put back after."""
+        token_fields = ['refresh_token_encrypted', 'access_token_encrypted']
+        accounts = self.call('pan.mail.account', 'search_read', [('user_id', '=', uid)],
+                             fields=token_fields, context={'active_test': False})
+        before = self.call('pan.mail.mailbox', 'read', [mailbox],
+                           fields=['sync_enabled', 'state', 'sync_failure_count',
+                                   'error_message'])[0]
+        self.call('pan.mail.mailbox', 'write', [mailbox], {
+            'sync_enabled': False, 'state': 'error', 'sync_failure_count': 5,
+            'error_message': 'invalid_grant: the refresh token expired'})
+        self.call('pan.mail.account', 'write', [a['id'] for a in accounts],
+                  {name: False for name in token_fields})
+        try:
+            page.reload(wait_until='domcontentloaded')
+            page.wait_for_selector('.o_main_navbar', timeout=60000)
+            page.click('.o_main_navbar .o_user_menu')
+            page.click('.o-dropdown--menu .dropdown-item:has-text("Preferences")')
+            page.wait_for_selector('.modal .o_form_view', timeout=30000)
+            page.click('.modal .o_notebook .nav-link:has-text("Mail Pro")')
+            page.wait_for_timeout(800)
+            if self.out:
+                page.screenshot(path=os.path.join(self.out, 'preferences-stopped.png'))
+            rows = [self.read_row(r) for r in page.query_selector_all(
+                '.modal .o_field_widget[name="x_pan_mail_rows"] .o_mailpro_row')]
+            keys = [r['key'] for r in rows]
+            if keys[:2] != ['reason', 'sign_in']:
+                self.fail(f'a stopped sync on My Preferences reads {keys}, not the reason '
+                          'and Sign In Again')
+                return
+            reason = page.query_selector('.modal .o_mailpro_row[data-key="reason"]')
+            if 'o_mailpro_row_danger' not in (reason.get_attribute('class') or ''):
+                self.fail('the reason of a stopped sync is not red')
+            if rows[1]['label'] != 'Sign In Again':
+                self.fail(f'the fix under a stopped sync reads {rows[1]["label"]!r}')
+            closers = [b for b in page.query_selector_all('.modal .btn-close') if b.is_visible()]
+            if closers:
+                closers[-1].click()
+        finally:
+            for account in accounts:
+                self.call('pan.mail.account', 'write', [account['id']],
+                          {name: account[name] for name in token_fields})
+            self.call('pan.mail.mailbox', 'write', [mailbox], {
+                name: before[name] for name in
+                ('sync_enabled', 'state', 'sync_failure_count', 'error_message')})
 
     def preferences_dark(self, login):
         """The slider in dark mode: every line of it, each row's detail
@@ -6016,6 +6049,7 @@ def main():
         checks.settings_mail_limit()
         checks.account_page_past_due()
         checks.copy_marker()
+        checks.copy_screens()
         checks.inbox_tour()
         checks.inbox_not_connected()
         checks.inbox_gate_on_copy()
@@ -6033,7 +6067,6 @@ def main():
         checks.provider_level_choice()
         checks.provider_level_signed_in()
         checks.notification_mailbox_forms()
-        checks.notification_picker()
         checks.breadcrumb_back_to_mail_pro()
         checks.no_empty_fact_rows()
         checks.domain_suggestion()

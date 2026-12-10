@@ -59,8 +59,8 @@ billed, and its mails never count toward the month.
 
 On a copy, Mail Pro sends nothing through Microsoft, Google or your mail
 server and reads no mailbox. Outgoing mail goes to the copy's own Odoo mail
-server, so you can look at it there. Settings and the Inbox both say "This is
-a copy. Mail is shown, not sent."
+server, so you can look at it there. Settings, the mailbox pages and the
+Inbox say "This is a copy. Mail goes to the test inbox, not to anyone."
 
 A copy restored with production's connection usually has a database id of
 its own. The **Pantalytics Account** row then shows a red **1**; click it

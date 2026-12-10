@@ -133,7 +133,8 @@ dev-instance heeft een publieke https-URL met dezelfde vorm als productie, wat
 
 - [ ] Instellingen → Mail Pro → rij **Email Provider**: Microsoft 365 logt
       meteen in; Google Workspace vraagt eerst Client ID / Client Secret, met
-      de rijen **Create in Google Cloud** en **Sign In with Google**. Een
+      een (?) naast Client ID naar de handleiding en de rij **Sign In with
+      Google**. Een
       ontbrekende waarde wordt bij Sign In genoemd
 - [ ] De **Redirect URI** op dat niveau letterlijk kopiëren naar
       Azure / Google Cloud Console. Een afwijkende URI faalt pas op het

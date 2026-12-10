@@ -556,14 +556,14 @@ class TestOneStatus(TransactionCase):
         self.assertEqual(self.step_2(), ('not_connected', 'not_connected'),
                          'Sign in with Microsoft again, and step 2 amber')
 
-    def test_a_colleague_s_sign_in_has_no_button_and_stays_connected(self):
+    def test_a_colleague_s_sign_in_stays_connected(self):
         self.sign_in(self.colleague)
         row = self.row.with_user(self.admin)
         self.assertFalse(row.my_account_connected, 'nothing of theirs to disconnect')
         self.assertEqual(self.step_2(), ('connected', 'connected'))
         groups = self.row.with_user(self.admin).sudo()._signed_in_groups()
-        self.assertNotIn('disconnect', [r['key'] for g in groups for r in g['rows']],
-                         'no Disconnect for a sign-in that is not mine')
+        self.assertEqual([r['key'] for r in groups[-1]['rows']], ['disconnect'],
+                         'Disconnect on the level is the company\'s, for every sign-in')
 
     def test_there_is_no_new_provider_button(self):
         """One row, made by step 2: New on the form or the list could only

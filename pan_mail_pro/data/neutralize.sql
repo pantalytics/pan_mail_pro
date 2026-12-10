@@ -23,14 +23,15 @@ DECLARE
 BEGIN
     FOR target IN
         SELECT * FROM (VALUES
-            -- No mailbox may send or sync.
-            ('pan_mail_mailbox', 'active', 'false'),
-            ('pan_mail_mailbox', 'state', '''draft'''),
+            -- Mailboxes and accounts stay as production has them, active:
+            -- a copy shows what production configured (docs/plans/
+            -- staging.md). What keeps them from sending or syncing is the
+            -- copy check in the code and the credentials dropped below.
+            --
             -- Drop the credentials themselves, for the same reason base drops
             -- `smtp_pass`: a neutralized database gets copied around, and a
             -- dump carrying a live refresh token can send mail from anywhere
             -- it lands.
-            ('pan_mail_account', 'active', 'false'),
             ('pan_mail_account', 'connected', 'false'),
             ('pan_mail_account', 'access_token_encrypted', 'NULL'),
             ('pan_mail_account', 'refresh_token_encrypted', 'NULL'),

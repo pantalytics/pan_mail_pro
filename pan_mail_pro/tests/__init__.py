@@ -65,9 +65,11 @@ from . import test_recipient_split
 from . import test_conversation_api
 from . import test_improve
 from . import test_errors
+from . import test_issues
 from . import test_oauth_routes
 from . import test_mailbox_actions
 from . import test_user_sync_level
+from . import test_my_preferences
 from . import test_live_mailbox
 from . import test_remote_images
 from . import test_live_verify
@@ -94,3 +96,4 @@ from . import test_setup_rows
 from . import test_mailbox_page
 from . import test_notification_hold
 from . import test_address_forms
+from . import test_copy_screens

@@ -59,6 +59,7 @@ from odoo.exceptions import UserError, ValidationError
 from odoo.http import request
 
 from . import encryption_utils
+from .neutralization import database_is_copy
 from .mail_provider_client import (
     DEFAULT_PROVIDER,
     OAUTH_CALLBACK_PATHS,
@@ -275,6 +276,15 @@ class PanMailProvider(models.Model):
     # notification mailbox, and Disconnect.
     level_title = fields.Char(compute='_compute_level')
     level_rows = fields.Text(compute='_compute_level')
+    # A copy (docs/plans/staging.md): the level shows who production signed
+    # in as, under one line saying so, with nothing red and no sign-in.
+    is_copy = fields.Boolean(compute='_compute_is_copy')
+
+    @api.depends('provider')
+    def _compute_is_copy(self):
+        is_copy = database_is_copy(self.env)
+        for record in self:
+            record.is_copy = is_copy
     # The Notification Mailbox level: every mailbox as a row, a check on the
     # one that sends, a red count on one that could not; a click moves it.
     notification_rows = fields.Text(compute='_compute_notification_rows')
@@ -670,9 +680,15 @@ class PanMailProvider(models.Model):
                  'registration', 'pantalytics_client_id')
     @api.depends_context('uid')
     def _compute_level(self):
+        on_copy = database_is_copy(self.env)
         for record in self:
             record.invalidate_recordset(['status', 'connected', 'credentials_set'])
-            if record.status == 'connected':
+            if on_copy and (record.status == 'connected' or record._in_use()):
+                # A copy dropped every credential on purpose: production's
+                # sign-ins, read and not red, and nothing to sign in with.
+                record.level_title = record.level_label()
+                groups = record._signed_in_groups(on_copy=True)
+            elif record.status == 'connected':
                 record.level_title = record.level_label()
                 groups = record._signed_in_groups()
             elif record._in_use():
@@ -691,6 +707,7 @@ class PanMailProvider(models.Model):
     @api.depends_context('uid')
     def _compute_notification_rows(self):
         Mailbox = self.env['pan.mail.mailbox'].sudo()
+        on_copy = database_is_copy(self.env)
         for record in self:
             rows = []
             for mailbox in Mailbox.search([('email', '!=', False)]):
@@ -698,7 +715,7 @@ class PanMailProvider(models.Model):
                        'chevron': False, 'pick': True}
                 if mailbox.is_notification_mailbox:
                     row['check'] = True
-                if notification_problem(mailbox) is not None:
+                if not on_copy and notification_problem(mailbox) is not None:
                     row['count'] = 1
                 rows.append(row)
             groups = [{'rows': rows}] if rows else []
@@ -759,75 +776,64 @@ class PanMailProvider(models.Model):
 
     def _choice_rows(self):
         """Nothing signed in: where the company's mail lives."""
-        microsoft = {'key': 'outlook', 'label': _('Microsoft 365'),
-                     'logo': '/pan_mail_pro/static/src/img/microsoft.svg'}
+        microsoft = {'key': 'outlook', 'label': _('Microsoft 365'), 'glyph': 'microsoft'}
         if not self._pantalytics_connected():
             microsoft.update(disabled=True, reason=_('Connect Pantalytics First'))
         return [
             microsoft,
-            {'key': 'gmail', 'label': _('Google Workspace'),
-             'logo': '/pan_mail_pro/static/src/img/google.svg'},
-            {'key': 'imap', 'label': _('Other (IMAP/SMTP)'), 'icon': 'fa-envelope-o'},
+            {'key': 'gmail', 'label': _('Google Workspace'), 'glyph': 'google'},
+            {'key': 'imap', 'label': _('Other (IMAP/SMTP)'), 'glyph': 'envelope'},
         ]
 
-    def _signed_in_groups(self):
-        """Signed in: who, my mailbox and the domains; the notification
-        mailbox with where notifications go for now; Disconnect last."""
+    def _signed_in_groups(self, on_copy=False):
+        """Signed in: what is the company's and nobody's own (the Mail Pro
+        canvas, S5 and G3). The provider; the app it signs in through when
+        it is the customer's (Your Google App, Your Azure App; none for
+        Mail Pro's own Microsoft app); the internal domains; and Disconnect,
+        red and alone at the end, for every sign-in on it. Who is signed in
+        and their own mailbox are each person's, on My Preferences.
+
+        `on_copy`: what production set up, nothing red, no Set Up and no
+        Disconnect: a copy starts and drops no sign-in."""
         self.ensure_one()
-        user = self.env.user
-        accounts = self.env['pan.mail.account'].sudo().with_context(active_test=False).search(
-            [('provider', '=', self.provider), ('connected', '=', True)])
-        mine = accounts.filtered(lambda a: a.user_id == user)[:1]
         seen = bool(self.env['pan.mail.mailbox'].sudo().search_count([], limit=1))
-        who = {'key': 'signed_in', 'label': _('Signed In As'),
-               'value': (mine or accounts[:1]).email or '', 'chevron': False}
-        azure = None
-        if self.provider == 'outlook' and self.registration == 'own':
-            # The own Azure app: its values one level down, under the
-            # level's own name, and red with the reason there.
-            azure = {'key': 'azure_app', 'label': _('Your Azure App')}
-            if self.registration_reason:
-                azure['count'] = 1
-            else:
-                azure['value'] = self.client_id or ''
-        personal = user.x_pan_mail_personal_mailbox_id
-        my_mailbox = {'key': 'my_mailbox', 'label': _('My Mailbox')}
-        if personal:
-            my_mailbox['value'] = personal.email
-        else:
-            my_mailbox['todo'] = True
-        domains = domains_row(self.env, seen)
-
-        notification, broken = notification_state(self.env)
-        ticked = notification if notification.is_notification_mailbox else notification.browse()
-        notification_row = {'key': 'notification', 'label': _('Notification Mailbox')}
-        if broken:
-            notification_row['count'] = 1
-        elif ticked:
-            notification_row['value'] = ticked.email
-        elif notification and self.env['pan.mail.setup'].fallback_holds_mail():
-            # The administrator's mailbox stands in, and mail waits that it
-            # may not send: red, here and summed onto Settings' row.
-            notification_row['count'] = 1
-        else:
-            notification_row['todo'] = True
-        notifications = {'rows': [notification_row]}
-        if notification and not ticked:
-            # The one sentence the owner asked for: none is ticked, and an
-            # administrator's own mailbox sends meanwhile (#509).
-            notifications['footer'] = _('Notifications go out from %s for now.') % notification.email
-        settle_set_up(self.env, [who, my_mailbox, domains, notification_row])
-
-        groups = [{'rows': [who] + ([azure] if azure else []) + [my_mailbox, domains]},
-                  notifications]
-        if mine:
+        provider = {'key': 'provider_name', 'label': _('Provider'),
+                    'value': self.level_label()}
+        if on_copy:
+            provider['chevron'] = False
+        rows = [provider]
+        app = self._app_row(on_copy)
+        if app:
+            rows.append(app)
+        rows.append(domains_row(self.env, seen))
+        settle_set_up(self.env, rows)
+        groups = [{'rows': rows}]
+        if not on_copy:
             groups.append({'rows': [{
                 'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
                 'chevron': False,
-                'confirm': _('Mailboxes that send or sync with your sign-in stop '
-                             'until someone signs in again.'),
+                'confirm': _('Every sign-in with %s is removed, for everybody. Mail '
+                             'stops until someone signs in again.', self.level_label()),
             }]})
         return groups
+
+    def _app_row(self, on_copy=False):
+        """The customer's own app registration as a row: Google Workspace's
+        OAuth client, or an own Azure app. None on Mail Pro's own app, which
+        has nothing to configure. Red with the reason one level down."""
+        self.ensure_one()
+        if self.provider == 'gmail':
+            label = _('Your Google App')
+        elif self.provider == 'outlook' and self.registration == 'own':
+            label = _('Your Azure App')
+        else:
+            return None
+        row = {'key': 'app', 'label': label}
+        if self.registration_reason and not on_copy:
+            row['count'] = 1
+        elif self.client_id:
+            row['value'] = _('Client ID %s', '\u2026' + self.client_id[-4:])
+        return row
 
     def level_count(self):
         """The red count Settings' Email Provider row carries: the sum of
@@ -861,10 +867,13 @@ class PanMailProvider(models.Model):
                 # it, rather than a sign-in the provider would refuse.
                 return self._open_registration_level()
             return self.action_connect_myself()
-        if key in ('signed_in', 'azure_app'):
-            if self.provider == 'outlook' and self.registration == 'own':
+        if key in ('signed_in', 'azure_app', 'app'):
+            if self.provider == 'gmail' or (
+                    self.provider == 'outlook' and self.registration == 'own'):
                 return self._open_registration_level()
             return False
+        if key == 'provider_name':
+            return self._open_my_sign_in()
         if key == 'my_mailbox':
             personal = self.env.user.x_pan_mail_personal_mailbox_id
             if not personal:
@@ -882,8 +891,50 @@ class PanMailProvider(models.Model):
         if key.startswith('notify:'):
             return self._make_notification_mailbox(int(key[len('notify:'):]))
         if key == 'disconnect':
-            return self.action_disconnect_myself()
+            return self.action_disconnect_provider()
         return False
+
+    def _open_my_sign_in(self):
+        """The Provider row: the reader's own sign-in on it (Signed In As,
+        My Preferences' level), or the sign-in itself while they have none."""
+        self.ensure_one()
+        mine = self.env['pan.mail.account'].sudo().search([
+            ('user_id', '=', self.env.uid), ('provider', '=', self.provider),
+            ('connected', '=', True)], limit=1)
+        if not mine:
+            if not self.uses_oauth:
+                return self._open_imap_account(mine=True)
+            return self.action_connect_myself()
+        return self.env.user.action_pan_mail_open_signed_in()
+
+    def action_disconnect_provider(self):
+        """Disconnect, on the Email Provider level: every sign-in on this
+        provider lets go of its credentials, everybody's. The accounts stay,
+        so a person who signs in again finds their mailbox as it was."""
+        self.ensure_one()
+        if not self.env.user.has_group('base.group_system'):
+            raise UserError(_('Only an administrator can disconnect the email provider.'))
+        accounts = self.env['pan.mail.account'].sudo().with_context(active_test=False).search(
+            [('provider', '=', self.provider)])
+        accounts.write({
+            'access_token_encrypted': False,
+            'refresh_token_encrypted': False,
+            'token_expiry': False,
+            'password_encrypted': False,
+        })
+        _logger.info('[OAuth] %s disconnected every sign-in on %s (%s accounts)',
+                     self.env.user.login, self.provider, len(accounts))
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {
+                'title': _('Disconnected'),
+                'message': _('Every sign-in with %s is removed.', self.level_label()),
+                'type': 'info',
+                'sticky': False,
+                'next': {'type': 'ir.actions.client', 'tag': 'soft_reload'},
+            },
+        }
 
     def _open_notification_level(self):
         """The Notification Mailbox level: the mailboxes as rows, the one

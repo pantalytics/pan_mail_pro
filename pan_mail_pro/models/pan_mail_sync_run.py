@@ -42,6 +42,10 @@ def short_stamp(record, value):
     joined = str(locale.datetime_formats.get('short') or '{1} {0}')
     return joined.replace('{1}', day).replace('{0}', clock)
 
+# The flows of the error ledger a run that went through answers for
+# (`pan.mail.error._resolve`).
+RUN_FLOWS = ('incoming', 'access', 'oauth')
+
 # How long a run that read nothing and failed nothing is kept.
 EMPTY_RUN_RETENTION_DAYS = 1
 # How long any other run is kept: the error ledger's thirty days.
@@ -276,6 +280,12 @@ class PanMailSyncRun(models.Model):
                 vals['message'] = error_text(error)[:256] if not isinstance(error, str) \
                     else (error.splitlines()[0][:256] if error.strip() else error)
             run.write(vals)
+            if not error:
+                # A run that went through answers for its mailbox: what
+                # was open about reading it is resolved (Connector Pro's
+                # Issues). A check of access answers for access alone.
+                flows = RUN_FLOWS if run.kind == 'incoming' else ('access',)
+                self.env['pan.mail.error']._resolve(run.mailbox_id, flows)
 
     @api.autovacuum
     def _gc_runs(self):
