@@ -26,11 +26,11 @@ REAL_RECORD = PanMailError._record
 
 @api.model
 def _record_in_transaction(self, code, error=None, *, level='error', mailbox=None, account=None,
-                           detail=None):
+                           detail=None, run=None):
     if self.env.context.get('pan_mail_pro_real_ledger'):
         return REAL_RECORD(self, code, error, level=level, mailbox=mailbox,
-                           account=account, detail=detail)
-    self.sudo().create(self._values(code, error, level, mailbox, account, detail))
+                           account=account, detail=detail, run=run)
+    self.sudo().create(self._values(code, error, level, mailbox, account, detail, run))
 
 
 PanMailError._record = _record_in_transaction

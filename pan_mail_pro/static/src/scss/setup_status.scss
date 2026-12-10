@@ -166,7 +166,7 @@ $mailpro-rows-primary: if(global-variable-exists(o-brand-primary), $o-brand-prim
     background: var(--bs-body-bg);
     color: var(--bs-secondary-color);
 
-    img {
+    svg {
         width: 1.1rem;
         height: 1.1rem;
     }

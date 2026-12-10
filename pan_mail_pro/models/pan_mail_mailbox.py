@@ -381,7 +381,7 @@ class PanMailMailbox(models.Model):
             _logger.warning('[Access] Could not check %s with %s: %s',
                             self.email, account.email, exception)
             Error._record('access.check_failed', exception, level='warning',
-                          mailbox=self, account=account)
+                          mailbox=self, account=account, run=run)
             run._finish(error=exception)
             return None
         run._finish(error=answer.get('error') if answer['can_read'] == 'no'
@@ -404,10 +404,10 @@ class PanMailMailbox(models.Model):
 
         if answer['kind'] in ('none', 'resource'):
             Error._record('access.no_mailbox', mailbox=self, account=account,
-                          detail=answer.get('error'))
+                          detail=answer.get('error'), run=run)
         elif answer['can_read'] == 'no':
             Error._record('access.read_denied', mailbox=self, account=account,
-                          detail=answer.get('error'))
+                          detail=answer.get('error'), run=run)
         _logger.info('[Access] %s with %s: kind=%s read=%s send=%s',
                      self.email, account.email, answer['kind'],
                      answer['can_read'], answer['can_send'])
@@ -1963,7 +1963,8 @@ class PanMailMailbox(models.Model):
             # What the provider said, not the sentence: the sentence is in
             # the reader's language, and the row's words are read off this.
             self._record_sync_failure(error_text(error))
-            self.env['pan.mail.error']._record('incoming.mailbox_failed', error, mailbox=self)
+            self.env['pan.mail.error']._record('incoming.mailbox_failed', error, mailbox=self,
+                                               run=run)
             return {
                 'type': 'ir.actions.client',
                 'tag': 'display_notification',
@@ -1975,7 +1976,7 @@ class PanMailMailbox(models.Model):
             # The provider asked for a pause mid-batch. What landed is kept,
             # and the wait is written on the mailbox the way the cron does
             # it: a throttle is a healthy mailbox being polite, not an error.
-            processor._note_throttle(self, stall)
+            processor._note_throttle(self, stall, run)
         elif stall:
             # Not raised: a UserError rolls the whole click back, including the
             # mail that did land before the failure. The form reloads onto the

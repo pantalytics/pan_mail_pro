@@ -16,6 +16,7 @@ from .mail_provider_client import (
 from ..compat import notification_status, postprocess_sent_message
 from .ir_http import warn_if_schema_behind
 from .neutralization import COPY_FROM_HEADER, database_is_copy
+from .pan_mail_error import SEND_FLOWS
 from .providers.mime_utils import odoo_headers
 
 # Set by the composer around its send: this batch is the thing the person did.
@@ -893,6 +894,8 @@ class MailMail(models.Model):
                 # A delivered mail is the one proof of Send As on Microsoft and
                 # SMTP: the access row for this pair learns it here.
                 self.env['pan.mail.mailbox.access'].sudo().note_send(mailbox, account, True)
+                # Delivered: what was open about sending from it is resolved.
+                self.env['pan.mail.error']._resolve(mailbox, SEND_FLOWS)
         except Exception as e:  # noqa: BLE001 - the mail went out; this must not undo it
             self._after_send_failed(e, mailbox, account)
         if post_send_callback:

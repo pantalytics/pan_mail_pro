@@ -271,7 +271,7 @@ class PanMailFetcher(models.AbstractModel):
                     # Mid-batch: what landed is kept, the cursor sits on the
                     # last message that did, and the mailbox says why it
                     # stopped there this run.
-                    self._note_throttle(mailbox, stall)
+                    self._note_throttle(mailbox, stall, run)
                 elif stall:
                     # Written outside the savepoint's success path but with no
                     # exception, so the mail that did land this run is kept and
@@ -284,7 +284,7 @@ class PanMailFetcher(models.AbstractModel):
             except ThrottledError as e:
                 # The listing itself was refused, before anything landed.
                 run._finish()
-                self._note_throttle(mailbox, e)
+                self._note_throttle(mailbox, e, run)
             except Exception as e:
                 # Savepoint rolled back: the cursor is usable again, so the
                 # error write below won't hit "current transaction is aborted".
@@ -292,14 +292,14 @@ class PanMailFetcher(models.AbstractModel):
                 run._finish(error=e)
                 mailbox._record_sync_failure(error_text(e))
                 self.env['pan.mail.error']._record(
-                    'incoming.mailbox_failed', e, mailbox=mailbox)
+                    'incoming.mailbox_failed', e, mailbox=mailbox, run=run)
 
             if in_cron:
                 cron._commit_progress(processed=1, remaining=len(mailboxes) - index - 1)
 
         _logger.info("[Incoming Mail] Sync completed")
 
-    def _note_throttle(self, mailbox, error):
+    def _note_throttle(self, mailbox, error, run=None):
         """The provider asked for a pause longer than a run may sleep.
 
         Said on the mailbox, not counted as a failure: a throttled mailbox is
@@ -314,7 +314,7 @@ class PanMailFetcher(models.AbstractModel):
         if mailbox.error_message != str(error):
             mailbox.write({'error_message': str(error)})
         self.env['pan.mail.error']._record(
-            'incoming.throttled', error, level='warning', mailbox=mailbox)
+            'incoming.throttled', error, level='warning', mailbox=mailbox, run=run)
 
     def _current_run(self):
         """The sync run this pass writes its counts on, or an empty one."""

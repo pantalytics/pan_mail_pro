@@ -315,3 +315,54 @@ registry.category("fields").add("mailpro_count", {
     displayName: _t("Count"),
     supportedTypes: ["integer"],
 });
+
+/**
+ * The How to Fix cell of the Issues list (the Mail Pro canvas, C5): the fix
+ * in the link colour, and a click on it opens the fix (`action_fix`), not
+ * the issue's own line. Empty on a resolved issue.
+ */
+export class MailProFix extends Component {
+    static template = "pan_mail_pro.MailProFix";
+    static propsSchema = { ...standardFieldProps };
+
+    setup() {
+        this.props = useProps();
+        this.orm = useService("orm");
+        this.action = useService("action");
+    }
+
+    get label() {
+        const record = this.props.record;
+        if (record.data.state === "resolved") {
+            return "";
+        }
+        return record.data[this.props.name] || "";
+    }
+
+    async onClick(ev) {
+        ev.stopPropagation();
+        const record = this.props.record;
+        const action = await this.orm.call(record.resModel, "action_fix", [[record.resId]]);
+        if (!action) {
+            return;
+        }
+        if (action.type === "ir.actions.act_window" && !action.views) {
+            action.views = (action.view_mode || "list,form").split(",").map((mode) => [
+                false,
+                mode === "tree" ? "list" : mode,
+            ]);
+        }
+        if (typeof action.help === "string") {
+            action.help = markup(action.help);
+        }
+        await this.action.doAction(action, { onClose: () => record.model.load() });
+    }
+}
+
+defineProps(MailProFix);
+
+registry.category("fields").add("mailpro_fix", {
+    component: MailProFix,
+    displayName: _t("Fix"),
+    supportedTypes: ["char"],
+});
