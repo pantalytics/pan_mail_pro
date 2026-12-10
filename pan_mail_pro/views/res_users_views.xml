@@ -50,10 +50,9 @@
                             <field name="x_pan_mail_connect_blocker" nolabel="1" readonly="1"
                                    class="text-muted" invisible="not x_pan_mail_connect_blocker"/>
                             <div invisible="x_pan_mail_connect_blocker">
-                                <div class="text-muted mb-3">Sign in so Odoo can send and read mail on your behalf</div>
                                 <button type="object"
                                         name="action_connect_mailbox"
-                                        string="Connect mailbox"
+                                        string="Connect Mailbox"
                                         class="btn-primary" icon="fa-sign-in"/>
                             </div>
                         </div>
@@ -105,7 +104,7 @@
     </record>
 
     <!-- My Preferences, Mail Pro tab (A4): two rows, each opening its level
-         over the dialog. Connect mailbox only while there is nothing to show. -->
+         over the dialog. Connect Mailbox only while there is nothing to show. -->
     <record id="view_users_preferences_inherit_mail_pro" model="ir.ui.view">
         <field name="name">res.users.preferences.inherit.microsoft.oauth</field>
         <field name="model">res.users</field>
@@ -130,10 +129,9 @@
                             <field name="x_pan_mail_connect_blocker" nolabel="1" readonly="1"
                                    class="text-muted" invisible="not x_pan_mail_connect_blocker"/>
                             <div invisible="x_pan_mail_connect_blocker">
-                                <div class="text-muted mb-3">Sign in so Odoo can send and read mail on your behalf</div>
                                 <button type="object"
                                         name="action_connect_mailbox"
-                                        string="Connect mailbox"
+                                        string="Connect Mailbox"
                                         class="btn-primary" icon="fa-sign-in"/>
                             </div>
                         </div>

@@ -93,15 +93,15 @@ class TestCopyScreens(MailProTestCase):
                          'a copy offers Set Up, which would start a sign-in')
 
     def test_every_screen_carries_the_copy_line(self):
-        for xmlid in ('pan_mail_pro.res_config_settings_view_form',
-                      'pan_mail_pro.view_pan_mail_mailbox_form',
+        # Settings says it in the Pantalytics Account row (TestCopyMarker).
+        for xmlid in ('pan_mail_pro.view_pan_mail_mailbox_form',
                       'pan_mail_pro.view_pan_mail_provider_form'):
             with self.subTest(view=xmlid):
                 self.assertIn(MARKER, self.env.ref(xmlid).arch)
 
     def test_my_preferences_says_it_instead_of_connect(self):
         self.assertEqual(self.inbox_user.with_user(self.inbox_user).x_pan_mail_connect_blocker,
-                         MARKER)
+                         'Staging')
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

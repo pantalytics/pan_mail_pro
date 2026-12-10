@@ -359,9 +359,13 @@ class ResUsers(models.Model):
         # move off an own app registration is one click on Microsoft's side
         # too rather than an account picker.
         self._pan_mail_remember_back()
+        # Sign In Again after the wrong account (the Mail Pro canvas, E2):
+        # the provider's account picker, not the address signed in before.
+        prompt = self.env.context.get('pan_mail_prompt') or None
+        login_hint = None if prompt else (account.email or None)
         app_row = self.env['pan.mail.provider']._pantalytics_row(provider)
         if app_row:
-            url, _state = app_row._pantalytics_sign_in(login_hint=account.email or None)
+            url, _state = app_row._pantalytics_sign_in(login_hint=login_hint, prompt=prompt)
             return {'type': 'ir.actions.act_url', 'url': url, 'target': 'self'}
 
         state = client.generate_oauth_state()
@@ -373,7 +377,7 @@ class ResUsers(models.Model):
             'type': 'ir.actions.act_url',
             'url': client.get_authorization_url(
                 oauth_redirect_uri(self.env, provider), state=state,
-                login_hint=account.email or None),
+                login_hint=login_hint, prompt=prompt),
             'target': 'self',
         }
 
@@ -493,9 +497,10 @@ class ResUsers(models.Model):
         return False
 
     def _pan_mail_open_level(self, view, name):
-        """A level of My Preferences' Mail Pro rows (15-drill-down.md). Over
-        the Preferences dialog rather than in place of it: Preferences is a
-        dialog already, and closing the level lands back on its rows."""
+        """A level of My Preferences' Mail Pro rows (15-drill-down.md): a
+        page, never a dialog. Stacked over the Preferences dialog it was a
+        dialog on a dialog, and a level opened from the Email Provider level
+        (Signed In As) belongs in that level's breadcrumb."""
         self.ensure_one()
         self._check_mailbox_is_mine()
         return {
@@ -505,7 +510,8 @@ class ResUsers(models.Model):
             'res_id': self.id,
             'view_mode': 'form',
             'views': [(self.env.ref(view).id, 'form')],
-            'target': 'new',
+            'target': 'current',
+            'context': {'drill_title': name},
         }
 
     def action_pan_mail_open_signed_in(self):
