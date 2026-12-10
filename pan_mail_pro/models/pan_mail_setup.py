@@ -325,14 +325,29 @@ class PanMailSetup(models.AbstractModel):
 
     @api.model
     def finish_first_run(self):
-        self.env['ir.config_parameter'].sudo().set_param(FIRST_RUN_DONE_PARAM, 'True')
+        """The first run is over, once. The personal mailboxes it held with
+        their sync off (a colleague who signed in between Save Domains and
+        Start Sync, or the admin's own when another mailbox ended the run)
+        sync from now on: nothing else would ever switch them on."""
+        ICP = self.env['ir.config_parameter'].sudo()
+        if ICP.get_param(FIRST_RUN_DONE_PARAM):
+            return
+        ICP.set_param(FIRST_RUN_DONE_PARAM, 'True')
+        held = self.env['pan.mail.mailbox'].sudo().search([
+            ('sync_enabled', '=', False), ('owner_user_id', '!=', False),
+            ('sync_failure_count', '=', 0)])
+        if held:
+            held.write({'sync_enabled': True})
 
     @api.model
     def first_run_mailbox(self):
         """The mailbox the first run proves mail with: the reader's own,
         while its sync is not on yet. Empty once the first run is over."""
         Mailbox = self.env['pan.mail.mailbox'].sudo()
-        if self.first_run_done():
+        # A colleague's mailbox held for the run is not theirs to prove: the
+        # test mail and Start Sync are a mailbox manager's.
+        if self.first_run_done() or not self.env.user.has_group(
+                'pan_mail_pro.group_mail_mailbox_manager'):
             return Mailbox.browse()
         own = self.env.user.x_default_mailbox_id.sudo()
         if own and not own.sync_enabled and own.owner_user_id == self.env.user:

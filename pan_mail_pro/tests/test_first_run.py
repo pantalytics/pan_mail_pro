@@ -13,7 +13,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from odoo import fields
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import TransactionCase, tagged
 
 from .common import fake_request, groups_field, push_request
@@ -131,6 +131,21 @@ class TestFirstRunCard(_FirstRun):
         self.env['pan.mail.mailbox'].sudo().create({
             'email': 'sales@jmbbv.test', 'provider': 'outlook'})
         self.assertTrue(self.setup_model.first_run_done())
+        self.assertNotIn('title', self.card())
+
+    def test_once_past_it_a_database_stays_past_it(self):
+        # A mailbox that synced ends the run for good: the day every mailbox
+        # is off (stopped by failures), the card must not count steps again
+        # nor the admin's mailbox show the test mail in place of what broke.
+        self.connect_pantalytics()
+        self.sign_in()
+        self.env['pan.mail.domain'].set_domains(['jmbbv.test'])
+        mailbox = self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'rene@jmbbv.test', 'provider': 'outlook',
+            'owner_user_id': self.admin.id})
+        mailbox.write({'sync_enabled': False})
+        self.assertTrue(self.setup_model.first_run_done())
+        self.assertFalse(self.setup_model.first_run_mailbox())
         self.assertNotIn('title', self.card())
 
 
@@ -363,6 +378,27 @@ class TestFirstRunTestMail(_FirstRun):
         self.assertTrue(self.setup_model.first_run_done())
         self.assertFalse(self.setup_model.first_run_mailbox())
         self.assertIn('owner', self.rows(), 'the mailbox page is the ordinary one again')
+
+    def colleague_mailbox(self):
+        colleague = self.env['res.users'].sudo().with_context(no_reset_password=True).create({
+            'name': 'Colleague', 'login': 'colleague@jmbbv.test',
+            'email': 'colleague@jmbbv.test',
+            groups_field(self.env): [(6, 0, [self.env.ref('base.group_user').id])]})
+        self.env['pan.mail.account'].sudo().create({
+            'email': 'colleague@jmbbv.test', 'provider': 'outlook', 'user_id': colleague.id,
+            'refresh_token': 'fake-refresh', 'access_token': 'fake-access'})
+        # As `_claim_personal_mailbox` makes it during the first run.
+        mailbox = self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'colleague@jmbbv.test', 'provider': 'outlook',
+            'owner_user_id': colleague.id, 'sync_enabled': False})
+        return colleague, mailbox
+
+    def test_a_colleague_s_held_mailbox_syncs_once_the_run_ends(self):
+        colleague, mailbox = self.colleague_mailbox()
+        self.assertFalse(self.setup_model.with_user(colleague).first_run_mailbox(),
+                         'the test mail is not a plain user\'s step')
+        self.mailbox.action_start_sync()
+        self.assertTrue(mailbox.sync_enabled, 'nothing else would ever switch it on')
 
     def test_on_a_copy_the_test_mail_goes_to_the_test_inbox(self):
         self.send()

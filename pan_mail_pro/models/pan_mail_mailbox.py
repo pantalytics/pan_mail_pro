@@ -2242,8 +2242,17 @@ class PanMailMailbox(models.Model):
                        if record.id not in has_row])
         if is_first:
             self._activate_smtp_takeover()
+        records._first_run_ends_with_a_sync()
         records._verify_on_save()
         return records
+
+    def _first_run_ends_with_a_sync(self):
+        """A mailbox that syncs ends the first run for good. Without the
+        parameter, `first_run_done` would turn false again the day every
+        mailbox is off (stopped by failures, or switched off), and the admin's
+        stopped mailbox would show the test mail in place of what broke."""
+        if any(record.sync_enabled for record in self):
+            self.env['pan.mail.setup'].finish_first_run()
 
     def _verify_on_save(self):
         """Ask the provider about a mailbox the moment the form saves it, so
@@ -2504,6 +2513,8 @@ class PanMailMailbox(models.Model):
                 if mailbox[name] and new_start < mailbox[name]
             }
             mailbox.write(moved)
+        if vals.get('sync_enabled'):
+            self._first_run_ends_with_a_sync()
         if 'email' in vals or 'owner_user_id' in vals:
             self._verify_on_save()
         return result
