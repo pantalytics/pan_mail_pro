@@ -541,7 +541,7 @@ class Checks:
         Inbox it sits above the bar, never over a pane.
         """
         page = self.page
-        text = 'This is a copy. Mail goes to the test inbox, not to anyone.'
+        text = 'Staging'
 
         def open_settings():
             page.goto(f'{self.base}/odoo/settings', wait_until='domcontentloaded')
@@ -553,15 +553,18 @@ class Checks:
                     if m.is_visible()]
 
         if open_settings():
-            self.fail('the settings page says "this is a copy" on a database that is not one')
+            self.fail('the settings page says "Staging" on a database that is not one')
         self.call('ir.config_parameter', 'set_param', 'database.is_neutralized', 'True')
         try:
             markers = open_settings()
             self.shot('settings-copy.png')
-            if len(markers) != 1:
-                self.fail(f'a copy shows {len(markers)} copy lines on the settings page, expected 1')
-            elif ' '.join(markers[0].inner_text().split()) != text:
-                self.fail(f'the settings copy line reads "{markers[0].inner_text()}"')
+            # The card says it in its Pantalytics Account row (the Mail Pro
+            # canvas, V11), not in a line above it.
+            if markers:
+                self.fail(f'a copy shows {len(markers)} copy lines above the card, expected none')
+            account = [self.read_row(r) for r in page.query_selector_all(self.CARD_ROW)][:1]
+            if not account or account[0]['value'] != text:
+                self.fail(f'the account row on a copy reads {account}, expected "{text}"')
             self.error_free('Settings on a copy')
 
             action = dict(module_menu_actions(self.call)).get('Inbox')
@@ -601,7 +604,7 @@ class Checks:
         mailboxes, red outside a copy (`settings`): on a copy their health
         is production's, so nothing here counts it."""
         page = self.page
-        text = 'This is a copy. Mail goes to the test inbox, not to anyone.'
+        text = 'Staging'
         action = dict(module_menu_actions(self.call)).get('Mailboxes')
         stopped = self.call('pan.mail.mailbox', 'search_read', [('state', '=', 'error')],
                             fields=['email'], limit=1)
@@ -609,7 +612,12 @@ class Checks:
         def judge(where, rows):
             line = [m for m in page.query_selector_all('.o_mailpro_copy_marker')
                     if m.is_visible()]
-            if len(line) != 1 or ' '.join(line[0].inner_text().split()) != text:
+            if where == 'Settings':
+                # The card's account row says it (V11); see `copy_marker`.
+                line = [r for r in rows if self.read_row(r)['value'] == text][:1]
+                if not line:
+                    self.fail('Settings on a copy does not say Staging in a row')
+            elif len(line) != 1 or ' '.join(line[0].inner_text().split()) != text:
                 self.fail(f'{where} on a copy does not carry the copy line once: '
                           f'{[m.inner_text() for m in line]}')
             read = [self.read_row(r) for r in rows]
@@ -3950,6 +3958,20 @@ class Checks:
         self.click_row(provider)
         return True
 
+    def pick_provider(self, label):
+        """Pick `label` in the Provider pop-up of the level that is open,
+        the way a person does, and wait for the rows to follow."""
+        page = self.page
+        field = '.o_form_view .o_mailpro_row[data-key=provider] .o_field_widget[name=provider]'
+        select = page.query_selector(f'{field} select')
+        if select:
+            select.select_option(label=label)
+        else:
+            page.click(f'{field} input, {field} .o_select_menu_toggler, {field}')
+            page.click(f'.o_select_menu_item:has-text("{label}"), '
+                       f'.dropdown-item:has-text("{label}")')
+        page.wait_for_timeout(1500)
+
     def provider_level_own_app(self):
         """The seed's own Azure app (#369), working: a row named after the
         level it opens, Your Azure App, shows the end of its client id and
@@ -4073,24 +4095,6 @@ class Checks:
                              fields=['refresh_token_encrypted'], context={'active_test': False})
         self.call('pan.mail.account', 'write', [a['id'] for a in accounts],
                   {'refresh_token_encrypted': False})
-        sent = []
-        open_row = '**/web/dataset/call_kw/pan.mail.provider/action_open_row'
-
-        def answer(route):
-            body = route.request.post_data_json or {}
-            if (body.get('params') or {}).get('args', [None, None])[1] != 'outlook':
-                return route.continue_()
-            route.fulfill(status=200, content_type='application/json', body=json.dumps({
-                'jsonrpc': '2.0', 'id': body.get('id'), 'result': {
-                    'type': 'ir.actions.act_url', 'target': 'self',
-                    'url': 'https://login.microsoftonline.com/organizations/oauth2/v2.0/'
-                           'authorize?client_id=ui-check&response_type=code'}}))
-
-        def microsoft(route):
-            sent.append(route.request.url)
-            route.fulfill(status=200, content_type='text/html',
-                          body='<title>Microsoft (stood in for)</title>')
-
         def google(route):
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(route.request.url).query)
             state = (query.get('state') or [''])[0]
@@ -4129,46 +4133,42 @@ class Checks:
             crumb = ' '.join(page.inner_text('.o_breadcrumb').split())
             if not crumb.startswith('Settings') or not crumb.endswith('Email Provider'):
                 self.fail(f'the breadcrumb reads "{crumb}", not Settings / Email Provider')
+            # The Mail Pro canvas, V6: the Provider as a pop-up in its row,
+            # Google's own app, then its sign-in (greyed until the app is
+            # there).
             choice = [self.read_row(r) for r in level]
-            labels = [r['label'] for r in choice]
-            if labels != ['Microsoft 365', 'Google Workspace', 'Other (IMAP/SMTP)']:
-                self.fail(f'the choice reads {labels}')
-            for row, read, glyph in zip(level, choice, ('microsoft', 'google', 'envelope')):
-                tile = row.query_selector('.o_mailpro_row_tile')
-                if not tile or not read['chevron']:
-                    self.fail(f'{read["label"]} has no tile or no chevron')
-                elif tile.get_attribute('data-glyph') != glyph \
-                        or not tile.query_selector('svg') or tile.query_selector('img'):
-                    self.fail(f'{read["label"]} is not drawn with the {glyph} logo inline')
+            if [r['key'] for r in choice] != ['provider', 'app', 'sign_in']:
+                self.fail(f'the level with nothing signed in reads {choice}')
+            if not page.query_selector(
+                    '.o_form_view .o_mailpro_row[data-key=provider] .o_field_widget[name=provider]'):
+                self.fail('the Provider row is not a pop-up')
+            labels = {r['key']: r['label'] for r in choice}
+            if labels.get('sign_in') != 'Sign In with Google':
+                self.fail(f'the Google sign-in row reads {labels.get("sign_in")}')
             self.level_bare('the choice level')
-            self.rows_only_report(level, 'the choice level')
 
-            # Microsoft 365: the sign-in, in this tab.
-            page.route(open_row, answer)
-            page.route('**/login.microsoftonline.com/**', microsoft)
-            try:
-                with page.expect_request('**/login.microsoftonline.com/**', timeout=30000):
-                    self.click_row(level[0])
-                page.wait_for_timeout(500)
-            except Exception:
-                self.fail('Microsoft 365 on the level did not reach Microsoft')
-            finally:
-                page.unroute(open_row)
-                page.unroute('**/login.microsoftonline.com/**')
+            # IMAP / SMTP, picked in the pop-up: Sign In, then the
+            # account form.
+            self.pick_provider('IMAP / SMTP')
+            level = [r for r in self.level() if r.get_attribute('data-key') == 'sign_in']
+            self.shot('provider-level-imap-choice.png')
+            if not level:
+                self.fail('picking IMAP / SMTP offers no Sign In')
+            else:
+                self.click_row(level[0])
+                try:
+                    page.wait_for_selector('.o_form_view .o_field_widget[name=imap_host]',
+                                           timeout=30000)
+                except Exception:
+                    self.fail('Sign In on IMAP / SMTP does not open the IMAP account form: '
+                              + (self.dialog_in_the_way() or page.url))
+                self.shot('provider-level-imap.png')
+            self.call('pan.mail.provider', 'write', made, {'provider': 'gmail'})
 
-            # Other (IMAP/SMTP): the account form.
+            # Google Workspace: its own level (the app row), then Sign In
+            # with Google.
             self.open_provider_row()
-            self.click_row(self.level()[2])
-            try:
-                page.wait_for_selector('.o_form_view .o_field_widget[name=imap_host]', timeout=30000)
-            except Exception:
-                self.fail('Other (IMAP/SMTP) does not open the IMAP account form: '
-                          + (self.dialog_in_the_way() or page.url))
-            self.shot('provider-level-imap.png')
-
-            # Google Workspace: its own level, then Sign In with Google.
-            self.open_provider_row()
-            self.click_row(self.level()[1])
+            self.click_row(next(r for r in self.level() if r.get_attribute('data-key') == 'app'))
             page.wait_for_selector('.o_form_view .o_mailpro_google', timeout=30000)
             page.wait_for_timeout(800)
             self.shot('provider-level-google.png')
@@ -4257,15 +4257,17 @@ class Checks:
             groups = page.query_selector_all('.o_form_view .o_mailpro_rows_group')
             keys = [[r.get_attribute('data-key') for r in g.query_selector_all('.o_mailpro_row')]
                     for g in groups]
-            if keys != [['provider_name', 'domains'], ['disconnect']]:
+            # The Mail Pro canvas, V8: Provider as a fact, the reader's own
+            # Signed In As, Internal Domains; Disconnect alone.
+            if keys != [['provider_name', 'signed_in_as', 'domains'], ['disconnect']]:
                 self.fail(f'the signed-in level groups its rows as {keys}')
                 return
             read = {r['key']: r for r in map(self.read_row, level)}
             if read['provider_name']['value'] != 'Microsoft 365' \
-                    or not read['provider_name']['chevron']:
+                    or read['provider_name']['chevron']:
                 self.fail(f'the Provider row reads {read["provider_name"]}')
             text = page.inner_text('.o_form_view')
-            for gone in ('Signed In As', 'My Mailbox', 'Notification Mailbox'):
+            for gone in ('My Mailbox', 'Notification Mailbox'):
                 if gone in text:
                     self.fail(f'the Email Provider level still shows "{gone}"')
             if page.query_selector('.o_form_view .o_mailpro_rows_footer'):
@@ -4277,20 +4279,20 @@ class Checks:
             if '\u2014' in text:
                 self.fail('the level carries an em dash')
 
-            # Provider opens the reader's own sign-in, one level down.
-            self.click_row(level[0])
+            # Signed In As opens the reader's own sign-in, one level down: a
+            # page in the level's breadcrumb, never a dialog.
+            self.click_row(level[1])
             page.wait_for_timeout(1500)
-            # Over the level, in a dialog: the rows after the level's own.
+            if page.query_selector('.modal .o_mailpro_rows'):
+                self.fail('Signed In As opens as a dialog')
             keys = [r.get_attribute('data-key') for r in
-                    page.query_selector_all('.modal .o_mailpro_rows .o_mailpro_row')
+                    page.query_selector_all('.o_form_view .o_mailpro_rows .o_mailpro_row')
                     if r.is_visible()]
             # Signed In is a fact, hidden while the account has no date (the
             # seeded sign-ins were made, not signed in).
             if [k for k in keys if k != 'connected_date'] != ['address', 'provider', 'disconnect']:
-                self.fail(f'Provider does not open the reader\'s Signed In As: {keys}')
+                self.fail(f'Signed In As does not open the reader\'s sign-in: {keys}')
             self.shot('provider-level-my-sign-in.png')
-            page.keyboard.press('Escape')
-            page.wait_for_timeout(600)
 
             # Disconnect, behind a confirm that names the consequence.
             self.open_provider_row()
@@ -5410,44 +5412,6 @@ class Checks:
             if page.query_selector('.modal .o_form_view .o_mailpro_sync_level'):
                 self.fail('My Preferences draws the slider inline; it is a level of its own')
 
-            # Signed In As opens its level (B3): the account, its provider,
-            # when it signed in, and Disconnect a red row alone at the end.
-            # No button in a header, no Default Mailbox.
-            page.click('.modal .o_mailpro_row[data-key="signed_in"]')
-            try:
-                page.wait_for_selector(
-                    '.modal .o_field_widget[name="x_pan_mail_signed_in_rows"] '
-                    '.o_mailpro_row[data-key="disconnect"]', timeout=30000)
-            except Exception:
-                self.fail('Signed In As does not open its level with Disconnect')
-            else:
-                page.wait_for_timeout(600)
-                if self.out:
-                    page.screenshot(path=os.path.join(self.out, 'preferences-signed-in.png'))
-                level = page.query_selector(
-                    '.modal .o_field_widget[name="x_pan_mail_signed_in_rows"]')
-                groups = level.query_selector_all('.o_mailpro_rows_group')
-                last = groups[-1].query_selector_all('.o_mailpro_row') if groups else []
-                if len(last) != 1 or last[0].get_attribute('data-key') != 'disconnect':
-                    self.fail('Disconnect is not alone in the last card of Signed In As')
-                elif 'o_mailpro_row_destructive' not in (last[0].get_attribute('class') or ''):
-                    self.fail('Disconnect is not a red row')
-                facts = [r.get_attribute('data-key') for r in
-                         groups[0].query_selector_all('.o_mailpro_row')] if groups else []
-                if [k for k in facts if k != 'connected_date'] != ['address', 'provider']:
-                    self.fail(f'Signed In As shows {facts}, not Account, Provider, Signed In')
-                level_text = level.inner_text()
-                if 'Microsoft 365' not in level_text or login not in level_text:
-                    self.fail(f'Signed In As reads {level_text!r}')
-                if level.query_selector('.o_mailpro_row[data-key="default_mailbox"]'):
-                    self.fail('Signed In As still draws the Default Mailbox')
-                if page.query_selector('.modal .o_form_view button[name="action_disconnect_mailbox"]'):
-                    self.fail('Signed In As still carries a Disconnect button')
-                closers = [b for b in page.query_selector_all('.modal .btn-close') if b.is_visible()]
-                if closers:
-                    closers[-1].click()
-                    page.wait_for_timeout(800)
-
             # The Sync Level row opens the slider over the dialog, every
             # stop clicked; it ends on the widest.
             page.click('.modal .o_mailpro_row[data-key="sync_level"]')
@@ -5472,6 +5436,57 @@ class Checks:
                               fields=['sync_level'])[0]['sync_level']
             if level != 'everyone':
                 self.fail(f'My Preferences saved, the mailbox still reads {level}')
+            # Signed In As, from My Preferences opened again: the dialog
+            # closes for the page.
+            for _ in range(4):
+                page.click('.o_main_navbar .o_user_menu')
+                try:
+                    page.wait_for_selector(
+                        '.o-dropdown--menu .dropdown-item:has-text("Preferences")', timeout=4000)
+                    break
+                except Exception:
+                    page.wait_for_timeout(500)
+            page.click('.o-dropdown--menu .dropdown-item:has-text("Preferences")')
+            page.wait_for_selector('.modal .o_form_view', timeout=30000)
+            page.query_selector('.modal .o_notebook .nav-link:has-text("Mail Pro")').click()
+            page.wait_for_timeout(600)
+            # Signed In As opens its level (B3): the account, its provider,
+            # when it signed in, and Disconnect a red row alone at the end.
+            # No button in a header, no Default Mailbox.
+            # A page, not a dialog over the Preferences dialog (Setup v3).
+            page.click('.modal .o_mailpro_row[data-key="signed_in"]')
+            try:
+                page.wait_for_selector(
+                    '.o_action_manager .o_field_widget[name="x_pan_mail_signed_in_rows"] '
+                    '.o_mailpro_row[data-key="disconnect"]', timeout=30000)
+            except Exception:
+                self.fail('Signed In As does not open its level with Disconnect')
+            else:
+                page.wait_for_timeout(600)
+                if self.out:
+                    page.screenshot(path=os.path.join(self.out, 'preferences-signed-in.png'))
+                if page.query_selector('.modal .o_field_widget[name="x_pan_mail_signed_in_rows"]'):
+                    self.fail('Signed In As opens as a dialog over My Preferences')
+                level = page.query_selector(
+                    '.o_action_manager .o_field_widget[name="x_pan_mail_signed_in_rows"]')
+                groups = level.query_selector_all('.o_mailpro_rows_group')
+                last = groups[-1].query_selector_all('.o_mailpro_row') if groups else []
+                if len(last) != 1 or last[0].get_attribute('data-key') != 'disconnect':
+                    self.fail('Disconnect is not alone in the last card of Signed In As')
+                elif 'o_mailpro_row_destructive' not in (last[0].get_attribute('class') or ''):
+                    self.fail('Disconnect is not a red row')
+                facts = [r.get_attribute('data-key') for r in
+                         groups[0].query_selector_all('.o_mailpro_row')] if groups else []
+                if [k for k in facts if k != 'connected_date'] != ['address', 'provider']:
+                    self.fail(f'Signed In As shows {facts}, not Account, Provider, Signed In')
+                level_text = level.inner_text()
+                if 'Microsoft 365' not in level_text or login not in level_text:
+                    self.fail(f'Signed In As reads {level_text!r}')
+                if level.query_selector('.o_mailpro_row[data-key="default_mailbox"]'):
+                    self.fail('Signed In As still draws the Default Mailbox')
+                if page.query_selector('.o_form_view button[name="action_disconnect_mailbox"]'):
+                    self.fail('Signed In As still carries a Disconnect button')
+
             self.preferences_stopped(page, uid, mailbox)
         finally:
             page.context.close()
@@ -6009,6 +6024,275 @@ def slug(name):
     return name.lower().replace(' ', '-')
 
 
+class FirstRun:
+    """The first run, walked on the seeded instance (Setup v3, the Mail Pro
+    canvas V1 to V18): the card counting 1 to 3 of 3, the Email Provider
+    level before and after the sign-in, the Internal Domains it proposed,
+    the admin's own mailbox with its test mail waiting, answered, and not
+    answered, a copy, and Start Sync. Last of all the checks: it takes the
+    seed's mailboxes, sign-ins, domains, provider and link away to start
+    from nothing, and leaves the database at the end of the first run.
+    Every screen at 1440px, as `setup-v3-NN-*.png`."""
+
+    TITLE = '.o_mailpro_setup .o_mailpro_rows_title'
+    ADDRESS = 'rene@machinebouw.test'
+    OUTSIDE = 'rene.klercq@gmail.com'
+
+    def __init__(self, checks):
+        self.c = checks
+        self.page = checks.page
+        self.call = checks.call
+
+    def shot(self, number, name):
+        self.page.wait_for_timeout(600)
+        self.c.shot(f'setup-v3-{number:02d}-{name}.png')
+
+    def title(self):
+        node = self.page.query_selector(self.TITLE)
+        return ' '.join(node.inner_text().split()) if node and node.is_visible() else ''
+
+    def card(self, keys, title, where):
+        rows = [self.c.read_row(r) for r in self.c.open_card()]
+        if [r['key'] for r in rows] != keys:
+            self.c.fail(f'{where}: the card shows {[r["key"] for r in rows]}, expected {keys}')
+        if self.title() != title:
+            self.c.fail(f'{where}: the card is titled "{self.title()}", expected "{title}"')
+        return {r['key']: r for r in rows}
+
+    def rows(self, selector='.o_form_view .o_mailpro_rows .o_mailpro_row'):
+        self.page.wait_for_selector(selector, timeout=30000)
+        self.page.wait_for_timeout(800)
+        return {r.get_attribute('data-key'): r for r in self.page.query_selector_all(selector)
+                if r.is_visible()}
+
+    def read(self, rows):
+        return {key: self.c.read_row(row) for key, row in rows.items()}
+
+    def reset(self):
+        call = self.call
+        for model in ('pan.mail.mailbox', 'pan.mail.account'):
+            ids = call(model, 'search', [], context={'active_test': False})
+            if ids:
+                call(model, 'unlink', ids)
+        for model in ('pan.mail.domain', 'pan.mail.provider', 'pan.mail.license'):
+            ids = call(model, 'search', [])
+            if ids:
+                call(model, 'unlink', ids)
+        for key in ('pan_mail_pro.first_run_done', 'pan_mail_pro.proposed_domains'):
+            call('ir.config_parameter', 'set_param', key, False)
+        call('res.users', 'write', [2], {'email': self.ADDRESS})
+
+    def walk(self):
+        c, page = self.c, self.page
+        was = dict(page.viewport_size)
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        try:
+            self.reset()
+        except Exception as error:  # noqa: BLE001 - said once, the walk cannot start
+            c.fail(f'the first run cannot start from nothing: {str(error)[:300]}')
+            return
+        try:
+            self._walk()
+        finally:
+            page.set_viewport_size(was)
+            self.call('ir.config_parameter', 'set_param', 'database.is_neutralized', False)
+
+    def _walk(self):
+        c, page, call = self.c, self.page, self.call
+        count = '%s of 3 \u00b7 Mail on your records'
+
+        # V1: the account and nothing after it.
+        rows = self.card(['account'], count % 1, 'at the start')
+        if (rows['account']['value'], rows['account']['link']) != ('Set Up', True):
+            c.fail(f'at the start the account row reads {rows["account"]}')
+        self.shot(1, 'card-1-of-3')
+
+        # V2: connected, the provider is the step.
+        now = datetime.datetime.now(datetime.UTC)
+        call('pan.mail.license', 'create', {
+            'status': 'active', 'key_encrypted': 'ui-check',
+            'connected_account': 'rene@pantalytics.test',
+            'connected_on': now.strftime('%Y-%m-%d %H:%M:%S'),
+            'valid_until': (now + datetime.timedelta(days=14)).strftime('%Y-%m-%d %H:%M:%S')})
+        rows = self.card(['account', 'provider'], count % 2, 'connected')
+        if rows['provider']['value'] != 'Set Up':
+            c.fail(f'connected, the provider row reads {rows["provider"]}')
+        self.shot(2, 'card-2-of-3')
+
+        # V3: the Email Provider level, the Provider as a pop-up and the
+        # sign-in it asks for. Microsoft is stood in for at the network.
+        c.open_provider_row()
+        level = self.read(self.rows())
+        if list(level) != ['provider', 'sign_in'] \
+                or level['sign_in']['label'] != 'Sign In with Microsoft':
+            c.fail(f'the Email Provider level reads {level}')
+        if not page.query_selector(
+                '.o_form_view .o_mailpro_row[data-key=provider] .o_field_widget[name=provider]'):
+            c.fail('the Provider row is not a pop-up')
+        self.shot(3, 'email-provider')
+        # The sign-in starts at our platform, which no check may call: the
+        # row's call is answered with where the platform would send it.
+        open_row = '**/web/dataset/call_kw/pan.mail.provider/action_open_row'
+
+        def platform(route):
+            body = route.request.post_data_json or {}
+            if (body.get('params') or {}).get('args', [None, None])[1] != 'sign_in':
+                return route.continue_()
+            route.fulfill(status=200, content_type='application/json', body=json.dumps({
+                'jsonrpc': '2.0', 'id': body.get('id'), 'result': {
+                    'type': 'ir.actions.act_url', 'target': 'self',
+                    'url': 'https://login.microsoftonline.com/organizations/oauth2/v2.0/'
+                           'authorize?client_id=ui-check&response_type=code'}}))
+
+        page.route(open_row, platform)
+        page.route('**/login.microsoftonline.com/**', lambda route: route.fulfill(
+            status=200, content_type='text/html', body='<title>Microsoft</title>'))
+        try:
+            with page.expect_request('**/login.microsoftonline.com/**', timeout=30000):
+                c.click_row(self.rows()['sign_in'])
+        except Exception:
+            c.fail('Sign In with Microsoft does not reach Microsoft: '
+                   + (c.dialog_in_the_way() or page.url))
+        finally:
+            page.unroute(open_row)
+            page.unroute('**/login.microsoftonline.com/**')
+
+        # V8: signed in (the callback's work, made here), the domains it
+        # proposed waiting on the level.
+        call('pan.mail.account', 'create', {
+            'user_id': 2, 'provider': 'outlook', 'email': self.ADDRESS,
+            'refresh_token': 'ui-check', 'access_token': 'ui-check'})
+        call('ir.config_parameter', 'set_param', 'pan_mail_pro.proposed_domains', json.dumps(
+            [['machinebouw.test', True], ['machinebouw.onmicrosoft.test', True]]))
+        self.card(['account', 'provider'], count % 2, 'signed in, domains not saved')
+        c.open_provider_row()
+        level = self.read(self.rows())
+        if [k for k in level if k != 'disconnect'] != ['provider_name', 'signed_in_as', 'domains']:
+            c.fail(f'signed in, the level reads {list(level)}')
+        elif level['signed_in_as']['value'] != self.ADDRESS \
+                or level['domains']['value'] != 'Set Up':
+            c.fail(f'signed in, the level reads {level}')
+        self.shot(4, 'signed-in')
+
+        # V9: Internal Domains, both proposed and ticked, then Save Domains.
+        c.click_row(self.rows()['domains'])
+        domains = self.rows()
+        if list(domains) != ['domain:machinebouw.test', 'domain:machinebouw.onmicrosoft.test',
+                             'save_domains']:
+            c.fail(f'the Internal Domains level reads {list(domains)}')
+        crumb = ' '.join(page.inner_text('.o_breadcrumb').split())
+        if not crumb.endswith('Internal Domains'):
+            c.fail(f'the Internal Domains level\'s breadcrumb reads "{crumb}"')
+        self.shot(5, 'internal-domains')
+        if call('pan.mail.domain', 'search_count', []):
+            c.fail('a proposed domain was saved before Save Domains')
+        c.click_row(domains['save_domains'])
+        page.wait_for_selector(c.CARD_ROW, timeout=30000)
+        if call('pan.mail.domain', 'search_count', []) != 2:
+            c.fail('Save Domains did not save both domains')
+
+        # V10: the card at 3 of 3, Mailboxes the step.
+        rows = self.card(['account', 'provider', 'mailboxes'], count % 3, 'domains saved')
+        if (rows['provider']['value'], rows['mailboxes']['value']) != ('Microsoft 365', 'Set Up'):
+            c.fail(f'domains saved, the card reads {rows}')
+        self.shot(6, 'card-3-of-3')
+
+        # V12: the admin's own mailbox.
+        c.click_row(c.open_card()[-1])
+        mailbox = self.read(self.rows())
+        if list(mailbox) != ['address', 'sync_level', 'send_test']:
+            c.fail(f'the first-run mailbox reads {list(mailbox)}')
+        elif mailbox['address']['value'] != self.ADDRESS or mailbox['sync_level']['value'] != 'Replies':
+            c.fail(f'the first-run mailbox reads {mailbox}')
+        url = page.url
+        self.shot(7, 'mailbox')
+
+        # V13: Send Test Mail asks the outside address, then the reply waits.
+        c.click_row(self.rows()['send_test'])
+        try:
+            page.wait_for_selector('.modal .o_field_widget[name=test_mail_to] input', timeout=30000)
+            page.fill('.modal .o_field_widget[name=test_mail_to] input', self.OUTSIDE)
+            page.click('.modal button[name=action_send_test_mail]')
+            page.wait_for_selector('.modal .o_field_widget[name=test_mail_to]', state='detached',
+                                   timeout=30000)
+        except Exception:
+            c.fail('Send Test Mail does not ask the address and send: '
+                   + (c.dialog_in_the_way() or page.url))
+            return
+        page.goto(url, wait_until='domcontentloaded')
+        waiting = self.read(self.rows())
+        if [k for k in waiting if k not in ('address', 'sync_level')] \
+                != ['reply_waiting', 'open_webmail', 'check_now']:
+            c.fail(f'with the test mail sent the mailbox reads {list(waiting)}')
+        elif waiting['reply_waiting']['value'] != 'Waiting':
+            c.fail(f'the reply row reads {waiting["reply_waiting"]}')
+        self.shot(8, 'reply-waiting')
+
+        # V14 and V15: the reply on the contact.
+        box = call('pan.mail.mailbox', 'search_read', [('email', '=', self.ADDRESS)],
+                   fields=['test_mail_message_id'])[0]
+        sent = call('mail.message', 'read', [box['test_mail_message_id'][0]],
+                    fields=['res_id', 'model'])[0]
+        partner = sent['res_id']
+        call('res.partner', 'write', [partner], {'name': 'René Klercq'})
+        reply = call('mail.message', 'create', {
+            'model': 'res.partner', 'res_id': partner, 'message_type': 'email',
+            'author_id': partner, 'email_from': self.OUTSIDE,
+            'subject': 'Re: Mail Pro Test Mail', 'body': '<p>It works.</p>',
+            'parent_id': box['test_mail_message_id'][0]})
+        page.goto(url, wait_until='domcontentloaded')
+        answered = self.read(self.rows())
+        if (answered.get('reply', {}).get('label'), answered.get('reply', {}).get('value')) \
+                != (f'Reply from {self.OUTSIDE}', 'On René Klercq') \
+                or 'open_record' not in answered or 'start_sync' not in answered:
+            c.fail(f'with the reply in the mailbox reads {answered}')
+        self.shot(9, 'reply-on-record')
+        c.click_row(self.rows()['open_record'])
+        try:
+            page.wait_for_selector('.o-mail-Chatter .o-mail-Message:has-text("It works.")',
+                                   timeout=30000)
+        except Exception:
+            c.fail('Open Record does not open the contact with the reply in its chatter')
+        self.shot(10, 'contact')
+
+        # V16: no reply after ten minutes.
+        call('mail.message', 'unlink', [reply])
+        call('mail.message', 'write', [box['test_mail_message_id'][0]],
+             {'date': '2020-01-01 00:00:00'})
+        page.goto(url, wait_until='domcontentloaded')
+        silent = self.read(self.rows())
+        if silent.get('no_reply', {}).get('count') != '1' \
+                or silent.get('send_test', {}).get('label') != 'Send Again' \
+                or silent.get('mail_log', {}).get('value') != '1 sent':
+            c.fail(f'with no reply the mailbox reads {silent}')
+        self.shot(11, 'no-reply')
+
+        # V17 and V11: a copy, where the test mail went to the test inbox.
+        call('ir.config_parameter', 'set_param', 'database.is_neutralized', 'True')
+        page.goto(url, wait_until='domcontentloaded')
+        copy = self.read(self.rows())
+        if copy.get('test_inbox', {}).get('value') != 'Test Inbox' or 'start_sync' not in copy:
+            c.fail(f'on a copy the first-run mailbox reads {copy}')
+        self.shot(12, 'staging-mailbox')
+        rows = self.card(['account', 'provider', 'mailboxes'], count % 3, 'on a copy')
+        if rows['account']['value'] != 'Staging':
+            c.fail(f'on a copy the account row reads {rows["account"]}')
+        self.shot(13, 'staging-card')
+        call('ir.config_parameter', 'set_param', 'database.is_neutralized', False)
+
+        # V18: Start Sync, and the card without its count.
+        page.goto(url, wait_until='domcontentloaded')
+        c.click_row(self.rows()['start_sync'])
+        page.wait_for_selector(c.CARD_ROW, timeout=30000)
+        rows = self.card(['account', 'provider', 'mailboxes'], '', 'after Start Sync')
+        if rows['mailboxes']['value'] == 'Set Up' or rows['mailboxes']['count']:
+            c.fail(f'after Start Sync the mailboxes row reads {rows["mailboxes"]}')
+        if not call('pan.mail.mailbox', 'search_count', [('sync_enabled', '=', True)]):
+            c.fail('Start Sync did not switch the sync on')
+        self.shot(14, 'done')
+        c.error_free('the first run')
+
+
 def login(page, url):
     page.goto(f'{url}/web/login', wait_until='domcontentloaded')
     page.fill('input[name=login]', 'admin')
@@ -6075,6 +6359,7 @@ def main():
         checks.connect_banner()
         checks.preferences()
         checks.dark_mode()
+        FirstRun(checks).walk()
         browser.close()
 
     if checks.failures:
