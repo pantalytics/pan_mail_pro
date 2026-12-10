@@ -129,18 +129,23 @@ class TestSetupRowsFirstSetUp(TransactionCase):
 
     # --------------------------------------------------------- the level
 
-    def test_the_level_offers_three_providers_until_one_is_signed_in(self):
+    def test_the_level_offers_the_provider_as_a_pop_up_until_one_is_signed_in(self):
+        """The Mail Pro canvas, V3: the Provider in its row, the sign-in
+        under it; Microsoft's waits for Pantalytics."""
         provider = self.env['pan.mail.provider'].create({'provider': 'outlook'})
         self.assertEqual(provider.level_title, 'Email Provider')
-        rows = json.loads(provider.level_rows)['groups'][0]['rows']
-        self.assertEqual([row['key'] for row in rows], ['outlook', 'gmail', 'imap'])
-        self.assertTrue(rows[0]['disabled'], 'Microsoft 365 needs Pantalytics first')
-        self.assertEqual(rows[0]['reason'], 'Connect Pantalytics First')
+        groups = json.loads(provider.level_rows)['groups']
+        self.assertEqual([(row['key'], row.get('control')) for row in groups[0]['rows']],
+                         [('provider', 'select')])
+        sign_in = groups[1]['rows'][0]
+        self.assertEqual(sign_in['label'], 'Sign In with Microsoft')
+        self.assertTrue(sign_in['disabled'], 'Microsoft 365 needs Pantalytics first')
+        self.assertEqual(sign_in['reason'], 'Connect Pantalytics First')
 
         self._connect_pantalytics()
         provider.invalidate_recordset()
-        rows = json.loads(provider.level_rows)['groups'][0]['rows']
-        self.assertFalse(rows[0].get('disabled'))
+        sign_in = json.loads(provider.level_rows)['groups'][1]['rows'][0]
+        self.assertFalse(sign_in.get('disabled'))
 
     def test_google_opens_its_own_level(self):
         provider = self.env['pan.mail.provider'].create({'provider': 'outlook'})
@@ -469,7 +474,8 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
         first, disconnect = self._groups(self.salesperson)
         rows = _by_key(first['rows'])
         # Mail Pro's own Microsoft app: nothing to configure, no app row.
-        self.assertEqual(list(rows), ['provider_name', 'domains'])
+        # Signed In As is the reader's own sign-in (the Mail Pro canvas, V8).
+        self.assertEqual(list(rows), ['provider_name', 'signed_in_as', 'domains'])
         self.assertEqual(rows['provider_name']['value'], 'Microsoft 365')
         self.assertEqual(rows['domains']['value'], 'gate-fixture.test')
         self.assertEqual(disconnect['rows'][0]['key'], 'disconnect')

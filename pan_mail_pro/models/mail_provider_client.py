@@ -918,6 +918,18 @@ class MailProviderClient(models.AbstractModel):
         raise NotImplementedError
 
     @api.model
+    def tenant_domains(self, token):
+        """The mail domains the signed-in organization has verified, lower
+        case, as the provider names them, or `[]` when it cannot say.
+
+        Asked by the consent callback during the first run, to propose the
+        internal domains (`pan.mail.setup.propose_internal_domains`): what
+        the provider vouches for is a better first guess than the one
+        address that signed in. The default knows none; never raises.
+        """
+        return []
+
+    @api.model
     def identity_refusal(self, identity, registration=None):
         """Why this sign-in may not be stored, as one sentence, or None.
 

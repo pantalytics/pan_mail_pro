@@ -48,13 +48,31 @@ though a reader would name them the other way round: a mailbox refuses to be
 created while the domains are unanswered, and meeting that as a validation
 error after the fact is worse than being asked in order.
 """
+import json
 import logging
+from datetime import timedelta
 
 from odoo import _, api, models
+from odoo.exceptions import AccessError, UserError
 
 from .pan_mail_domain import PUBLIC_MAIL_DOMAINS
 
 _logger = logging.getLogger(__name__)
+
+# Start Sync was pressed: the first run is over (`first_run_done`).
+FIRST_RUN_DONE_PARAM = 'pan_mail_pro.first_run_done'
+# The internal domains proposed from the sign-in, not saved yet: JSON,
+# `[[domain, on], ...]` (`proposed_domains`).
+PROPOSED_DOMAINS_PARAM = 'pan_mail_pro.proposed_domains'
+# The card's rows, and so the first run's steps: Pantalytics Account, Email
+# Provider, Mailboxes.
+FIRST_RUN_STEPS = 3
+# Where a copy's test mail can be read: the host's catcher (MailHog,
+# Mailpit). No host says, so a parameter names it; without it there is no
+# Open Test Inbox row.
+TEST_INBOX_URL_PARAM = 'pan_mail_pro.test_inbox_url'
+# How long the test mail's reply is waited for before No Reply Yet.
+REPLY_WAIT = timedelta(minutes=10)
 
 PHASE_SETUP = 'setup'
 PHASE_SYNCING = 'syncing'
@@ -282,6 +300,144 @@ class PanMailSetup(models.AbstractModel):
             return Mailbox.browse()
         mailbox.is_notification_mailbox = True
         _logger.info('[OAuth] Proposed %s as the notification mailbox', mailbox.email)
+        return mailbox
+
+    # -------------------------------------------------------------------------
+    # The first run (Setup v3, the Mail Pro canvas V1 to V18)
+    #
+    # From install to the first reply on a record: the card counts "1 of 3"
+    # to "3 of 3" until the admin's own mailbox proved a mail out and a
+    # reply back, and Start Sync ends it. No model: one parameter says it is
+    # over, one holds the internal domains proposed from the sign-in, and the
+    # test mail is a message on the contact it went to
+    # (`pan.mail.mailbox.test_mail_message_id`).
+    # -------------------------------------------------------------------------
+
+    @api.model
+    def first_run_done(self):
+        """Is the first run over? Start Sync said so, or a mailbox syncs
+        already: a database set up before Setup v3 never ran it, and one
+        whose sync is on has nothing left to prove."""
+        if self.env['ir.config_parameter'].sudo().get_param(FIRST_RUN_DONE_PARAM):
+            return True
+        return bool(self.env['pan.mail.mailbox'].sudo().search_count(
+            [('sync_enabled', '=', True)], limit=1))
+
+    @api.model
+    def finish_first_run(self):
+        self.env['ir.config_parameter'].sudo().set_param(FIRST_RUN_DONE_PARAM, 'True')
+
+    @api.model
+    def first_run_mailbox(self):
+        """The mailbox the first run proves mail with: the reader's own,
+        while its sync is not on yet. Empty once the first run is over."""
+        Mailbox = self.env['pan.mail.mailbox'].sudo()
+        if self.first_run_done():
+            return Mailbox.browse()
+        own = self.env.user.x_default_mailbox_id.sudo()
+        if own and not own.sync_enabled and own.owner_user_id == self.env.user:
+            return own
+        return Mailbox.search([('owner_user_id', '=', self.env.uid),
+                               ('sync_enabled', '=', False)], limit=1)
+
+    @api.model
+    def proposed_domains(self):
+        """The internal domains proposed from the sign-in, as
+        `[(domain, on)]`, while none is saved yet."""
+        if self.env['pan.mail.domain'].is_configured():
+            return []
+        raw = self.env['ir.config_parameter'].sudo().get_param(PROPOSED_DOMAINS_PARAM)
+        try:
+            stored = json.loads(raw or '[]')
+        except ValueError:
+            return []
+        return [(name, bool(on)) for name, on in stored if name]
+
+    @api.model
+    def propose_internal_domains(self, user, email, tenant_domains=()):
+        """The domains the provider vouched for, proposed and not saved:
+        the signed-in address's own, then the tenant's verified domains
+        (Microsoft names them at sign-in). Never a public mail domain nor
+        the Odoo host. Only while no domain is saved, and only for a mailbox
+        manager, for the reason `propose_internal_domain` gives. Saving is
+        the admin's, on the Internal Domains level: the gate stays closed
+        until then."""
+        Domain = self.env['pan.mail.domain'].sudo()
+        if Domain.is_configured():
+            return []
+        if not user.has_group('pan_mail_pro.group_mail_mailbox_manager'):
+            return []
+        host = Domain._odoo_host()
+        names = []
+        for raw in [email or ''] + list(tenant_domains or ()):
+            for name in Domain._parse(raw):
+                if name in PUBLIC_MAIL_DOMAINS or Domain._is_hosting_domain(name, host):
+                    continue
+                if name not in names:
+                    names.append(name)
+        if names:
+            known = dict(self.proposed_domains())
+            self._store_proposed([(name, known.get(name, True)) for name in names])
+            _logger.info('[OAuth] Proposed %s as the internal domains', ', '.join(names))
+        return names
+
+    def _store_proposed(self, pairs):
+        self.env['ir.config_parameter'].sudo().set_param(
+            PROPOSED_DOMAINS_PARAM, json.dumps([[name, bool(on)] for name, on in pairs]))
+
+    @api.model
+    def toggle_proposed_domain(self, name):
+        self._check_domains_manager()
+        self._store_proposed([(domain, (not on) if domain == name else on)
+                              for domain, on in self.proposed_domains()])
+
+    def _check_domains_manager(self):
+        if not self.env.su and not self.env.user.has_group(
+                'pan_mail_pro.group_mail_mailbox_manager'):
+            raise AccessError(_('Only a mailbox manager can change the internal domains.'))
+
+    @api.model
+    def save_proposed_domains(self):
+        """Save Domains: the proposals that are on become the internal
+        domains, which opens the gate, and the reader's own mailbox is made
+        for the first run (`claim_first_mailbox`)."""
+        self._check_domains_manager()
+        wanted = [name for name, on in self.proposed_domains() if on]
+        if not wanted:
+            raise UserError(_('Turn on at least one domain.'))
+        self.env['pan.mail.domain'].sudo().set_domains(wanted)
+        self.env['ir.config_parameter'].sudo().set_param(PROPOSED_DOMAINS_PARAM, False)
+        self.claim_first_mailbox(self.env.user)
+        return wanted
+
+    @api.model
+    def claim_first_mailbox(self, user):
+        """The reader's own mailbox, at the address they signed in with,
+        made with its sync off: the first run sends its test mail from it
+        and Start Sync switches it on. An address that has a mailbox already
+        is left as it is. Also the notification mailbox while none is."""
+        Account = self.env['pan.mail.account'].sudo()
+        provider = self.env['pan.mail.provider'].current().provider
+        account = Account.search([('user_id', '=', user.id), ('provider', '=', provider)],
+                                 limit=1).filtered('connected')
+        Mailbox = self.env['pan.mail.mailbox'].sudo()
+        if not account or not account.email:
+            return Mailbox.browse()
+        wanted = account.email.strip().lower()
+        existing = Mailbox.with_context(active_test=False).search(
+            [('email', 'ilike', wanted.rpartition('@')[0] + '@')]).filtered(
+            lambda mailbox: (mailbox.email or '').strip().lower() == wanted)[:1]
+        if existing:
+            return existing
+        mailbox = Mailbox.create({
+            'email': account.email,
+            'provider': provider,
+            'owner_user_id': user.id,
+            'sync_enabled': self.first_run_done(),
+        })
+        user.sudo().write({'x_default_mailbox_id': mailbox.id})
+        self.propose_notification_mailbox(user, account.email)
+        _logger.info('[Setup] Made %s for the first run', account.email)
         return mailbox
 
     # -------------------------------------------------------------------------

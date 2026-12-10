@@ -441,10 +441,31 @@ class TestOAuthCallback(HttpCase):
         self.assertFalse(self.env['pan.mail.mailbox'].sudo().with_context(
             active_test=False).search([('owner_user_id', '=', self.user.id)]))
 
+    def test_the_first_run_proposes_the_domains_and_claims_nothing_yet(self):
+        """Setup v3 (the Mail Pro canvas, V8 and V9): during the first run
+        the sign-in proposes the internal domains and the admin saves them,
+        so the gate stays closed and no mailbox is made until then."""
+        self.env['pan.mail.domain'].sudo().search([]).unlink()
+        self.env['pan.mail.mailbox'].sudo().with_context(active_test=False).search([]).unlink()
+        self.env['ir.config_parameter'].sudo().set_param('pan_mail_pro.first_run_done', False)
+        self.user.sudo().write({groups_field(self.env): [
+            (4, self.env.ref('pan_mail_pro.group_mail_mailbox_manager').id)]})
+        self._arm_state()
+        exchange, me = self._grant('nora@company.test')
+        with exchange, me:
+            response = self._callback(code='authcode', state='nonce-123')
+        self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.env['pan.mail.domain'].sudo().get_domains(), [])
+        self.assertEqual(self.env['pan.mail.setup'].proposed_domains(), [('company.test', True)])
+        self.assertFalse(self.env['pan.mail.mailbox'].sudo().search(
+            [('email', '=ilike', 'nora@company.test')]))
+
     def test_an_admins_first_grant_proposes_the_domain_and_claims_the_mailbox(self):
-        """#508 point 8: the first sign-in of a mailbox manager fills an
-        empty domain list with the signed-in domain, and then the mailbox
-        claim the empty list would have refused goes through."""
+        """#508 point 8: after the first run, the first sign-in of a mailbox
+        manager fills an empty domain list with the signed-in domain, and
+        then the mailbox claim the empty list would have refused goes
+        through."""
+        self.env['ir.config_parameter'].sudo().set_param('pan_mail_pro.first_run_done', 'True')
         self.env['pan.mail.domain'].sudo().search([]).unlink()
         self.user.sudo().write({groups_field(self.env): [
             (4, self.env.ref('pan_mail_pro.group_mail_mailbox_manager').id)]})

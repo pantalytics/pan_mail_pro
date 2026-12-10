@@ -1581,6 +1581,29 @@ class MicrosoftGraphClient(models.AbstractModel):
         )
 
     @api.model
+    def tenant_domains(self, token):
+        """The tenant's verified domains (`/organization`, `verifiedDomains`),
+        which `User.Read` reads: every grant carries it. One call, no retry:
+        it runs inside the consent callback, and a missing answer only means
+        the proposal is the signed-in address's domain alone."""
+        try:
+            response = requests.get(
+                'https://graph.microsoft.com/v1.0/organization?$select=verifiedDomains',
+                headers={'Authorization': f'Bearer {token}'}, timeout=10)
+            response.raise_for_status()
+            organizations = response.json().get('value') or []
+        except Exception as e:  # noqa: BLE001 - a proposal, never a failure
+            _logger.info(f"[Graph API] Could not read the tenant's domains: {e}")
+            return []
+        domains = []
+        for organization in organizations:
+            for domain in organization.get('verifiedDomains') or []:
+                name = (domain.get('name') or '').strip().lower()
+                if name and name not in domains:
+                    domains.append(name)
+        return domains
+
+    @api.model
     def _proxy_addresses(self, token, mail=None):
         """The SMTP addresses of the signed-in user's own mailbox, lower
         case, or None when `/me` would not say.
