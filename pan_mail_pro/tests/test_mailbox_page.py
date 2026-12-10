@@ -305,9 +305,6 @@ class TestMailboxRows(MailProTestCase):
         self.assertEqual(last['key'], 'disconnect')
         self.assertTrue(last['destructive'])
         self.assertTrue(last['confirm'])
-        default, = [r for g in groups for r in g['rows'] if r['key'] == 'default_mailbox']
-        self.assertEqual((default['control'], default['field']),
-                         ('many2one', 'x_default_mailbox_id'))
 
     def test_the_list_counts_without_a_query_per_line(self):
         mailboxes = self.env['pan.mail.mailbox'].search([])

@@ -8,9 +8,11 @@ from odoo.exceptions import AccessError, UserError
 from odoo.http import request
 from .neutralization import copy_line, database_is_copy
 from .mail_provider_client import (
+    PROVIDER_SELECTION,
     get_provider_client,
     oauth_redirect_uri,
 )
+from .pan_mail_sync_run import short_stamp
 
 _logger = logging.getLogger(__name__)
 
@@ -136,10 +138,11 @@ class ResUsers(models.Model):
         # unknown-parameter warning for it without this.
         return name == 'user_writeable' or super()._valid_field_parameter(field, name)
 
-    # My Preferences' Mail Pro rows (`mailpro_rows`): Signed In As and,
-    # once the user has a mailbox of their own, its Sync Level. The Signed
-    # In As level: the address, the default mailbox in its row, and
-    # Disconnect, red and alone at the end.
+    # My Preferences' Mail Pro rows (`mailpro_rows`): when the user's own
+    # sync stopped, the reason in red and Sign In Again under it; then
+    # Signed In As and, once the user has a mailbox of their own, My
+    # Mailbox, Sync and Last Run. The Signed In As level: the account, its
+    # provider, when it signed in, and Disconnect, red and alone at the end.
     x_pan_mail_rows = fields.Text(compute='_compute_pan_mail_rows')
     x_pan_mail_signed_in_rows = fields.Text(compute='_compute_pan_mail_rows')
 
@@ -148,24 +151,47 @@ class ResUsers(models.Model):
     def _compute_pan_mail_rows(self):
         levels = dict(self.env['pan.mail.mailbox']._fields['sync_level']
                       ._description_selection(self.env))
+        providers = dict(PROVIDER_SELECTION)
         for user in self:
+            groups = []
+            mailbox = user.x_pan_mail_personal_mailbox_id.sudo()
+            if mailbox:
+                reason = mailbox._stop_reason()
+                if reason:
+                    stop = [{'key': 'reason', 'label': reason[0], 'tone': 'danger',
+                             'chevron': False}]
+                    if reason[1] == 'sign_in':
+                        stop.append({'key': 'sign_in', 'label': _('Sign In Again'),
+                                     'action': True, 'chevron': False})
+                    groups.append({'rows': stop})
             rows = []
             if user.x_pan_mail_connected:
                 rows.append({'key': 'signed_in', 'label': _('Signed In As'),
                              'value': user.x_pan_mail_connected_as or ''})
-                if user.x_pan_mail_personal_mailbox_id:
-                    rows.append({'key': 'sync_level', 'label': _('Sync Level'),
-                                 'value': levels.get(user.x_pan_mail_sync_level, '')})
-            user.x_pan_mail_rows = json.dumps({'groups': [{'rows': rows}] if rows else []})
+                if mailbox:
+                    rows += [
+                        {'key': 'my_mailbox', 'label': _('My Mailbox'),
+                         'value': mailbox.email or '', 'chevron': False},
+                        {'key': 'sync_level', 'label': _('Sync'),
+                         'value': levels.get(user.x_pan_mail_sync_level, '')},
+                        {'key': 'last_run', 'label': _('Last Run'),
+                         'value': mailbox.last_run_text or '', 'chevron': False},
+                    ]
+            if rows:
+                groups.append({'rows': rows})
+            # Empty when there is nothing to say, so the view hides the card.
+            user.x_pan_mail_rows = json.dumps({'groups': groups}) if groups else False
+
+            account = user.sudo().x_pan_mail_account_ids.filtered('connected')[:1]
             user.x_pan_mail_signed_in_rows = json.dumps({'groups': [
                 {'rows': [
-                    {'key': 'address', 'label': _('Signed In As'),
-                     'value': user.x_pan_mail_connected_as or '', 'chevron': False},
-                    {'key': 'default_mailbox', 'label': _('Default Mailbox'),
-                     'control': 'many2one', 'field': 'x_default_mailbox_id',
-                     'domain': "['|', ('mailbox_type', '=', 'shared'), '&', "
-                               "('mailbox_type', '=', 'personal'), ('owner_user_id', '=', id)]",
-                     'options': {'no_create': True, 'no_open': True}},
+                    {'key': 'address', 'label': _('Account'),
+                     'value': account.email or '', 'chevron': False},
+                    {'key': 'provider', 'label': _('Provider'),
+                     'value': providers.get(account.provider, '') if account else '',
+                     'chevron': False},
+                    {'key': 'connected_date', 'label': _('Signed In'),
+                     'value': short_stamp(user, account.connected_date), 'chevron': False},
                 ]},
                 {'rows': [
                     {'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
@@ -483,7 +509,8 @@ class ResUsers(models.Model):
         }
 
     def action_pan_mail_open_signed_in(self):
-        """Signed In As: the address, the default mailbox, Disconnect."""
+        """Signed In As: the account, its provider, when it signed in, and
+        Disconnect. The default mailbox stays on the user's own form."""
         return self._pan_mail_open_level(
             'pan_mail_pro.view_users_pan_mail_signed_in', _('Signed In As'))
 
@@ -495,6 +522,8 @@ class ResUsers(models.Model):
             return self.action_pan_mail_open_sync_level()
         if key == 'disconnect':
             return self.action_disconnect_mailbox()
+        if key == 'sign_in':
+            return self.action_connect_mailbox()
         return False
 
     def action_pan_mail_open_sync_level(self):
