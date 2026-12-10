@@ -496,29 +496,33 @@ class ResUsers(models.Model):
                 return Provider._pantalytics_connected(link=link)
         return False
 
-    def _pan_mail_open_level(self, view, name):
-        """A level of My Preferences' Mail Pro rows (15-drill-down.md): a
-        page, never a dialog. Stacked over the Preferences dialog it was a
-        dialog on a dialog, and a level opened from the Email Provider level
-        (Signed In As) belongs in that level's breadcrumb."""
+    def _pan_mail_open_level(self, view, name, page=False):
+        """A level of My Preferences' Mail Pro rows (15-drill-down.md). Over
+        the Preferences dialog rather than in place of it when the level
+        edits what Preferences saves (the Sync Level). `page`: a level that
+        only shows (Signed In As) opens as a page, never a dialog on a
+        dialog, and from the Email Provider level it sits in that level's
+        breadcrumb."""
         self.ensure_one()
         self._check_mailbox_is_mine()
-        return {
+        action = {
             'type': 'ir.actions.act_window',
             'name': name,
             'res_model': 'res.users',
             'res_id': self.id,
             'view_mode': 'form',
             'views': [(self.env.ref(view).id, 'form')],
-            'target': 'current',
-            'context': {'drill_title': name},
+            'target': 'current' if page else 'new',
         }
+        if page:
+            action['context'] = {'drill_title': name}
+        return action
 
     def action_pan_mail_open_signed_in(self):
         """Signed In As: the account, its provider, when it signed in, and
         Disconnect. The default mailbox stays on the user's own form."""
         return self._pan_mail_open_level(
-            'pan_mail_pro.view_users_pan_mail_signed_in', _('Signed In As'))
+            'pan_mail_pro.view_users_pan_mail_signed_in', _('Signed In As'), page=True)
 
     def action_open_row(self, key):
         """What a Mail Pro row of My Preferences opens (`mailpro_rows`)."""

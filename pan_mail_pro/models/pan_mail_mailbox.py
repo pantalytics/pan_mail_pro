@@ -1689,8 +1689,8 @@ class PanMailMailbox(models.Model):
         reply = self._test_mail_reply()
         if reply:
             groups.append({'rows': [self._row(
-                'reply', _('Reply'),
-                _('%(name)s \u00b7 on Contact', name=reply.author_id.name or reply.email_from),
+                'reply', _('Reply from %s', self.test_mail_to),
+                _('On %s', reply.author_id.name or reply.email_from),
                 chevron=False)]})
             groups.append({'rows': [self._action_row('open_record', _('Open Record')), start]})
             return groups
@@ -1706,7 +1706,7 @@ class PanMailMailbox(models.Model):
         groups.append({'rows': [
             self._row('no_reply', _('No Reply Yet'), count=1, chevron=False),
             self._action_row('send_test', _('Send Again')),
-            self._row('mail_log', _('Mail Log'), _('%s Sent', self._test_mails_sent())),
+            self._row('mail_log', _('Mail Log'), _('%s sent', self._test_mails_sent())),
         ]})
         groups.append({'rows': [start]})
         return groups

@@ -334,7 +334,8 @@ class TestFirstRunTestMail(_FirstRun):
         partner = self.env['res.partner'].browse(sent.res_id)
         self.reply(partner, sent)
         rows = self.rows()
-        self.assertEqual(rows['reply']['value'], '%s · on Contact' % partner.name)
+        self.assertEqual(rows['reply']['label'], 'Reply from %s' % self.mailbox.test_mail_to)
+        self.assertEqual(rows['reply']['value'], 'On %s' % partner.name)
         action = self.mailbox.action_open_row('open_record')
         self.assertEqual((action['res_model'], action['res_id']), ('res.partner', partner.id))
         self.assertIn('start_sync', rows)
@@ -346,7 +347,7 @@ class TestFirstRunTestMail(_FirstRun):
         rows = self.rows()
         self.assertEqual(rows['no_reply']['count'], 1)
         self.assertEqual(rows['send_test']['label'], 'Send Again')
-        self.assertEqual(rows['mail_log']['value'], '1 Sent')
+        self.assertEqual(rows['mail_log']['value'], '1 sent')
         self.assertIn('start_sync', rows)
 
     def test_check_now_runs_the_mailbox(self):

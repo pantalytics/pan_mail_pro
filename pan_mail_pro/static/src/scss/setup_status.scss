@@ -180,6 +180,14 @@ $mailpro-rows-primary: if(global-variable-exists(o-brand-primary), $o-brand-prim
     text-transform: uppercase;
 }
 
+// The card's title is the first run's count ("1 of 3 · Mail on your
+// records"), a sentence beside the page title on the canvas, not a section
+// header: it keeps its case.
+.o_mailpro_setup .o_mailpro_rows_title {
+    letter-spacing: normal;
+    text-transform: none;
+}
+
 .o_mailpro_advanced > summary {
     cursor: pointer;
     margin-bottom: 0.25rem;
