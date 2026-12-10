@@ -52,12 +52,12 @@
     </record>
 
     <!-- Menu: Settings → Technical → Email → Mail Pro → Mailbox access,
-         between Mail Routing (where did it go) and Errors (why did it not):
-         this one answers "may it, at all". -->
+         in developer mode, after the day-to-day screens: this one answers
+         "may it, at all". -->
     <menuitem id="menu_pan_mail_mailbox_access"
               name="Mailbox access"
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_mailbox_access"
-              sequence="52"
+              sequence="64"
               groups="-pan_mail_pro.group_mail_mailbox_manager,base.group_no_one"/>
 </odoo>

@@ -126,7 +126,7 @@
               name="All Communication"
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_mail_message_lens"
-              sequence="60"
+              sequence="80"
               groups="-base.group_system,base.group_no_one"/>
 
 </odoo>

@@ -153,6 +153,6 @@
               name="Email Accounts"
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_account"
-              sequence="30"
+              sequence="62"
               groups="-base.group_no_one,base.group_system"/>
 </odoo>
