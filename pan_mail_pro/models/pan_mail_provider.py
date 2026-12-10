@@ -519,11 +519,16 @@ class PanMailProvider(models.Model):
         still accepts? The one definition: Settings' Pantalytics Account row
         says Connected on exactly this answer, so the row and a sign-in
         through the app can never disagree. `link` is the row when the
-        caller already holds it (`ir.http`, once per page load)."""
+        caller already holds it (`ir.http`, once per page load).
+
+        Mail Pro's own key, or pan_apps' (`pan.mail.license._pan_apps_connects`):
+        the platform's Microsoft start takes either."""
+        License = self.env['pan.mail.license']
         if link is None:
-            link = self.env['pan.mail.license'].current()
-        return bool(link) and bool(link.key_encrypted) and link.status not in (
+            link = License.current()
+        own = bool(link) and bool(link.key_encrypted) and link.status not in (
             'not_connected', 'pending', 'invalid', 'revoked')
+        return own or License._pan_apps_connects()
 
     def _pantalytics_ready(self):
         """Usable: connected to Pantalytics, or holding the app's id from an

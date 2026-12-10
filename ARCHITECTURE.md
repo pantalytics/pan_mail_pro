@@ -3571,8 +3571,24 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   copy on either source: the section carries `staging` like the own
   heartbeat, pan_apps marks its answer staging on a copy, and
   `neutralization.pan_apps_says_staging` reads pan_apps' own answer too.
-  Signing a mailbox in through the Pantalytics app (`microsoft_start`) still
-  goes under Mail Pro's own key.
+  Signing a mailbox in through the Pantalytics app (`microsoft_start`) goes
+  under Mail Pro's own key while it lives, else under pan_apps'
+  (`_pan_apps_key`): the platform's start takes either and resolves
+  pan_apps' to the Mail Pro installation it carries on this Odoo.
+  `pan.mail.provider._pantalytics_connected` says yes on either
+  (`_pan_apps_connects`: pan_apps holds a live key and has no refusal for
+  Mail Pro).
+- **The Pantalytics Account row is pan_apps' connection** (19.0.57.0.0,
+  decision 2026-12-10). It reads connected when pan_apps is, or while a key
+  Mail Pro paired itself still lives (the running path until pan_apps
+  connects), with the workspace name as its value. Not connected, it opens
+  pan_apps' Connect; pan_apps waiting, its key is collected or its approval
+  page opens again; connected, the account page (plan, usage and billing),
+  whose last row, Connection, opens pan_apps' block in Settings
+  (`action_open_pan_apps`). Mail Pro's own Connect and Disconnect are no
+  longer offered there. The Inbox's gate still starts Mail Pro's own
+  pairing (`action_connect_open`), with the way back to the Inbox and the
+  copy's `staging` it carries.
   **Release order:** the platform, then pan_apps on every instance, then
   this version, then both `latest_version`s checked; a Mail Pro whose
   pan_apps is not installed is skipped from Odoo's module graph

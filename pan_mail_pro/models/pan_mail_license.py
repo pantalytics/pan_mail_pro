@@ -437,8 +437,8 @@ class PanMailLicense(models.Model):
                 and (not link.is_entitled() or paused))
 
     # The account page as rows (`mailpro_rows`): what Pantalytics last said
-    # and who connected, the actions in the link colour, Disconnect red and
-    # alone in the last card. A click is `action_open_row(key)`.
+    # and who connected, the actions in the link colour, and last the
+    # connection, which is pan_apps'. A click is `action_open_row(key)`.
     rows = fields.Text(compute='_compute_rows')
 
     @api.depends_context('uid', 'lang', 'tz')
@@ -505,10 +505,11 @@ class PanMailLicense(models.Model):
                                 'action': True, 'chevron': False})
             if actions:
                 groups.append({'rows': actions})
+            # The connection itself is pan_apps' (Connect, Disconnect, its
+            # status): one row there, the way every app on this Odoo reaches it.
             groups.append({'rows': [{
-                'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
-                'chevron': False,
-                'confirm': _('Mail stops coming into Odoo until you connect again.')}]})
+                'key': 'connection', 'label': _('Connection'),
+                'value': self._pan_apps_status()}]})
             link.rows = json.dumps({'groups': groups})
 
     def _when(self, value, date_only=False):
@@ -527,10 +528,8 @@ class PanMailLicense(models.Model):
             return self.action_open_dashboard()
         if key == 'check_again':
             return self.action_check_approval()
-        if key == 'connect_again':
-            return self.action_connect_open()
-        if key == 'disconnect':
-            return self.action_disconnect()
+        if key in ('connect_again', 'connection'):
+            return self.action_open_pan_apps()
         return False
 
     @api.depends('status')
@@ -1023,6 +1022,59 @@ class PanMailLicense(models.Model):
     def _pan_apps_connected(self):
         link = self.env['pan.apps.link'].current()
         return bool(link) and link.status == 'active'
+
+    @api.model
+    def _pan_apps_key(self):
+        """pan_apps' installation key while pan_apps is connected, else False.
+
+        A database paired only through pan_apps has no key of Mail Pro's
+        own; the platform takes this one for Mail Pro's own routes too (the
+        Microsoft start), and names the Mail Pro installation pan_apps
+        carries on this Odoo. Read as the system, and never kept here."""
+        link = self.env['pan.apps.link'].current()
+        return (link.key or False) if link and link.status == 'active' else False
+
+    @api.model
+    def _pan_apps_connects(self):
+        """Is Mail Pro connected through pan_apps: pan_apps holds a live key
+        and the platform has not refused Mail Pro through it
+        (`pan.apps.link.app_status`)."""
+        return bool(self._pan_apps_key()) and \
+            self.env['pan.apps.link'].app_status(CARRIED_CODE) in CARRIED_NOT_REFUSED
+
+    @api.model
+    def _pan_apps_status(self):
+        """pan_apps' connection in the words the account page shows."""
+        link = self.env['pan.apps.link'].current()
+        return {
+            'active': _('Connected'),
+            'pending': _('Waiting for Approval'),
+            'revoked': _('Disconnected'),
+            'invalid': _('Key Refused'),
+        }.get(link.status if link else '', _('Not Connected'))
+
+    @api.model
+    def action_open_pan_apps(self):
+        """pan_apps' own connection, the one Mail Pro connects through.
+
+        Connected or waiting for approval: its block in Settings, where its
+        status and Check approval are. Not connected: its Connect, the
+        approval page in this tab, which brings the browser back to Apps
+        with the key collected. Mail Pro's own pairing is no longer offered;
+        a database paired that way keeps its key until pan_apps connects."""
+        self._check_admin()
+        Apps = self.env['pan.apps.link']
+        apps = Apps.current()
+        if apps and apps.status in ('active', 'pending'):
+            return {
+                'type': 'ir.actions.act_window',
+                'name': _('Settings'),
+                'res_model': 'res.config.settings',
+                'view_mode': 'form',
+                'target': 'inline',
+                'context': {'module': 'general_settings', 'bin_size': False},
+            }
+        return Apps.action_connect()
 
     def _reports_in(self):
         """Can this row ask Pantalytics anything: its own key, or pan_apps."""
@@ -1578,7 +1630,8 @@ class PanMailLicense(models.Model):
         Pantalytics Mail Pro app (`pan.mail.provider.registration`).
 
         Sent under the installation key the heartbeat uses, so only a
-        connected Odoo can start one. The answer is a single-use state (15
+        connected Odoo can start one: Mail Pro's own, or pan_apps' on a
+        database connected through pan_apps alone (`_pan_apps_key`). The answer is a single-use state (15
         minutes), the app's client id and the platform's redirect URI, where
         Microsoft answers and which sends the browser on to `return_url`.
         Nothing about the person or the mailbox goes out: the address is
@@ -1596,9 +1649,18 @@ class PanMailLicense(models.Model):
         link = self.current()
         key = encryption_utils.decrypt_link_secret(self.env, link.key_encrypted) \
             if link and link.key_encrypted else False
-        if not key or link.status in ('not_connected', 'pending'):
+        if link and link.status in ('not_connected', 'pending'):
+            key = False
+        # Mail Pro's own key while it has a live one; pan_apps' otherwise,
+        # which the platform resolves to the Mail Pro it carries here.
+        apps_key = self._pan_apps_key()
+        start = {'return_url': return_url}
+        if key and (link.status not in DEAD_STATUSES or not apps_key):
+            code, body = link._post(MS_START_PATH, start, key=key)
+        elif apps_key:
+            code, body = self.env['pan.apps.link']._call(MS_START_PATH, start, key=apps_key)
+        else:
             raise UserError(pantalytics_not_connected())
-        code, body = link._post(MS_START_PATH, {'return_url': return_url}, key=key)
         if code == 200 and body.get('status') == 'ok':
             answer = {name: body.get(name) for name in ('state', 'client_id', 'redirect_uri')}
             if all(answer.values()) and str(answer['redirect_uri']).startswith('https://'):

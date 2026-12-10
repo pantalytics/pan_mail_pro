@@ -307,8 +307,9 @@ class Checks:
         self.page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
 
     def settings_account(self, row):
-        """The account row, connected: the account page, where Disconnect
-        lives. Who connected it, when it runs out, usage and billing."""
+        """The account row, connected: the account page. Who connected it,
+        when it runs out, usage and billing, and last the Connection row,
+        which is pan_apps'."""
         page = self.page
         self.click_row(row)
         try:
@@ -332,11 +333,15 @@ class Checks:
         actions = self.account_actions(form)
         if 'Usage and Billing' not in actions:
             self.fail(f'the account page offers {actions}, no "Usage and Billing"')
+        # The connection is pan_apps' (2026-12-10): the last card is one
+        # Connection row out to it, and Mail Pro disconnects nothing itself.
         groups = form.query_selector_all('.o_mailpro_rows_group')
         last = groups[-1].query_selector_all('.o_mailpro_row') if groups else []
-        if len(last) != 1 or last[0].get_attribute('data-key') != 'disconnect' \
-                or 'text-danger' not in (last[0].get_attribute('class') or ''):
-            self.fail('Disconnect is not a red row alone in the last card of the account page')
+        if len(last) != 1 or last[0].get_attribute('data-key') != 'connection' \
+                or 'text-danger' in (last[0].get_attribute('class') or ''):
+            self.fail('the last card of the account page is not the Connection row alone')
+        if form.query_selector('.o_mailpro_row[data-key=disconnect]'):
+            self.fail('the account page still offers Mail Pro\'s own Disconnect')
         if form.query_selector('.o_form_editable'):
             self.fail('the account page opened editable')
         self.error_free('the Pantalytics account page')

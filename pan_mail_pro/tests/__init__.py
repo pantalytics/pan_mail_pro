@@ -99,3 +99,4 @@ from . import test_mailbox_page
 from . import test_notification_hold
 from . import test_address_forms
 from . import test_copy_screens
+from . import test_pan_apps_connection
