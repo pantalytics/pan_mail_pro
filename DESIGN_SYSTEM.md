@@ -279,7 +279,8 @@ logic. The same widget draws the Email Provider level, from
   text-bg-danger` with a count takes the value's place, and nothing under
   the label: what broke is on the level the row opens, and a row that
   rolls a level up carries that level's counts added (the Email Provider
-  row counts its Sign In Again and a broken Notification Mailbox). After
+  row counts its Sign In Again and an app of the customer's own that needs
+  attention). After
   set-up means a mailbox exists: a Pantalytics link lost or an emptied
   domain list then is red, not "Set Up". A setup page that opens in red
   reads as a product that is already failing, so the first set-up has no
@@ -292,12 +293,18 @@ logic. The same widget draws the Email Provider level, from
   left out (Run Now, Check Now, Sign In, Disconnect), and one line at the
   top says "This is a copy. Mail goes to the test inbox, not to anyone." It
   is the only sentence a screen carries for it.
-- **One "Set Up" at a time.** During the first set-up the first row not done
-  reads "Set Up" in the link colour; the rows after it read "None".
+- **One "Set Up" at a time, and nothing after it.** During the first
+  set-up the card shows the rows up to and including the first one not
+  done, which reads "Set Up" in the link colour. A row that would read
+  "None" is not drawn (19.0.53.0.0): it says nothing but "not yet".
 - **Rows appear as the work reaches them, and never leave.** The account
-  alone at the start; Email Provider once connected; Internal Domains and
-  Mailboxes once a provider is signed in. A row whose step was reached stays
-  when its answer goes: it shows the reason, in red, rather than hiding.
+  alone at the start; Email Provider once connected; Mailboxes once a
+  provider is signed in and the internal domains are answered. A row whose
+  step was reached stays when its answer goes: it shows the reason, in red,
+  rather than hiding.
+- **The card is three rows**: Pantalytics Account, Email Provider,
+  Mailboxes. Internal Domains is a row of the Email Provider level: which
+  addresses are the company's own is a question about where its mail is.
 - **The value is one word or one number, never a list.** `Connected`,
   `Microsoft 365`, the one domain or `3 domains`, `4 mailboxes`. The list is
   one click away.
@@ -305,16 +312,21 @@ logic. The same widget draws the Email Provider level, from
   account row starts the pairing when there is none and opens the account
   page, where Disconnect lives, when there is. The provider row opens the
   Email Provider level: a choice of Microsoft 365, Google Workspace and Other
-  (IMAP/SMTP) while nobody is signed in, and once signed in the provider's
-  name as the title, Signed In As, My Mailbox and Internal Domains, the
-  Notification Mailbox with one grey footer naming the mailbox that sends for
-  now (#509), and Disconnect in red in a group of its own. The Notification
-  Mailbox is not on the overview: it is a question about the provider, not a
-  step of the set-up.
+  (IMAP/SMTP), each with its logo drawn inline in one colour, while nobody
+  is signed in, and once signed in the provider's name as the title, then
+  what is the company's: Provider (it opens the reader's own Signed In As),
+  Your Google App or Your Azure App when the app is the customer's own
+  (value: the end of its client id), Internal Domains, and Disconnect in red
+  in a group of its own, which signs everybody out. Who is signed in and
+  their own mailbox are each person's, on My Preferences; the notification
+  mailbox is a switch on the mailbox's page.
+- **Help is an icon, not a row.** Where a value is made elsewhere (the
+  Google OAuth client), a (?) after its label opens the guide in a new tab,
+  with an `aria-label` that says what it explains.
 - **No top-bar buttons and no status pills on a level.** Its title and its
   rows say it all; a pill beside the title is a second opinion of the rows.
 - **Copy is Title Case, as short as possible, no em-dash, no helper
-  sentence.** The footer under the Notification Mailbox is the one sentence.
+  sentence.**
 - **The card is one column, capped at 46rem**
   (`static/src/scss/setup_status.scss`): a label on the left and a chevron on
   the far right of a 2000px window are two things, not one row. That was a
@@ -351,8 +363,15 @@ markup in a view.
   list's last column and on a failed run. On the level, the reason is a red
   row of one to three words (Sign-In Expired, No Access, Could Not Connect),
   and the fix sits under it as action rows. Never a red line under a label,
-  never a sentence; what the provider said is in Errors (`pan.mail.error`)
+  never a sentence; what the provider said is in Issues (`pan.mail.error`)
   and the chatter.
+- **Issues is a list, the fix a link in it.** Severity, Mailbox, Problem,
+  How to Fix, When, Run; open ones by default. How to Fix is the same words
+  as the fix row on the mailbox's page, in the link colour, and a click on
+  it runs the fix rather than opening the row. A resolved issue has none.
+- **My Preferences says what is the person's own.** Signed In As, My
+  Mailbox, Sync, Last Run. When their own sync stopped, the reason in red
+  on top with Sign In Again under it.
 - **An action is a row in Odoo's link colour** (`$link-color`, #017e84 on
   17-20): Sign In, Edit Server Login, Check Now, Open Admin Center, Run Now,
   Catch Up, Skip Missed Mail, Unarchive. While it runs, a spinner takes its

@@ -70,7 +70,7 @@ Docs, `tools/` and CI sit at the repository root around it (ARCHITECTURE.md
 | `models/neutralization.py` | Is this database a copy? `database_is_copy`: Odoo neutralized it, or the platform's signed answer says staging (#384). Asked by `decrypt_value` (the hard gate) and by the callers that can say why. Only the license reads its own two secrets past the gate (`encryption_utils.decrypt_link_secret`) |
 | `models/res_partner.py` | Contact block list field |
 | `models/res_users.py` | A user's accounts, their connected flag, connect / disconnect, whether to nudge them, and the one mailbox setting they own: the sync level of their own address, on My Preferences |
-| `models/res_config_settings.py` | The Settings page: one card of four rows (`_setup_rows`: Pantalytics Account, Email Provider, Internal Domains, Mailboxes), each opened by `action_open_row`. "Set Up" in the link colour on the next step of the first setup, a red count only for what broke after it |
+| `models/res_config_settings.py` | The Settings page: one card of three rows (`_setup_rows`: Pantalytics Account, Email Provider, Mailboxes), each opened by `action_open_row`. During the first setup only the rows up to the next step show, that one saying "Set Up" in the link colour; a red count only for what broke after it |
 | `static/src/js/setup_rows.js` | `mailpro_rows`, the one rows widget (#508): the settings card, the Email Provider level, the mailbox page and its levels (Owner, Access, Sync, Runs, Mail Log), a run and My Preferences. A row is a label, a grey value and a chevron; actions (Run Now, Check Now) are rows, Archive and Disconnect red rows |
 | `models/encryption_utils.py` | Fernet at rest for every credential, and where the key comes from |
 | `models/ir_http.py` | The session flags: does this user still have to connect a mailbox, is this Odoo connected to Pantalytics, may the Inbox report how it is used, and is this database a copy (`pan_mail_copy`) |
@@ -516,8 +516,8 @@ typo; `tools/ci.sh` gives the same verdict locally in the same container.
 4. Return the normalized shape from `mail_provider_client.py`, not Graph's
 
 ### Debugging email issues
-1. Open Settings → Technical → Email → Mail Pro → Errors: every failure the
-   module caught, thirty days, grouped by code, traceback on the row. Then
+1. Open Settings → Technical → Email → Mail Pro → Issues: every failure the
+   module caught, thirty days, open ones first with their fix, traceback on the issue. Then
    the Odoo log for `[Outgoing Mail]` and `[Incoming Mail]` tags
 2. Verify credentials: `user.x_pan_mail_connected`, or ask the mailbox itself
    with `mailbox._has_working_credentials()`

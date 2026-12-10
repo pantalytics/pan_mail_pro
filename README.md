@@ -97,21 +97,34 @@ page it opens says what and offers the fix.
    listing Microsoft 365, Google Workspace and Other (IMAP/SMTP).
    Microsoft 365 signs in directly with the Pantalytics Mail Pro app.
    Google Workspace first asks for your OAuth client's Client ID and Client
-   Secret, with a **Create in Google Cloud** row that opens the console and a
-   **Sign In with Google** row once both are filled in. IMAP/SMTP has no
-   global credential; see below. Once signed in, the level shows **Signed In
-   As**, **My Mailbox**, **Internal Domains**, **Notification Mailbox** and a
-   red **Disconnect** row.
-3. **Internal Domains** - your own email domains. Required: no mailbox can
+   Secret, with a (?) beside Client ID that opens the guide on making them,
+   and a **Sign In with Google** row once both are filled in. IMAP/SMTP has
+   no global credential; see below. Once signed in, the level shows the
+   **Provider** (it opens your own sign-in), **Your Google App** (or **Your
+   Azure App** when you use your own Azure registration), **Internal
+   Domains** and a red **Disconnect** row that signs everybody out of the
+   provider, after a confirmation.
+
+   **Internal Domains** - your own email domains, a row of the Email
+   Provider level. Required: no mailbox can
    sync until this is answered. When an admin signs in, the domain of that
    address is filled in for you (never a public one like gmail.com), and
    their personal mailbox is created. Add a second domain on the list.
-4. **Mailboxes** - the addresses Mail Pro sends and receives on.
+3. **Mailboxes** - the addresses Mail Pro sends and receives on.
 
-The **Notification Mailbox** (on the Email Provider level) is the mailbox
-Odoo sends its own email from, like password resets. If none is ticked yet,
-the admin's own mailbox takes the job once it is connected, and the level
-says so. A shared one is best; pick another one whenever you like.
+The **notification mailbox** is the mailbox Odoo sends its own email from,
+like password resets: a switch on a mailbox's page. If none is ticked yet,
+the admin's own mailbox takes the job once it is connected. A shared one is
+best; pick another one whenever you like.
+
+What broke, and how to fix it, is on **Settings > Technical > Email > Mail Pro >
+Issues**: severity, mailbox, the problem in words and the row that fixes it,
+open ones first. Runs and the Mail Log sit beside it.
+
+Each user sees their own on **My Preferences > Mail Pro**: Signed In As (it
+opens the account, its provider and Disconnect), My Mailbox, Sync and Last
+Run. When their own sync stops, the reason shows in red with **Sign In
+Again** under it, and they get one message in their Odoo inbox.
 
 Who has connected a mailbox, and the invite for the rest, are on the user
 list. A database runs on one provider; switching means editing that row,

@@ -10,9 +10,9 @@ organization**, which a Microsoft 365 administrator presses once.
 
 ## Already on your own app registration?
 
-The **Email Provider** row of Settings, Mail Pro shows a red **1** and the
-line "Sign In Again". Open it and click **Signed In As** (it needs the
-Pantalytics Account row done). You sign in once straight away, and that is
+The **Email Provider** row of Settings, Mail Pro shows a red **1**. Open it,
+click **Your Azure App** and then **Use Mail Pro's Microsoft App** (it needs
+the Pantalytics Account row done). You sign in once straight away, and that is
 where an organization that wants an administrator's approval asks for it.
 The row then reads **Microsoft 365**. Your colleagues each see a banner asking them to sign in once
 too; their mail keeps working through your own app until they do. When the

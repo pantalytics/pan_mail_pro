@@ -465,7 +465,7 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 | `pan.mail.domain` | One row per internal domain; the one definition of "is this address ours?". Has its own list under Settings → Technical → Email → Mail Pro |
 | `pan.mail.setup` | Setup steps 2 to 5 and the phase three of them add up to (abstract). Step 1, the Pantalytics account, is `pan.mail.license` |
 | `pan.mail.license` | This database's link to a Pantalytics account: the pairing, the encrypted key, who connected and when, and the last signed entitlement. One row, created on the first Connect. `sync_allowed()` gates incoming sync and new accounts, `incoming_paused()` pauses incoming over the month's mails without a card (§9.17) |
-| `res.config.settings` | The setup card: four rows (the account, the provider, the domains, the mailboxes), computed by `_setup_rows()` and opened by `action_open_row()`. Holds no credentials of its own |
+| `res.config.settings` | The setup card: three rows (the account, the provider, the mailboxes), computed by `_setup_rows()` and opened by `action_open_row()`. During the first setup only the rows up to the next step show. Holds no credentials of its own |
 | `res.users` | Default mailbox + OAuth state; **no** token fields since 19.0.5.0.0 |
 | `res.partner` | Contact block list field (`x_email_sync_blocked`) |
 
@@ -494,7 +494,7 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 | `pan.mail.routing.log` | One row per delivered mail: rule, confidence, rejected candidates, and the run that read it |
 | `pan.mail.sync.run` | One pass of the sync over one mailbox (the fetch cron, Run Now, the access check): how much it read, linked, left out and failed. The mailbox's Sync page lists them as Runs; a run's mails are the routing log rows with its `run_id`. A day for an empty run, thirty for the rest |
 | `pan.mail.coverage` | Transient report: how much mail actually lands on a document |
-| `pan.mail.error` | One row per failure the module caught: a code from a fixed list, the flow, the mailbox, the exception and its traceback. Written on its own cursor so a rolled-back transaction keeps its row; thirty days. The codes of the last 24 hours ride the heartbeat (§7, §9.17) |
+| `pan.mail.error` | One row per failure the module caught: a code from a fixed list, the flow, the mailbox, the run it happened in (`run_ref`), the exception and its traceback. Written on its own cursor so a rolled-back transaction keeps its row; thirty days. Read as **Issues**: open or resolved, the problem in plain words and the row that fixes it. The codes of the last 24 hours ride the heartbeat (§7, §9.17) |
 
 **Reading it**
 
@@ -510,12 +510,16 @@ was one read-only lens and a queue, and a tile invites daily use of a
 diagnostic view. 19.0.10.0.0 gives the tile back to the Inbox, by that same
 test: a tile is a promise about how often a screen is opened, and this is where
 somebody answers customer mail all day. The diagnostics stayed where they were.
-Since 19.0.48.0.0 that menu shows three entries to everybody who may open it:
-Mailboxes, Internal Domains and Errors. Providers, Email Accounts, Mailbox
-Access, Mail Routing, Runs, Link Coverage and All Communication are in
-developer mode only (`base.group_no_one`); each stays reachable from the
-screen that leads to it (Runs from the Sync page, Mail Log from the mailbox,
-Access from its Advanced group), and the ACL on each model is unchanged.
+Since 19.0.53.0.0 that menu shows four entries to the mailbox managers:
+Mailboxes, Runs, Issues and Mail Log (the Mail Pro canvas, B2). Internal
+Domains left the menu for the Email Provider level, and Errors is Issues.
+Providers, Email Accounts, Mailbox Access, Link Coverage and All
+Communication are in developer mode only (`base.group_no_one`); each stays
+reachable from the screen that leads to it (Access from its Advanced
+group), and the ACL on each model is unchanged. A menu's groups are
+added to on upgrade and only lose one named with a minus, so Runs and Mail
+Log name `-base.group_no_one` (and Mail Log `-base.group_system`) beside
+the manager group.
 
 `pan.mail.conversation` is every internal user's, since 19.0.27.0.0. Until
 then it was the Mailbox Manager group's, which made the Inbox a screen for the
@@ -2472,9 +2476,32 @@ through. The same count turns `sync_ok` false.
 `_record()` is private: a Python call site inside the module, never RPC.
 Adding a failure to catch is adding a code to `CODES` and one `_record()` call
 at the catch site. The list is under Settings → Technical → Email → Mail Pro →
-**Errors**, grouped by code, and a row opens on the traceback. The server log
-line stays; this is the copy that survives the week and can be read from a
-screen by the person who runs the database.
+**Issues**. The server log line stays; this is the copy that survives the
+week and can be read from a screen by the person who runs the database.
+
+**A row is an Issue** (19.0.53.0.0, Connector Pro's model): a warning or an
+error that always says how to fix it. The list's columns are Severity
+(`level`), Mailbox, Problem, How to Fix, When and Run, open ones by default,
+filters for errors and warnings, grouped by mailbox or severity. Problem and
+fix are computed from the code, and for the codes whose problem is the
+provider's answer (`KIND_CODES`) from the message by `failure_kind`, the
+same reading the mailbox's red row uses: `_problem_and_fix()` gives a short
+sentence and a fix key, `fix_label()` the words (the mailbox's own
+`_fix_row` where it has one, so a fix reads the same on both screens) and
+`open_fix()` the existing action behind it. Nothing new to fix with.
+
+`run_ref` is the run the failure happened in, an integer and not a
+Many2one: `_record` writes on its own cursor, and a foreign key to a run
+row the other transaction has not committed would refuse the insert. The
+run is passed in (`run=`) or read off the fetch's context (`RUN_CTX`).
+`state` is `open` until something says otherwise: a run that goes through
+resolves its mailbox's open `incoming`, `access` and `oauth` issues
+(`pan.mail.sync.run._finish`, an access run only `access`), a delivered mail
+its `outgoing` ones (`mail.mail._after_acceptance`), and the autovacuum
+settles whatever is still open after a week (`OPEN_DAYS`).
+`migrations/19.0.53.0.0` adds the column without touching a row: every old
+row starts resolved and the newest per mailbox and code of the last day
+opens.
 
 Three decisions:
 
@@ -3115,17 +3142,24 @@ row, made when the Email Provider row is first opened.
 reads this row's `status` (`res.config.settings.x_provider_status`): the
 provider's name once somebody signed in, "Set Up" before that during the
 first setup, and a red count after it. The count is the sum of the level's
-own red counts (`level_count()`): Sign In Again, an own Azure app on Signed
-In As, a notification mailbox that broke. It used to read
+own red counts (`level_count()`): Sign In Again, or Your Google App / Your
+Azure App when the app itself needs attention. It used to read
 `credentials_set`, which through Mail Pro's Microsoft app is true the moment
 the Odoo is paired, so the old checklist read green "Microsoft 365" over a
 form that read Not Connected (3 Nov, 19.0.33.1.2). The phase does not
 follow: `pan.mail.setup.answers()` keeps reading the credentials, because a
 phase that waited for a sign-in would stop sync on every upgraded database.
 
-The Notification Mailbox row of the level (#387, #509) reads "Set Up" until
-a mailbox carries the flag, with a grey footer naming the administrator's own
-mailbox that sends the system email meanwhile, and its address once one does.
+Signed in, the level holds what is the company's (19.0.53.0.0, the Mail Pro
+canvas S5 and G3): **Provider** (it opens the reader's own Signed In As),
+the app it signs in through when that is the customer's own (**Your Google
+App**, **Your Azure App**, with the end of the client id; none on Mail Pro's
+own Microsoft app), **Internal Domains**, and **Disconnect** in red, alone,
+behind a confirm (`action_disconnect_provider`): every sign-in on the
+provider lets go of its credentials, everybody's, and the accounts stay.
+Who is signed in and their own mailbox are each person's, on My
+Preferences. The notification mailbox is a switch on the mailbox's own
+page, not a row here (#387, #509).
 The flag itself hides and skips nothing any more: the first mailbox
 anyone adds is their own and carries the flag on its own, so its sync level,
 its owner's sync level on My Preferences, its place in the Inbox and the
@@ -3575,10 +3609,15 @@ carries the system email -- is the workspace's, and stays under Settings with
 the mailbox managers.
 
 So the ladder appears twice and is stored once. On the mailbox's Sync page it
-is the Sync Level row. On **My Preferences → Mail Pro** (A4) it is a Sync Level
-row beside Signed In As, each opening its level over the dialog
-(`x_pan_mail_rows`, `action_open_row`); the level is the same slider and
-grid (§3):
+is the Sync Level row. On **My Preferences → Mail Pro** (B1) it is the Sync
+row, with Signed In As, My Mailbox and Last Run beside it; Signed In As and
+Sync each open their level over the dialog (`x_pan_mail_rows`,
+`action_open_row`). Signed In As (B3) is the account, its provider, when it
+signed in, and Disconnect. When the user's own sync stopped, the reason sits
+on top in red with **Sign In Again** under it, and the owner was told once,
+in their Odoo inbox, by the stop's own chatter message
+(`_record_sync_failure`, once per stop, never per failed run). The Sync
+level is the same slider and grid (§3):
 `res.users.x_pan_mail_sync_level`, computed from the user's own personal
 mailbox and written back to it. The selection comes from
 `pan.mail.mailbox._fields['sync_level']`, so a rung added to the ladder cannot
@@ -3737,10 +3776,11 @@ What the move guarantees is that nothing stops in between.
   Microsoft and Google account to `own`, except on a database that already
   signed in through the app on 19.0.31.0.0.
 - *The switch is one click.* **Use Mail Pro's Microsoft App**, the last
-  row of the Your Azure App level (opened from Signed In As), while the row
+  row of the Your Azure App level (the row of that name on the Email Provider
+level), while the row
   is on its own app (`pan.mail.provider.action_switch_to_pantalytics`). No confirm: it only
   sends the administrator to Microsoft. While the row is on its own app
-  (`x_microsoft_on_own_app`) the level's Signed In As row carries a red 1
+  (`x_microsoft_on_own_app`) the level's Your Azure App row carries a red 1
   and opens the own app's values one level down, and the settings card's
   Email Provider row carries that count (#369). Accounts still refreshing
   through the old app do not keep the count: that is each mailbox's status
