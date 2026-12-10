@@ -35,7 +35,8 @@ from ..models.mail_provider_client import PROVIDER_CLIENTS, get_provider_client
 from ..models.neutralization import COPY_FROM_HEADER
 from .common import MailProTestCase, build_email, let_smtp_send, send_and_capture
 
-MARKER = 'This is a copy. Mail goes to the test inbox, not to anyone.'
+# A label, not a sentence (the Mail Pro canvas, V11 and V17).
+MARKER = '>Staging<'
 MODULE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -447,9 +448,9 @@ class TestCopyMarker(MailProTestCase):
         self.env['ir.config_parameter'].sudo().set_param('database.is_neutralized', 'True')
         self.assertTrue(Settings.create({}).x_is_copy)
 
+        # The card says it in its Pantalytics Account row, no line above it.
         arch = self.env.ref('pan_mail_pro.res_config_settings_view_form').arch
-        self.assertIn(MARKER, arch)
-        self.assertIn('invisible="not x_is_copy"', arch)
+        self.assertNotIn('o_mailpro_copy_marker', arch)
 
     def test_the_first_onchange_fills_the_copy_fields(self):
         """The web client opens a form with one onchange over every field,

@@ -5,7 +5,7 @@ import logging
 import re
 
 import pytz
-from odoo import fields, models, api, _
+from odoo import fields, models, api, tools, _
 from odoo.exceptions import AccessError, ValidationError, UserError
 from .mail_provider_client import (
     ADDRESS_KIND_TYPES,
@@ -18,6 +18,7 @@ from .mail_provider_client import (
 )
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
+from .pan_mail_setup import REPLY_WAIT, TEST_INBOX_URL_PARAM
 from .pan_mail_mailbox_cursor import SYNC_STATE_FIELDS
 from .pan_mail_domain import (
     HOST_RE, MAX_DOMAIN_LENGTH, address_key, ascii_host, normalize_address,
@@ -616,6 +617,17 @@ class PanMailMailbox(models.Model):
     # SYNC_FAILURE_LIMIT runs in a row turns it off itself (Stopped), and
     # Run Now or turning it on again resumes it.
     sync_enabled = fields.Boolean(string='Sync', default=True, tracking=True)
+    # The first run's test mail (the Mail Pro canvas, V12 to V17): the outside
+    # address it goes to, and the message it is on the contact of that
+    # address. The reply is a later message on the same contact
+    # (`_test_mail_reply`); nothing else is kept.
+    test_mail_to = fields.Char(
+        string='Send To',
+        help='An address outside the company, one you can reply from: the test '
+             'mail goes there, and the reply proves mail comes back in.')
+    test_mail_message_id = fields.Many2one(
+        'mail.message', string='Test Mail', ondelete='set null', readonly=True,
+        copy=False)
     error_message = fields.Text(
         string='Last Error',
         readonly=True,
@@ -1476,13 +1488,20 @@ class PanMailMailbox(models.Model):
     rows_sync_level = fields.Text(compute='_compute_rows_sync_level')
 
     @api.depends('owner_user_id', 'is_notification_mailbox', 'alias_id', 'sync_enabled',
-                 'active', 'email')
+                 'active', 'email', 'sync_level', 'test_mail_message_id')
+    @api.depends_context('uid')
     def _compute_rows_main(self):
         """The mailbox page: Owner, Sync and Routing; the Mail Log; Advanced
         (Notification Mailbox, Access, Errors); Archive alone at the end. A
-        new mailbox picks its owner and nothing else until it is saved."""
+        new mailbox picks its owner and nothing else until it is saved.
+        During the first run the admin's own mailbox is the test mail instead
+        (`_first_run_groups`)."""
         logs = self._today_counts('pan.mail.routing.log', 'create_date')
+        first = self.env['pan.mail.setup'].first_run_mailbox()
         for record in self:
+            if first and record._origin.id == first.id:
+                record.rows_main = json.dumps({'groups': record._first_run_groups()})
+                continue
             owner_select = {
                 'key': 'owner_pick', 'label': _('Owner'), 'control': 'many2one',
                 'field': 'owner_user_id', 'required': record.is_notification_mailbox,
@@ -1639,10 +1658,186 @@ class PanMailMailbox(models.Model):
                     'set_by', _('Set By'), record.owner_user_id.name, chevron=False)]})
             record.rows_sync_level = json.dumps({'groups': groups})
 
+    # -------------------------------------------------------------------------
+    # The first run's test mail (the Mail Pro canvas, V12 to V17)
+    # -------------------------------------------------------------------------
+
+    def _first_run_groups(self):
+        """The admin's own mailbox while the first run proves mail with it:
+        its address and sync level; then Send Test Mail; once sent, the reply
+        waited for (Check Now), found (Open Record), or not come (No Reply
+        Yet, after `REPLY_WAIT`); Start Sync ends the first run. On a copy
+        the mail went to the test inbox, which is where to look."""
+        self.ensure_one()
+        levels = dict(self._fields['sync_level']._description_selection(self.env))
+        groups = [{'rows': [
+            self._row('address', _('Address'), self.email, chevron=False),
+            self._row('sync_level', _('Sync'), levels.get(self.sync_level)),
+        ]}]
+        sent = self.test_mail_message_id
+        start = self._action_row('start_sync', _('Start Sync'))
+        if not sent:
+            groups.append({'rows': [self._action_row('send_test', _('Send Test Mail'))]})
+            return groups
+        if self.is_copy:
+            rows = [self._row('test_inbox', _('Test Mail'), _('Test Inbox'), chevron=False)]
+            if self._test_inbox_url():
+                rows.append(self._action_row('open_test_inbox', _('Open Test Inbox')))
+            groups.append({'rows': rows})
+            groups.append({'rows': [start]})
+            return groups
+        reply = self._test_mail_reply()
+        if reply:
+            groups.append({'rows': [self._row(
+                'reply', _('Reply from %s', self.test_mail_to),
+                _('On %s', reply.author_id.name or reply.email_from),
+                chevron=False)]})
+            groups.append({'rows': [self._action_row('open_record', _('Open Record')), start]})
+            return groups
+        if fields.Datetime.now() - sent.date < REPLY_WAIT:
+            rows = [self._row('reply_waiting', _('Reply from %s', self.test_mail_to),
+                              _('Waiting'), chevron=False)]
+            webmail = self._webmail_row()
+            if webmail:
+                rows.append(webmail)
+            rows.append(self._action_row('check_now', _('Check Now')))
+            groups.append({'rows': rows})
+            return groups
+        groups.append({'rows': [
+            self._row('no_reply', _('No Reply Yet'), count=1, chevron=False),
+            self._action_row('send_test', _('Send Again')),
+            self._row('mail_log', _('Mail Log'), _('%s sent', self._test_mails_sent())),
+        ]})
+        groups.append({'rows': [start]})
+        return groups
+
+    # Webmail the test address is read in, by its domain: Open Gmail / Open
+    # Outlook beside Check Now (V13). Anything else has no row.
+    WEBMAIL = {
+        'gmail.com': ('Gmail', 'https://mail.google.com/'),
+        'googlemail.com': ('Gmail', 'https://mail.google.com/'),
+        'outlook.com': ('Outlook', 'https://outlook.live.com/mail/'),
+        'hotmail.com': ('Outlook', 'https://outlook.live.com/mail/'),
+        'live.com': ('Outlook', 'https://outlook.live.com/mail/'),
+    }
+
+    def _webmail_row(self):
+        domain = (self.test_mail_to or '').rpartition('@')[2].strip().lower()
+        if domain not in self.WEBMAIL:
+            return None
+        return self._action_row('open_webmail', _('Open %s', self.WEBMAIL[domain][0]))
+
+    def _test_inbox_url(self):
+        """The host's catcher, where a copy's mail goes (MailHog, Mailpit):
+        named by `pan_mail_pro.test_inbox_url`, since no host says where it is."""
+        return self.env['ir.config_parameter'].sudo().get_param(TEST_INBOX_URL_PARAM)
+
+    def _test_mails_sent(self):
+        sent = self.test_mail_message_id
+        if not sent:
+            return 0
+        return self.env['mail.message'].sudo().search_count([
+            ('model', '=', sent.model), ('res_id', '=', sent.res_id),
+            ('author_id', '=', sent.author_id.id), ('subject', '=', sent.subject)])
+
+    def _test_mail_reply(self):
+        """The reply to the test mail: a mail that came in on the contact it
+        went to, after it, from somebody else than its author."""
+        sent = self.test_mail_message_id.sudo()
+        if not sent or not sent.res_id:
+            return self.env['mail.message']
+        return self.env['mail.message'].sudo().search([
+            ('model', '=', sent.model), ('res_id', '=', sent.res_id),
+            ('id', '>', sent.id), ('message_type', '=', 'email'),
+            ('author_id', '!=', sent.author_id.id),
+        ], order='id', limit=1)
+
+    def action_open_test_mail(self):
+        """Send Test Mail: the address to send it to, in a small form of its
+        own. A row holds no text field (15-drill-down.md)."""
+        self.ensure_one()
+        self._check_manager()
+        return {
+            'type': 'ir.actions.act_window',
+            'name': _('Send Test Mail'),
+            'res_model': self._name,
+            'res_id': self.id,
+            'view_mode': 'form',
+            'views': [(self.env.ref('pan_mail_pro.view_pan_mail_mailbox_test_mail_form').id,
+                       'form')],
+            'target': 'new',
+        }
+
+    def action_send_test_mail(self):
+        """From Odoo, through this mailbox, to the outside address: a message
+        on the contact of that address, as any mail to a customer is. Its
+        reply lands on the same contact."""
+        self.ensure_one()
+        self._check_manager()
+        # The notification mail is created as the system, past
+        # `mail.mail._check_mailbox_permission`: without this a manager could
+        # send from a colleague's personal mailbox, with that colleague's token.
+        if not self._is_sendable_by(self.env.user, archived_ok=database_is_copy(self.env)):
+            raise AccessError(_('Only the owner of %s can send a test mail from it.', self.email))
+        address = tools.email_normalize(self.test_mail_to or '')
+        if not address:
+            raise UserError(_('Enter the address to send the test mail to.'))
+        if self.env['pan.mail.domain'].is_internal(address):
+            raise UserError(_(
+                '%s is one of your own domains, and Mail Pro keeps internal mail '
+                'out of Odoo. Use an address outside the company, such as a '
+                'personal one.', address))
+        partner = self.env['res.partner'].sudo().with_context(
+            active_test=False).search([('email_normalized', '=', address)], limit=1) \
+            or self.env['res.partner'].sudo().create({'name': address, 'email': address})
+        message = partner.with_user(self.env.user).with_context(
+            send_from_mailbox_id=self.id, mail_post_autofollow=False,
+        ).message_post(
+            subject=_('Mail Pro Test Mail'),
+            body=_('This mail was sent from Odoo through %s. Reply to it: the '
+                   'reply comes back in on this contact.', self.email),
+            partner_ids=[partner.id],
+            message_type='comment',
+            subtype_xmlid='mail.mt_comment',
+        )
+        self.sudo().write({'test_mail_to': address, 'test_mail_message_id': message.id})
+        _logger.info('[Outgoing Mail] Test mail from %s to %s', self.email, address)
+        return {'type': 'ir.actions.act_window_close'}
+
+    def action_start_sync(self):
+        """Start Sync: the mailbox syncs from now on and the first run is
+        over; back to Settings, where the card has every row."""
+        self.ensure_one()
+        self._check_manager()
+        self.write({'sync_enabled': True})
+        self.env['pan.mail.setup'].finish_first_run()
+        from .res_users import SETTINGS_URL  # here: res_users loads after this model
+        return {'type': 'ir.actions.act_url', 'target': 'self', 'url': SETTINGS_URL}
+
+    def _check_reply_now(self):
+        """Check Now: one run of this mailbox, which reads the reply in."""
+        result = self.action_sync_now()
+        if isinstance(result, dict) and result.get('tag') == 'display_notification':
+            return result
+        return False
+
+    def _open_test_record(self):
+        reply = self._test_mail_reply() or self.test_mail_message_id
+        return {'type': 'ir.actions.act_window', 'res_model': reply.model,
+                'res_id': reply.res_id, 'view_mode': 'form', 'views': [(False, 'form')],
+                'target': 'current'}
+
     def action_open_row(self, key):
         """What a row of the mailbox page or one of its levels opens
         (`mailpro_rows`): the existing action behind it, nothing new."""
         self.ensure_one()
+        if key == 'open_webmail':
+            domain = (self.test_mail_to or '').rpartition('@')[2].strip().lower()
+            return {'type': 'ir.actions.act_url', 'target': 'new',
+                    'url': self.WEBMAIL[domain][1]} if domain in self.WEBMAIL else False
+        if key == 'open_test_inbox':
+            url = self._test_inbox_url()
+            return {'type': 'ir.actions.act_url', 'target': 'new', 'url': url} if url else False
         actions = {
             'owner': self.action_open_owner,
             'sync': self.action_open_sync,
@@ -1662,6 +1857,10 @@ class PanMailMailbox(models.Model):
             'admin_center': self.action_open_admin_center,
             'pick_owner': self.action_open_owner,
             'provider': self._open_email_provider,
+            'send_test': self.action_open_test_mail,
+            'check_now': self._check_reply_now,
+            'open_record': self._open_test_record,
+            'start_sync': self.action_start_sync,
         }
         if key not in actions:
             return False
@@ -2048,8 +2247,17 @@ class PanMailMailbox(models.Model):
                        if record.id not in has_row])
         if is_first:
             self._activate_smtp_takeover()
+        records._first_run_ends_with_a_sync()
         records._verify_on_save()
         return records
+
+    def _first_run_ends_with_a_sync(self):
+        """A mailbox that syncs ends the first run for good. Without the
+        parameter, `first_run_done` would turn false again the day every
+        mailbox is off (stopped by failures, or switched off), and the admin's
+        stopped mailbox would show the test mail in place of what broke."""
+        if any(record.sync_enabled for record in self):
+            self.env['pan.mail.setup'].finish_first_run()
 
     def _verify_on_save(self):
         """Ask the provider about a mailbox the moment the form saves it, so
@@ -2310,6 +2518,8 @@ class PanMailMailbox(models.Model):
                 if mailbox[name] and new_start < mailbox[name]
             }
             mailbox.write(moved)
+        if vals.get('sync_enabled'):
+            self._first_run_ends_with_a_sync()
         if 'email' in vals or 'owner_user_id' in vals:
             self._verify_on_save()
         return result

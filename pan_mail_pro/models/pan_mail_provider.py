@@ -93,6 +93,11 @@ MS_APP_RETURN_PATH = '/mail_pro/microsoft/return'
 # like the confirm-it's-you round (controllers/main.py), so only the browser
 # that started it can finish it.
 MS_APP_SESSION_KEY = 'pan_mail_ms_app'
+# How the last sign-in of this session ended when it ended on the Email
+# Provider level rather than signed in (the Mail Pro canvas, E1): `{'kind':
+# 'approval'}` while Microsoft asks for an administrator's approval. Set by
+# the consent callback, cleared by the next sign-in that works.
+SIGN_IN_OUTCOME_KEY = 'pan_mail_sign_in_outcome'
 
 
 # What Azure accepts as the first path segment of a login URL: the directory
@@ -276,6 +281,9 @@ class PanMailProvider(models.Model):
     # notification mailbox, and Disconnect.
     level_title = fields.Char(compute='_compute_level')
     level_rows = fields.Text(compute='_compute_level')
+    # The Internal Domains level of the first run (the Mail Pro canvas, V9):
+    # the proposed domains as rows, ticked or not, and Save Domains.
+    domain_rows = fields.Text(compute='_compute_domain_rows')
     # A copy (docs/plans/staging.md): the level shows who production signed
     # in as, under one line saying so, with nothing red and no sign-in.
     is_copy = fields.Boolean(compute='_compute_is_copy')
@@ -693,7 +701,7 @@ class PanMailProvider(models.Model):
                 groups = record._signed_in_groups()
             elif record._in_use():
                 # Mailboxes or sign-ins on this provider: it is the one, and
-                # nobody is signed in to it now. Three tiles would offer to
+                # nobody is signed in to it now. A choice would offer to
                 # move every mailbox to another provider with one click.
                 record.level_title = record.level_label()
                 groups = [{'rows': [{
@@ -701,8 +709,22 @@ class PanMailProvider(models.Model):
                     'chevron': False, 'count': 1}]}]
             else:
                 record.level_title = _('Email Provider')
-                groups = [{'rows': record._choice_rows()}]
+                groups = record._choice_groups()
             record.level_rows = json.dumps({'groups': groups})
+
+    @api.depends_context('uid')
+    def _compute_domain_rows(self):
+        setup = self.env['pan.mail.setup']
+        for record in self:
+            proposed = setup.proposed_domains()
+            rows = [{'key': 'domain:%s' % name, 'label': display_host(name),
+                     'pick': True, 'check': on, 'chevron': False}
+                    for name, on in proposed]
+            groups = [{'rows': rows}] if rows else []
+            groups.append({'rows': [{'key': 'save_domains', 'label': _('Save Domains'),
+                                     'action': True, 'chevron': False,
+                                     'disabled': not any(on for _name, on in proposed)}]})
+            record.domain_rows = json.dumps({'groups': groups})
 
     @api.depends_context('uid')
     def _compute_notification_rows(self):
@@ -775,15 +797,80 @@ class PanMailProvider(models.Model):
             or self.env['pan.mail.mailbox'].sudo().search_count(domain, limit=1))
 
     def _choice_rows(self):
-        """Nothing signed in: where the company's mail lives."""
-        microsoft = {'key': 'outlook', 'label': _('Microsoft 365'), 'glyph': 'microsoft'}
-        if not self._pantalytics_connected():
-            microsoft.update(disabled=True, reason=_('Connect Pantalytics First'))
+        """The three providers, as the Provider pop-up offers them."""
         return [
-            microsoft,
+            {'key': 'outlook', 'label': _('Microsoft 365'), 'glyph': 'microsoft'},
             {'key': 'gmail', 'label': _('Google Workspace'), 'glyph': 'google'},
             {'key': 'imap', 'label': _('Other (IMAP/SMTP)'), 'glyph': 'envelope'},
         ]
+
+    def _choice_groups(self):
+        """Nothing signed in yet (the Mail Pro canvas, V3, V6 and V7): the
+        Provider as a pop-up in its row, then the sign-in that provider asks
+        for. Google Workspace first wants its own app, one level down;
+        IMAP/SMTP its server and login, on the account. A sign-in that ended
+        on Microsoft's approval screen says so in red (E1)."""
+        self.ensure_one()
+        groups = [{'rows': [{'key': 'provider', 'label': _('Provider'),
+                             'control': 'select', 'field': 'provider'}]}]
+        if self.provider == 'gmail':
+            app = {'key': 'app', 'label': _('Client ID')}
+            if self.client_id:
+                app['value'] = '\u2026' + self.client_id[-12:]
+            else:
+                app['todo'] = True
+            settle_set_up(self.env, [app])
+            groups.append({'title': _('Your Google App'), 'rows': [app]})
+            sign_in = {'key': 'sign_in', 'label': _('Sign In with Google'),
+                       'action': True, 'chevron': False}
+            if not self.credentials_set:
+                sign_in.update(disabled=True, reason=_('Set Up Your Google App First'))
+            groups.append({'rows': [sign_in]})
+        elif self.provider == 'imap':
+            groups.append({'rows': [{'key': 'sign_in', 'label': _('Sign In'),
+                                     'action': True, 'chevron': False}]})
+        else:
+            sign_in = {'key': 'sign_in', 'label': _('Sign In with Microsoft'),
+                       'action': True, 'chevron': False}
+            if self.registration != 'own' and not self._pantalytics_connected():
+                sign_in.update(disabled=True, reason=_('Connect Pantalytics First'))
+            if self._sign_in_outcome() == 'approval':
+                groups[0]['rows'].append({
+                    'key': 'approval', 'label': _('Admin Approval Needed'), 'count': 1})
+                groups.append({'rows': [{
+                    'key': 'copy_approval', 'label': _('Copy Approval Link'),
+                    'action': True, 'chevron': False}, sign_in]})
+            else:
+                groups.append({'rows': [sign_in]})
+        return groups
+
+    @api.model
+    def _sign_in_outcome(self):
+        """`approval` while this session's last sign-in ended on Microsoft
+        asking for an administrator's approval (`SIGN_IN_OUTCOME_KEY`)."""
+        if not request:
+            return None
+        return (request.session.get(SIGN_IN_OUTCOME_KEY) or {}).get('kind')
+
+    def _other_account(self):
+        """The address the reader signed in with when it is not the one on
+        their user, while the first run has made no mailbox yet (the Mail
+        Pro canvas, E2): a shared address such as info@ signed in by mistake
+        would become the admin's own mailbox. None otherwise."""
+        self.ensure_one()
+        setup = self.env['pan.mail.setup']
+        if setup.first_run_done() or self.env['pan.mail.mailbox'].sudo().search_count(
+                [], limit=1):
+            return None
+        own = (self.env.user.email or '').strip().lower()
+        if '@' not in own:
+            return None
+        account = self.env['pan.mail.account'].sudo().search([
+            ('user_id', '=', self.env.uid), ('provider', '=', self.provider),
+            ('connected', '=', True)], limit=1)
+        if account.email and account.email.strip().lower() != own:
+            return account
+        return None
 
     def _signed_in_groups(self, on_copy=False):
         """Signed in: what is the company's and nobody's own (the Mail Pro
@@ -798,14 +885,32 @@ class PanMailProvider(models.Model):
         self.ensure_one()
         seen = bool(self.env['pan.mail.mailbox'].sudo().search_count([], limit=1))
         provider = {'key': 'provider_name', 'label': _('Provider'),
-                    'value': self.level_label()}
-        if on_copy:
-            provider['chevron'] = False
+                    'value': self.level_label(), 'chevron': False}
         rows = [provider]
+        other = None if on_copy else self._other_account()
+        if other:
+            # E2: signed in as another address than the reader's own. The
+            # red row takes it as theirs after all; Sign In Again picks
+            # another account.
+            return [{'rows': rows + [{
+                'key': 'other_account', 'label': _('Other Account'),
+                'value': other.email, 'count': 1, 'chevron': False,
+                'confirm': _('Use %s as your own address in Odoo?', other.email),
+            }]}, {'rows': [{'key': 'sign_in_again', 'label': _('Sign In Again'),
+                            'action': True, 'chevron': False}]}]
+        mine = self.env['pan.mail.account'].sudo().search([
+            ('user_id', '=', self.env.uid), ('provider', '=', self.provider),
+            ('connected', '=', True)], limit=1)
+        if mine and not on_copy:
+            rows.append({'key': 'signed_in_as', 'label': _('Signed In As'),
+                         'value': mine.email})
         app = self._app_row(on_copy)
         if app:
             rows.append(app)
-        rows.append(domains_row(self.env, seen))
+        domains = domains_row(self.env, seen)
+        if on_copy:
+            domains['chevron'] = False
+        rows.append(domains)
         settle_set_up(self.env, rows)
         groups = [{'rows': rows}]
         if not on_copy:
@@ -874,12 +979,35 @@ class PanMailProvider(models.Model):
             return False
         if key == 'provider_name':
             return self._open_my_sign_in()
+        if key == 'signed_in_as':
+            return self.env.user.action_pan_mail_open_signed_in()
+        if key == 'copy_approval':
+            return self._copy_approval_link()
+        if key == 'approval':
+            return {'type': 'ir.actions.act_url', 'target': 'self',
+                    'url': '/mail_pro/connect?admin_consent=1'}
+        if key == 'other_account':
+            other = self._other_account()
+            if other:
+                self.env.user.sudo().email = other.email
+            return False
+        if key == 'sign_in_again':
+            return self.with_context(pan_mail_prompt='select_account')._sign_in_from_form()
+        if key.startswith('domain:'):
+            self.env['pan.mail.setup'].toggle_proposed_domain(key[len('domain:'):])
+            return False
+        if key == 'save_domains':
+            self.env['pan.mail.setup'].save_proposed_domains()
+            from .res_users import SETTINGS_URL
+            return {'type': 'ir.actions.act_url', 'target': 'self', 'url': SETTINGS_URL}
         if key == 'my_mailbox':
             personal = self.env.user.x_pan_mail_personal_mailbox_id
             if not personal:
                 return self.action_connect_myself()
             return self._open_mailbox(personal)
         if key == 'domains':
+            if self.env['pan.mail.setup'].proposed_domains():
+                return self._open_domains_level()
             return self.env['ir.actions.act_window']._for_xml_id(
                 'pan_mail_pro.action_pan_mail_domain')
         if key == 'notification':
@@ -893,6 +1021,36 @@ class PanMailProvider(models.Model):
         if key == 'disconnect':
             return self.action_disconnect_provider()
         return False
+
+    def _open_domains_level(self):
+        """The Internal Domains level of the first run: the domains the
+        sign-in proposed, each ticked or not, and Save Domains."""
+        title = _('Internal Domains')
+        return {
+            'type': 'ir.actions.act_window',
+            'name': title,
+            'res_model': self._name,
+            'res_id': self.id,
+            'view_mode': 'form',
+            'views': [(self.env.ref(
+                'pan_mail_pro.view_pan_mail_provider_domains_form').id, 'form')],
+            'target': 'current',
+            'context': {'drill_title': title},
+        }
+
+    def _copy_approval_link(self):
+        """Copy Approval Link (the Mail Pro canvas, E1): the address an
+        administrator of the Microsoft organization opens to approve Mail Pro
+        once, for everybody. It is this Odoo's own approval route, so they
+        sign in to Odoo first and the round comes back here."""
+        base = self.env['ir.config_parameter'].sudo().get_param('web.base.url') or ''
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'pan_mail_pro.copy_text',
+            'params': {'text': base.rstrip('/') + '/mail_pro/connect?admin_consent=1',
+                       'message': _('Approval link copied. Send it to an administrator '
+                                    'of your Microsoft 365 organization.')},
+        }
 
     def _open_my_sign_in(self):
         """The Provider row: the reader's own sign-in on it (Signed In As,

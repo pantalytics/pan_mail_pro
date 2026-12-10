@@ -31,14 +31,37 @@
         <field name="name">pan.mail.provider.form</field>
         <field name="model">pan.mail.provider</field>
         <field name="arch" type="xml">
-            <form string="Email Provider" create="0" delete="0" duplicate="0" edit="0" class="o_mailpro_level">
+            <form string="Email Provider" create="0" delete="0" duplicate="0" class="o_mailpro_level">
                 <sheet>
                     <field name="is_copy" invisible="1"/>
-                    <div class="o_mailpro_copy_marker" role="status" invisible="not is_copy">This is a copy. Mail goes to the test inbox, not to anyone.</div>
+                    <div class="o_mailpro_copy_marker" role="status" invisible="not is_copy">Staging</div>
                     <div class="oe_title">
                         <h1><field name="level_title" readonly="1"/></h1>
                     </div>
+                    <!-- The Provider pop-up is this field, drawn in its row
+                         (`control`); declared so the record carries it, and
+                         hidden by class, not invisible="1" (CLAUDE.md). -->
+                    <field name="provider" class="d-none"/>
                     <field name="level_rows" widget="mailpro_rows" nolabel="1" readonly="1"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- Internal Domains, the first run's level (the Mail Pro canvas, V9):
+         the domains the sign-in proposed, each ticked or not, and Save
+         Domains. Once saved, the row opens the list of domains instead. -->
+    <record id="view_pan_mail_provider_domains_form" model="ir.ui.view">
+        <field name="name">pan.mail.provider.form.domains</field>
+        <field name="model">pan.mail.provider</field>
+        <field name="priority">40</field>
+        <field name="arch" type="xml">
+            <form string="Internal Domains" create="0" delete="0" duplicate="0" edit="0" class="o_mailpro_level">
+                <sheet>
+                    <div class="oe_title">
+                        <h1>Internal Domains</h1>
+                    </div>
+                    <field name="domain_rows" widget="mailpro_rows" nolabel="1" readonly="1"/>
                 </sheet>
             </form>
         </field>

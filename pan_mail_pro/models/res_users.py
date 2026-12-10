@@ -359,9 +359,13 @@ class ResUsers(models.Model):
         # move off an own app registration is one click on Microsoft's side
         # too rather than an account picker.
         self._pan_mail_remember_back()
+        # Sign In Again after the wrong account (the Mail Pro canvas, E2):
+        # the provider's account picker, not the address signed in before.
+        prompt = self.env.context.get('pan_mail_prompt') or None
+        login_hint = None if prompt else (account.email or None)
         app_row = self.env['pan.mail.provider']._pantalytics_row(provider)
         if app_row:
-            url, _state = app_row._pantalytics_sign_in(login_hint=account.email or None)
+            url, _state = app_row._pantalytics_sign_in(login_hint=login_hint, prompt=prompt)
             return {'type': 'ir.actions.act_url', 'url': url, 'target': 'self'}
 
         state = client.generate_oauth_state()
@@ -373,7 +377,7 @@ class ResUsers(models.Model):
             'type': 'ir.actions.act_url',
             'url': client.get_authorization_url(
                 oauth_redirect_uri(self.env, provider), state=state,
-                login_hint=account.email or None),
+                login_hint=login_hint, prompt=prompt),
             'target': 'self',
         }
 
@@ -492,27 +496,33 @@ class ResUsers(models.Model):
                 return Provider._pantalytics_connected(link=link)
         return False
 
-    def _pan_mail_open_level(self, view, name):
+    def _pan_mail_open_level(self, view, name, page=False):
         """A level of My Preferences' Mail Pro rows (15-drill-down.md). Over
-        the Preferences dialog rather than in place of it: Preferences is a
-        dialog already, and closing the level lands back on its rows."""
+        the Preferences dialog rather than in place of it when the level
+        edits what Preferences saves (the Sync Level). `page`: a level that
+        only shows (Signed In As) opens as a page, never a dialog on a
+        dialog, and from the Email Provider level it sits in that level's
+        breadcrumb."""
         self.ensure_one()
         self._check_mailbox_is_mine()
-        return {
+        action = {
             'type': 'ir.actions.act_window',
             'name': name,
             'res_model': 'res.users',
             'res_id': self.id,
             'view_mode': 'form',
             'views': [(self.env.ref(view).id, 'form')],
-            'target': 'new',
+            'target': 'current' if page else 'new',
         }
+        if page:
+            action['context'] = {'drill_title': name}
+        return action
 
     def action_pan_mail_open_signed_in(self):
         """Signed In As: the account, its provider, when it signed in, and
         Disconnect. The default mailbox stays on the user's own form."""
         return self._pan_mail_open_level(
-            'pan_mail_pro.view_users_pan_mail_signed_in', _('Signed In As'))
+            'pan_mail_pro.view_users_pan_mail_signed_in', _('Signed In As'), page=True)
 
     def action_open_row(self, key):
         """What a Mail Pro row of My Preferences opens (`mailpro_rows`)."""

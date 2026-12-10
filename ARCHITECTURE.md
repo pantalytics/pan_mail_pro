@@ -1130,8 +1130,8 @@ Three properties are worth naming, because each was a bug first:
 
 - **The card is the status (#508).** There is no banner at the top of the
   settings page. One card of rows (`res.config.settings._setup_rows()`, drawn
-  by the `mailpro_rows` widget): Pantalytics Account, Email Provider, Internal
-  Domains, Mailboxes, each a label, a grey value and a chevron, the whole row
+  by the `mailpro_rows` widget): Pantalytics Account, Email Provider,
+  Mailboxes, each a label, a grey value and a chevron, the whole row
   the click. Red is a count badge in place of the value, nothing under the
   label, and only for what broke after set-up (a stopped mailbox is a red 1
   on the mailboxes row; why is on the page the row opens). During the first set-up there is no red: rows appear one step at a
@@ -1140,6 +1140,31 @@ Three properties are worth naming, because each was a bug first:
   the Email Provider level (`pan.mail.provider.level_rows`), with one grey
   footer naming the mailbox that sends while none is ticked (#509).
   `docs/plans/setup-flow.md` is the design.
+- **The first run is proved, not configured (Setup v3, 19.0.54.0.0).**
+  Until the first run is over (`pan.mail.setup.first_run_done`: Start Sync
+  was pressed, the parameter `pan_mail_pro.first_run_done`, or a mailbox
+  already syncs) the card's group carries "N of 3 · Mail on your records",
+  N the rows reached, and the Mailboxes row stays its step whatever the
+  mailbox says. The steps, each a state of a screen that exists:
+  the Email Provider level asks the Provider as a pop-up in its row and
+  offers that provider's sign-in; a sign-in Microsoft held for an
+  administrator's approval comes back as a red row on that level with Copy
+  Approval Link (`SIGN_IN_OUTCOME_KEY`, the session's), and one made as an
+  address other than the admin's own as a red Other Account with Sign In
+  Again. Signed in, the callback **proposes** the internal domains (the
+  address's own and the tenant's verified ones, `tenant_domains` on the
+  contract, Graph's `/organization` under `User.Read`) into the parameter
+  `pan_mail_pro.proposed_domains`, and saves nothing: the gate stays shut
+  until the admin ticks them on the Internal Domains level and presses Save
+  Domains, which makes their own mailbox with its sync off
+  (`claim_first_mailbox`). That mailbox's page is then the test mail
+  (`pan.mail.mailbox._first_run_groups`): Send Test Mail to an outside
+  address, posted on that address's contact through this mailbox; the
+  reply is the next emailed message on the same contact from somebody else
+  (Check Now runs the mailbox once); after `REPLY_WAIT` it reads No Reply
+  Yet. On a copy the mail goes to the catcher (§9.9) and the run carries on.
+  No model: the address and the message are two columns on the mailbox,
+  and the reply is found, not stored.
 - **Half a provider is no provider.** Choosing one and filling in its
   application registration were two steps; a provider without its registration
   cannot do anything, so they are one answer. Two steps that can never be

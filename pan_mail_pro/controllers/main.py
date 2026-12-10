@@ -12,7 +12,7 @@ from ..models.mail_provider_client import (
 )
 from ..models.pan_mail_domain import normalize_address
 from ..models.pan_mail_license import CONNECT_BACK_KEY
-from ..models.pan_mail_provider import MS_APP_SESSION_KEY
+from ..models.pan_mail_provider import MS_APP_SESSION_KEY, SIGN_IN_OUTCOME_KEY
 from ..models.res_users import (
     INBOX_URL,
     SETTINGS_URL,
@@ -319,8 +319,13 @@ class MailProOAuthController(http.Controller):
                           provider, error, kwargs.get('error_description'))
             if sign_in and client.needs_admin_consent(error, kwargs.get('error_description')):
                 # The tenant wants an administrator to approve the app first.
-                # Once, for everybody: the page offers that step rather than
-                # Microsoft's code.
+                # Once, for everybody. An Odoo administrator lands back on
+                # the Email Provider level, which says so in its Provider
+                # row and offers the approval link to pass on (the Mail Pro
+                # canvas, E1); anybody else gets the page with that step.
+                if user.has_group('base.group_system'):
+                    request.session[SIGN_IN_OUTCOME_KEY] = {'kind': 'approval'}
+                    return request.redirect(_sign_in_back())
                 return _result_page(False, _('Approval needed'), _(
                     'Your Microsoft 365 organization asks an administrator to '
                     'approve Mail Pro once. Are you that administrator? Approve '
@@ -411,7 +416,14 @@ class MailProOAuthController(http.Controller):
                 with request.env.cr.savepoint():
                     self._retry_error_mailboxes(user, provider)
                     setup = request.env['pan.mail.setup']
-                    setup.propose_internal_domain(user, email)
+                    if setup.first_run_done():
+                        setup.propose_internal_domain(user, email)
+                    else:
+                        # The first run proposes and the admin saves, on the
+                        # Internal Domains level: the address's own domain
+                        # and the ones the organization verified.
+                        setup.propose_internal_domains(
+                            user, email, client.tenant_domains(tokens['access_token']))
                     if not request.env['pan.mail.domain'].configuration_error():
                         self._claim_personal_mailbox(user, provider, email)
                         setup.propose_notification_mailbox(user, email)
@@ -444,6 +456,7 @@ class MailProOAuthController(http.Controller):
         they read the account that was just stored."""
         back = _sign_in_back()
         request.session.pop(SIGN_IN_BACK_KEY, None)
+        request.session.pop(SIGN_IN_OUTCOME_KEY, None)
         request.session[SIGN_IN_NOTICE_KEY] = {'type': kind, 'message': message}
         return request.redirect(back)
 
@@ -626,10 +639,13 @@ class MailProOAuthController(http.Controller):
         if not existing:
             # Personal by construction: the account created a moment ago
             # carries this very address, which is what the type is derived from.
+            # During the first run its sync waits for Start Sync, after the
+            # test mail (`pan.mail.setup.first_run_mailbox`).
             mailbox = Mailbox.create({
                 'email': email,
                 'provider': provider,
                 'owner_user_id': user.id,
+                'sync_enabled': request.env['pan.mail.setup'].first_run_done(),
             })
             user.sudo().write({'x_default_mailbox_id': mailbox.id})
             _logger.info('[OAuth] Created personal mailbox %s for %s', email, user.login)

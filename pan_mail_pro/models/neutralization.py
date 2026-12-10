@@ -57,11 +57,12 @@ COPY_FROM_HEADER = 'X-Mail-Pro-Mailbox'
 
 
 def copy_line(env):
-    """The one line a copy's screens carry: what it is, where its mail goes.
+    """The label a copy's screens carry (the Mail Pro canvas, V11): a word,
+    not a sentence.
     The views that cannot call this (Settings, the mailbox, the provider, the
     Inbox) carry the same words, and `tests/test_copy_screens.py` holds them
     to it."""
-    return env._('This is a copy. Mail goes to the test inbox, not to anyone.')
+    return env._('Staging')
 
 
 def database_is_neutralized(env):
