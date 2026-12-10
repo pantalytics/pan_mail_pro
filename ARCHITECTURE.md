@@ -1149,7 +1149,12 @@ Three properties are worth naming, because each was a bug first:
   the Email Provider level asks the Provider as a pop-up in its row and
   offers that provider's sign-in; a sign-in Microsoft held for an
   administrator's approval comes back as a red row on that level with Copy
-  Approval Link (`SIGN_IN_OUTCOME_KEY`, the session's), and one made as an
+  Approval Link (`SIGN_IN_OUTCOME_KEY`, the session's). So does one that
+  never came back: Microsoft's "Admin approval required" page has no way
+  back to Odoo, so a sign-in through the Pantalytics app still unanswered
+  `SIGN_IN_UNANSWERED_AFTER` (five minutes) after its start reads as the
+  same approval, there and on the reader's own My Preferences rows (#519).
+  Any answer spends the round, a new start restarts the clock. One made as an
   address other than the admin's own as a red Other Account with Sign In
   Again. Signed in, the callback **proposes** the internal domains (the
   address's own and the tenant's verified ones, `tenant_domains` on the
