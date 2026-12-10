@@ -52,6 +52,7 @@ encrypting the placeholder itself.
 """
 import json
 import logging
+import time
 import re
 
 from odoo import _, api, fields, models
@@ -98,6 +99,13 @@ MS_APP_SESSION_KEY = 'pan_mail_ms_app'
 # 'approval'}` while Microsoft asks for an administrator's approval. Set by
 # the consent callback, cleared by the next sign-in that works.
 SIGN_IN_OUTCOME_KEY = 'pan_mail_sign_in_outcome'
+# A sign-in through the Pantalytics app that has not come back this long
+# after it started reads as the same approval (#519): Microsoft's "Admin
+# approval required" page has no way back to Odoo but a sign-in as an
+# administrator, so a person who closes it leaves no callback and no log
+# line. The start's time rides in `MS_APP_SESSION_KEY`; any answer at all
+# spends that entry, and a new start puts a fresh time in it.
+SIGN_IN_UNANSWERED_AFTER = 5 * 60
 
 
 # What Azure accepts as the first path segment of a login URL: the directory
@@ -563,6 +571,7 @@ class PanMailProvider(models.Model):
             'code_verifier': verifier,
             'redirect_uri': answer['redirect_uri'],
             'admin_consent': bool(admin_consent),
+            'started': time.time(),
         }
         return url, answer['state']
 
@@ -847,10 +856,19 @@ class PanMailProvider(models.Model):
     @api.model
     def _sign_in_outcome(self):
         """`approval` while this session's last sign-in ended on Microsoft
-        asking for an administrator's approval (`SIGN_IN_OUTCOME_KEY`)."""
+        asking for an administrator's approval (`SIGN_IN_OUTCOME_KEY`), or
+        never came back at all (`SIGN_IN_UNANSWERED_AFTER`)."""
         if not request:
             return None
-        return (request.session.get(SIGN_IN_OUTCOME_KEY) or {}).get('kind')
+        outcome = (request.session.get(SIGN_IN_OUTCOME_KEY) or {}).get('kind')
+        if outcome:
+            return outcome
+        pending = request.session.get(MS_APP_SESSION_KEY) or {}
+        started = pending.get('started')
+        if started and not pending.get('admin_consent') \
+                and time.time() - started > SIGN_IN_UNANSWERED_AFTER:
+            return 'approval'
+        return None
 
     def _other_account(self):
         """The address the reader signed in with when it is not the one on
