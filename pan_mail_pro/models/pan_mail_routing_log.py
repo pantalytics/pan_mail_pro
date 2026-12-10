@@ -80,10 +80,10 @@ class PanMailRoutingLog(models.Model):
 
     outcome = fields.Selection(
         [
-            ('threaded', 'Linked to an existing record'),
-            ('created', 'New record created'),
-            ('fallback', 'Contact chatter (no match)'),
-            ('sent_item', 'Sent item logged on contact'),
+            ('threaded', 'On an existing record'),
+            ('created', 'On a new record'),
+            ('fallback', 'On the contact, no matching record'),
+            ('sent_item', 'Sent mail, on the contact'),
         ],
         string='Outcome',
         required=True,
@@ -192,15 +192,50 @@ class PanMailRoutingLog(models.Model):
                 or (log.outcome == 'created' and log.candidate_count > 0)
             )
 
+    # Where the mail is now, as a person reads it: the record it was routed
+    # to, or, when it fell back, the contact whose chatter holds it. The
+    # fallback writes no destination of its own, and an empty "Landed on"
+    # read as a mail that landed nowhere.
+    landed_on = fields.Char(string='Landed On', compute='_compute_landed_on')
+
+    @api.depends('target_name', 'mail_message_id.model', 'mail_message_id.res_id')
+    def _compute_landed_on(self):
+        for log in self:
+            name = log.target_name
+            message = log.sudo().mail_message_id
+            if not name and message.model and message.res_id and message.model in self.env:
+                record = self.env[message.model].sudo().browse(message.res_id).exists()
+                name = record.display_name if record else False
+            log.landed_on = name or False
+
+    def _landed_record(self):
+        """(model, id) of the record the mail is on now, or (False, False)."""
+        self.ensure_one()
+        if self.model and self.res_id:
+            return self.model, self.res_id
+        message = self.sudo().mail_message_id
+        return (message.model, message.res_id) if message.model and message.res_id \
+            else (False, False)
+
+    # A run's Mails rows (15-drill-down.md): Odoo's badge widget draws a
+    # Char, so the red count a mail that waits for review carries is one.
+    review_badge = fields.Char(string='Review', compute='_compute_review_badge')
+
+    @api.depends('needs_review', 'reviewed')
+    def _compute_review_badge(self):
+        for log in self:
+            log.review_badge = '1' if log.needs_review and not log.reviewed else False
+
     def action_open_target(self):
         """Open the record this mail was routed to."""
         self.ensure_one()
-        if not self.model or not self.res_id or self.model not in self.env:
+        model, res_id = self._landed_record()
+        if not model or not res_id or model not in self.env:
             return False
         return {
             'type': 'ir.actions.act_window',
-            'res_model': self.model,
-            'res_id': self.res_id,
+            'res_model': model,
+            'res_id': res_id,
             'view_mode': 'form',
             'target': 'current',
         }

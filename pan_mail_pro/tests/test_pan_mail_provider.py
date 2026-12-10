@@ -136,18 +136,25 @@ class TestProviderCredentials(TransactionCase):
         self.assertFalse(row.redirect_uri)
 
     def test_the_fields_are_labelled_the_way_the_console_labels_them(self):
-        """Azure calls them Application (client) ID, Client Secret Value and
-        Directory (tenant) ID. A form that renames them makes the admin
-        translate while copying, which is how a secret ends up in the tenant
-        box. Google's console uses its own two names and has no tenant.
-        Microsoft's three are read-only since #369 (an own Azure app is a
-        deprecated state), but they still name what the admin finds in Azure."""
+        """Google's console calls them Client ID and Client Secret; a form
+        that renames them makes the admin translate while copying. Only the
+        Google Workspace level asks for them since #508: Microsoft 365 signs
+        in through the Pantalytics app, with nothing to type."""
         arch = self.env['pan.mail.provider'].get_view(
-            self.env.ref('pan_mail_pro.view_pan_mail_provider_form').id, 'form')['arch']
-        for label in ('Application (client) ID', 'Client Secret Value',
-                      'Directory (tenant) ID'):
+            self.env.ref('pan_mail_pro.view_pan_mail_provider_google_form').id, 'form')['arch']
+        for label in ('Client ID', 'Client Secret'):
             with self.subTest(label=label):
                 self.assertIn(label, arch)
+        self.assertNotIn('tenant', arch)
+
+    def test_the_google_level_links_its_guide_from_a_help_icon(self):
+        """How to make the client is the guide's, one (?) beside Client ID
+        away; the console link that sat in its own row is gone."""
+        arch = self.env['pan.mail.provider'].get_view(
+            self.env.ref('pan_mail_pro.view_pan_mail_provider_google_form').id, 'form')['arch']
+        self.assertNotIn('Create in Google Cloud', arch)
+        self.assertIn('href="https://pantalytics.odoo.com/knowledge/article/116"', arch)
+        self.assertIn('aria-label="How to create a Google app"', arch)
 
     def test_the_name_is_the_label_not_the_code(self):
         """`_rec_name = 'provider'` showed the raw selection value everywhere a

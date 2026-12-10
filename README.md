@@ -82,32 +82,49 @@ Then **Apps → Update Apps List → Mail Pro → Install** on every host.
 ## Setup
 
 After installing the module, go to **Settings** → scroll to **Mail Pro** and
-press **Connect to Pantalytics** (see
+click the **Pantalytics Account** row (see
 [docs/getting-started/connect-pantalytics.md](docs/getting-started/connect-pantalytics.md)).
 
-The page is a checklist of five steps. Step 1 is that connection, and its
-arrow opens the account page (who connected, plan, usage and billing,
-disconnect); the arrow on each of the other lines opens the table where it
-is answered:
+The page is one card of rows: a label, a grey value and a chevron, and the
+whole row opens the page behind it. During the first setup the rows appear
+one at a time, and the next one to do says **Set Up** in the link colour.
+After setup a row carries a red count only when something on it broke; the
+page it opens says what and offers the fix.
 
-2. **Email provider** - where your mail is hosted (Microsoft 365, Google
-   Workspace or IMAP/SMTP). Microsoft 365 signs in with the Pantalytics Mail
-   Pro app: open the step and press **Sign in with Microsoft**. To use
-   Google Workspace or IMAP/SMTP, change the Provider on that form. Google's
-   OAuth client goes on the same provider form, which shows the redirect URI to paste back into
-   the provider's console. IMAP/SMTP has no global credential; see below.
-3. **Internal domains** - your own email domains. Required: no mailbox can sync
-   until this is answered. When an admin connects their own mailbox, the
-   domain of that address is filled in for you (never a public one like
-   gmail.com). An empty list offers the domains it can read off the
-   database (never the Odoo host) beside New. Add a second domain or change
-   it on the list.
-4. **Mailboxes** - the addresses Mail Pro sends and receives on. Done once
-   one of them is signed in and working.
-5. **Notification mailbox** - the mailbox Odoo sends its own email from,
-   like password resets. If none is ticked yet, the admin's own mailbox takes
-   the job once it is connected. A shared one is best; pick another one from
-   the mailbox list whenever you like.
+1. **Pantalytics Account** - that connection. The row opens the account page
+   (who connected, plan, usage and billing, disconnect).
+2. **Email Provider** - where your mail is hosted. The row opens a level
+   listing Microsoft 365, Google Workspace and Other (IMAP/SMTP).
+   Microsoft 365 signs in directly with the Pantalytics Mail Pro app.
+   Google Workspace first asks for your OAuth client's Client ID and Client
+   Secret, with a (?) beside Client ID that opens the guide on making them,
+   and a **Sign In with Google** row once both are filled in. IMAP/SMTP has
+   no global credential; see below. Once signed in, the level shows the
+   **Provider** (it opens your own sign-in), **Your Google App** (or **Your
+   Azure App** when you use your own Azure registration), **Internal
+   Domains** and a red **Disconnect** row that signs everybody out of the
+   provider, after a confirmation.
+
+   **Internal Domains** - your own email domains, a row of the Email
+   Provider level. Required: no mailbox can
+   sync until this is answered. When an admin signs in, the domain of that
+   address is filled in for you (never a public one like gmail.com), and
+   their personal mailbox is created. Add a second domain on the list.
+3. **Mailboxes** - the addresses Mail Pro sends and receives on.
+
+The **notification mailbox** is the mailbox Odoo sends its own email from,
+like password resets: a switch on a mailbox's page. If none is ticked yet,
+the admin's own mailbox takes the job once it is connected. A shared one is
+best; pick another one whenever you like.
+
+What broke, and how to fix it, is on **Settings > Technical > Email > Mail Pro >
+Issues**: severity, mailbox, the problem in words and the row that fixes it,
+open ones first. Runs and the Mail Log sit beside it.
+
+Each user sees their own on **My Preferences > Mail Pro**: Signed In As (it
+opens the account, its provider and Disconnect), My Mailbox, Sync and Last
+Run. When their own sync stops, the reason shows in red with **Sign In
+Again** under it, and they get one message in their Odoo inbox.
 
 Who has connected a mailbox, and the invite for the rest, are on the user
 list. A database runs on one provider; switching means editing that row,
@@ -115,7 +132,7 @@ and the provider's console issues a new client secret for it.
 
 You can invite users before any of this is finished. Mail Pro leaves SMTP alone
 until the first mailbox exists, and once it does, invitations and password
-resets wait in the queue until step 5 is done rather than being dropped.
+resets wait in the queue until a notification mailbox can send rather than being dropped.
 
 ### IMAP/SMTP mailboxes (Soverin and friends)
 
@@ -164,7 +181,7 @@ email composer shows a warning banner saying so.
 
 ## Mailbox Configuration
 
-Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the arrow on step 4 of the checklist)
+Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the Mailboxes row on the Mail Pro settings card)
 
 ### Mailbox Types
 
@@ -303,7 +320,7 @@ Mail Pro** tell you whether it is going where you expect:
 |--------|--------------------|
 | **All Communication** | Every mail, with the document it landed on |
 | **Link Coverage** | How much of it lands on a document at all |
-| **Mail Routing** | Which rule placed each mail, and what it rejected |
+| **Mail Log** | Which rule placed each mail, and what it rejected |
 
 The Mail Routing log flags two cases for review: mail that fell back to a
 contact's chatter (delivered, but nobody is looking there), and mail that

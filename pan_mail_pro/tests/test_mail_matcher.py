@@ -369,6 +369,36 @@ class TestMailMatcher(TransactionCase):
         for candidate in decision['candidates']:
             self.assertLess(candidate['confidence'], AUTO_ROUTE_CONFIDENCE)
 
+    def test_a_team_mailbox_keeps_its_alias_over_a_quoted_reference(self):
+        """#494: facturen@ routes to a Documents folder, and a vendor's
+        invoice mail quoting the PO it bills must still land there. The
+        order is offered as a suggestion, not taken."""
+        order = self._sale_order()
+        self._route_mailbox_to('crm.lead')
+
+        decision = self.matcher._match(
+            self._message(subject='Factuur bij %s' % order.name),
+            mailbox=self.mailbox,
+            partner=self.customer,
+        )
+
+        self.assertFalse(decision['model'], 'the alias decides a new conversation')
+        found = [c for c in decision['candidates'] if c['rule'] == RULE_RECORD_REFERENCE]
+        self.assertEqual([(c['model'], c['res_id']) for c in found], [('sale.order', order.id)])
+        self.assertLess(found[0]['confidence'], AUTO_ROUTE_CONFIDENCE)
+
+    def test_a_team_mailbox_still_routes_a_reference_of_its_own_kind(self):
+        order = self._sale_order()
+        self._route_mailbox_to('sale.order')
+
+        decision = self.matcher._match(
+            self._message(subject='Vraag over %s' % order.name),
+            mailbox=self.mailbox,
+            partner=self.customer,
+        )
+
+        self.assertEqual((decision['model'], decision['res_id']), ('sale.order', order.id))
+
     def test_subject_reference_ignores_words_and_dates(self):
         """A token needs a letter and a digit, which is what keeps this cheap.
 

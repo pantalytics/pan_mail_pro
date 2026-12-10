@@ -5,6 +5,7 @@ A run per pass, its counts, the stop after SYNC_FAILURE_LIMIT failed runs and
 the way back, the one status word, and the Sync page as a second form of the
 same record.
 """
+import json
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -130,6 +131,43 @@ class TestSyncRun(TransactionCase):
         self.mailbox.alias_id = False
         self.assertFalse(self.mailbox.route_to_team)
 
+    def test_routing_is_a_row_of_the_mailbox_page(self):
+        """Connecting a shared mailbox to a team is done on the mailbox
+        itself, not a page down, and the Sync page no longer carries it."""
+        main = self.env.ref('pan_mail_pro.view_pan_mail_mailbox_form')
+        arch = etree.fromstring(self.mailbox.get_view(main.id)['arch'])
+        field = arch.xpath('//field[@name="alias_id"]')
+        self.assertTrue(field)
+        self.assertNotIn('sync_level', field[0].get('invisible') or '')
+        self.assertIn('pan_mail_alias_target', field[0].get('context') or '')
+        sync = self.env.ref('pan_mail_pro.view_pan_mail_mailbox_sync_form')
+        arch = etree.fromstring(self.mailbox.get_view(sync.id)['arch'])
+        self.assertFalse(arch.xpath('//field[@name="alias_id"]'))
+
+    def test_routing_below_known_contacts_says_it_routes_nothing(self):
+        alias = self._alias()
+        Mailbox = self.env['pan.mail.mailbox']
+        for level in ('replies', 'both'):
+            self.assertTrue(Mailbox.new({'alias_id': alias.id, 'sync_level': level})
+                            .routing_problem, level)
+        for level in ('contacts', 'everyone'):
+            self.assertFalse(Mailbox.new({'alias_id': alias.id, 'sync_level': level})
+                             .routing_problem, level)
+        self.assertFalse(Mailbox.new({'sync_level': 'replies'}).routing_problem)
+
+    def test_the_routing_row_names_where_the_alias_leads(self):
+        alias = self._alias()
+        self.assertEqual(alias.display_name, 'mailpro-route-test')
+        shown = alias.with_context(pan_mail_alias_target=True).display_name
+        self.assertTrue(shown.startswith('mailpro-route-test \u2192 '), shown)
+        self.assertIn(alias.alias_model_id.name, shown)
+
+    def _alias(self):
+        return self.env['mail.alias'].create({
+            'alias_name': 'mailpro-route-test',
+            'alias_model_id': self.env['ir.model']._get_id('res.partner'),
+        })
+
     def test_the_chatter_keeps_the_settings_history(self):
         """The settings a person changes are tracked in the chatter."""
         tracked = self.mailbox._track_get_fields()
@@ -146,9 +184,10 @@ class TestSyncRun(TransactionCase):
         self.assertEqual(page.display_name, 'Sync')
         self.assertEqual(self.mailbox.display_name, 'runs@company.test')
         arch = etree.fromstring(self.mailbox.get_view(view.id)['arch'])
-        for name in ('sync_level', 'alias_id', 'sync_start_date', 'sync_enabled',
-                     'last_run_text', 'next_run'):
+        for name in ('sync_level', 'sync_start_date', 'sync_enabled', 'rows_sync'):
             self.assertTrue(arch.xpath(f'//field[@name="{name}"]'), name)
+        # No sentence under the rows: the Sync Level row says the level.
+        self.assertFalse(arch.xpath('//p') or arch.xpath('//div[contains(@class, "text-muted")]'))
         self.assertTrue(arch.xpath('//chatter'))
 
     def test_the_mailbox_page_has_no_primary_button(self):
@@ -164,7 +203,94 @@ class TestSyncRun(TransactionCase):
         self.assertFalse(arch.xpath('//button[@name="action_sync_now"]'))
         sync = etree.fromstring(self.mailbox.get_view(
             self.env.ref('pan_mail_pro.view_pan_mail_mailbox_sync_form').id)['arch'])
-        self.assertTrue(sync.xpath('//button[@name="action_sync_now"][@string="Run Now"]'))
+        self.assertTrue(sync.xpath('//field[@name="rows_sync"][@widget="mailpro_rows"]'))
+        self.assertFalse(sync.xpath('//header//button'))
+        groups = json.loads(self.mailbox.rows_sync)['groups']
+        self.assertEqual([r['key'] for r in groups[-2]['rows']],
+                         ['sync_switch', 'sync_level', 'import_from'])
+        self.assertEqual([r.get('control') for r in groups[-2]['rows']],
+                         ['toggle', None, 'date'])
+        rows = groups[-1]['rows']
+        self.assertEqual([r['key'] for r in rows], ['last_run', 'runs', 'run_now'])
+        self.assertTrue(rows[-1]['action'])
+        self.assertFalse(any('line' in r or 'footer' in g for g in groups for r in g['rows']))
+
+    # ------------------------------------------------ the rows (A2, A3, A7)
+
+    def _rows(self, field, record=None):
+        record = record or self.mailbox
+        record.invalidate_recordset()
+        return [row for group in json.loads(record[field])['groups'] for row in group['rows']]
+
+    def test_a_working_mailbox_says_on_and_counts_nothing(self):
+        self.mailbox.write({'sync_enabled': True, 'sync_failure_count': 0})
+        rows = {r['key']: r for r in self._rows('rows_main')}
+        self.assertEqual(rows['sync']['value'], 'On')
+        self.assertNotIn('count', rows['sync'])
+        self.assertFalse(self.mailbox.attention_count)
+
+    def test_a_stopped_sync_counts_on_its_row_and_offers_the_way_back(self):
+        self.mailbox.write({'sync_enabled': False, 'sync_failure_count': SYNC_FAILURE_LIMIT,
+                            'last_sync_date': fields.Datetime.now()})
+        rows = {r['key']: r for r in self._rows('rows_main')}
+        self.assertEqual(rows['sync'].get('count'), 1)
+        self.assertTrue(self.mailbox.attention_count)
+        # One way to say broken: the count on the row that opens the level,
+        # and on the level a red reason of one to three words, then the fix.
+        self.assertNotIn('line', rows['sync'])
+        stop = json.loads(self.mailbox.rows_sync)['groups'][0]['rows']
+        self.assertEqual(stop[0]['tone'], 'danger')
+        self.assertLessEqual(len(stop[0]['label'].split()), 3)
+        self.assertEqual([r['key'] for r in stop[1:]], ['catch_up', 'skip_missed'])
+        self.assertTrue(all(r['action'] for r in stop[1:]))
+        self.mailbox.action_open_row('catch_up')
+        self.assertTrue(self.mailbox.sync_enabled)
+
+    def test_every_row_opens_an_existing_action(self):
+        for key, view in (('owner', 'view_pan_mail_mailbox_owner_form'),
+                          ('sync', 'view_pan_mail_mailbox_sync_form'),
+                          ('access', 'view_pan_mail_mailbox_access_form'),
+                          ('sync_level', 'view_pan_mail_mailbox_sync_level_form')):
+            action = self.mailbox.action_open_row(key)
+            self.assertEqual(action['views'][0][0],
+                             self.env.ref('pan_mail_pro.%s' % view).id, key)
+            self.assertEqual(action['target'], 'current', key)
+        self.assertEqual(self.mailbox.action_open_row('runs')['res_model'], 'pan.mail.sync.run')
+        self.assertEqual(self.mailbox.action_open_row('mail_log')['res_model'],
+                         'pan.mail.routing.log')
+        self.assertFalse(self.mailbox.action_open_row('nonsense'))
+        named = self.mailbox.with_context(**self.mailbox.action_open_owner()['context'])
+        self.assertEqual(named.display_name, 'Owner')
+
+    def test_a_run_reads_as_rows_with_its_mails(self):
+        run = self.Run.create({'mailbox_id': self.mailbox.id, 'state': 'done',
+                               'read_count': 2, 'linked_count': 1, 'took': 3.6})
+        Log = self.env['pan.mail.routing.log']
+        Log.create({'mailbox_id': self.mailbox.id, 'run_id': run.id, 'subject': 'Linked one',
+                    'outcome': 'threaded', 'target_name': 'S00412'})
+        Log.create({'mailbox_id': self.mailbox.id, 'run_id': run.id, 'subject': 'Unsure one',
+                    'outcome': 'fallback', 'reason': 'Two quotations match this thread.'})
+        self.assertEqual(run.run_label, 'Schedule')
+        self.assertEqual(run.took_text, '4 s')
+        self.assertFalse(run.failed_count)
+        groups = json.loads(run.rows)['groups']
+        self.assertEqual([r['key'] for r in groups[0]['rows']], ['run', 'took', 'read', 'linked'])
+        mails = {r['label']: r for r in groups[1]['rows']}
+        self.assertEqual(mails['Linked one']['value'], 'S00412')
+        self.assertEqual(mails['Unsure one']['count'], 1)
+        self.assertEqual(groups[1]['title'], 'Mails')
+        self.assertNotIn('footer', groups[1])
+        failed = self.Run.create({'mailbox_id': self.mailbox.id, 'state': 'failed',
+                                  'error_count': 2, 'message': 'Refused'})
+        self.assertEqual(failed.failed_count, 2)
+        reason, fix = json.loads(failed.rows)['groups'][0]['rows']
+        self.assertEqual((reason['tone'], reason['label']), ('danger', 'Provider Refused'))
+        self.assertEqual((fix['key'], fix['label'], fix['action']),
+                         ('check_access', 'Check Access', True))
+        unreachable = self.Run.create({'mailbox_id': self.mailbox.id, 'state': 'failed',
+                                       'message': 'Could not reach the server: timed out'})
+        self.assertEqual(json.loads(unreachable.rows)['groups'][0]['rows'][0]['label'],
+                         'Provider Unreachable')
 
     def test_runs_are_vacuumed(self):
         now = fields.Datetime.now()

@@ -12,9 +12,10 @@ Three things have to be true:
                 complete, which is one answer: half a provider is no provider
 3. domains    — which domains are ours, so colleagues can be told from
                 customers (there is no opt-out; see ARCHITECTURE.md §9.12)
-4. mailboxes  — one mailbox ticked as the one system mail goes out from, and
-                able to send (on the settings page that is step 5, the
-                notification mailbox; see "The dots" below)
+4. mailboxes  — a mailbox system mail goes out from, able to send: the one
+                ticked, or an administrator's own while none is (#509; on
+                the settings page that is step 5, the notification mailbox;
+                see "The dots" below)
 
 They are numbered from 2 because step 1 on the settings page is the
 Pantalytics account, and that one is not in this tuple on purpose: it is a
@@ -47,18 +48,31 @@ though a reader would name them the other way round: a mailbox refuses to be
 created while the domains are unanswered, and meeting that as a validation
 error after the fact is worse than being asked in order.
 """
+import json
 import logging
+from datetime import timedelta
 
-from odoo import _, api, fields, models
-from odoo.exceptions import AccessError
+from odoo import _, api, models
+from odoo.exceptions import AccessError, UserError
 
 from .pan_mail_domain import PUBLIC_MAIL_DOMAINS
 
 _logger = logging.getLogger(__name__)
 
-# When the settings page first said "Mail Pro is up and running" on this
-# database (#391). Set once; the confetti plays only while it is empty.
-CELEBRATED_PARAM = 'pan_mail_pro.up_and_running_at'
+# Start Sync was pressed: the first run is over (`first_run_done`).
+FIRST_RUN_DONE_PARAM = 'pan_mail_pro.first_run_done'
+# The internal domains proposed from the sign-in, not saved yet: JSON,
+# `[[domain, on], ...]` (`proposed_domains`).
+PROPOSED_DOMAINS_PARAM = 'pan_mail_pro.proposed_domains'
+# The card's rows, and so the first run's steps: Pantalytics Account, Email
+# Provider, Mailboxes.
+FIRST_RUN_STEPS = 3
+# Where a copy's test mail can be read: the host's catcher (MailHog,
+# Mailpit). No host says, so a parameter names it; without it there is no
+# Open Test Inbox row.
+TEST_INBOX_URL_PARAM = 'pan_mail_pro.test_inbox_url'
+# How long the test mail's reply is waited for before No Reply Yet.
+REPLY_WAIT = timedelta(minutes=10)
 
 PHASE_SETUP = 'setup'
 PHASE_SYNCING = 'syncing'
@@ -73,7 +87,7 @@ ACCOUNT_STEP = 1
 STEPS = (
     ('provider', 'Email provider'),
     ('domains', 'Internal domains'),
-    ('mailboxes', 'A notification mailbox'),
+    ('mailboxes', 'A mailbox for system email'),
 )
 
 # Where each of the three sits on the settings page, which has five steps
@@ -142,9 +156,24 @@ class PanMailSetup(models.AbstractModel):
         purpose: the verified answer below can only be known after a probe
         and a send, and a phase that waited for those would stop every
         existing database's sync at the upgrade until both had happened.
+        An administrator's own mailbox standing in (#509) is usable here:
+        it sends the system email. What it may not send waits, and that is
+        `fallback_holds_mail`'s red count, not a phase that stops the sync.
         """
         mailbox = self.env['mail.mail']._notification_mailbox()
         return bool(mailbox) and mailbox._has_working_credentials()
+
+    @api.model
+    def fallback_holds_mail(self):
+        """No mailbox ticked, an administrator's sends meanwhile (#509), and
+        mail waits that only a ticked one may send: the count on the Email
+        Provider level's Notification Mailbox row. Read on every Settings
+        render, so it counts the held reason in one query and routes nothing
+        (`_waiting_for_notification_mailbox_count`)."""
+        Mail = self.env['mail.mail']
+        if Mail._flagged_notification_mailbox() or not Mail._admin_notification_mailbox():
+            return 0
+        return Mail._waiting_for_notification_mailbox_count()
 
     @api.model
     def notification_mailbox_verified(self):
@@ -274,6 +303,159 @@ class PanMailSetup(models.AbstractModel):
         return mailbox
 
     # -------------------------------------------------------------------------
+    # The first run (Setup v3, the Mail Pro canvas V1 to V18)
+    #
+    # From install to the first reply on a record: the card counts "1 of 3"
+    # to "3 of 3" until the admin's own mailbox proved a mail out and a
+    # reply back, and Start Sync ends it. No model: one parameter says it is
+    # over, one holds the internal domains proposed from the sign-in, and the
+    # test mail is a message on the contact it went to
+    # (`pan.mail.mailbox.test_mail_message_id`).
+    # -------------------------------------------------------------------------
+
+    @api.model
+    def first_run_done(self):
+        """Is the first run over? Start Sync said so, or a mailbox syncs
+        already: a database set up before Setup v3 never ran it, and one
+        whose sync is on has nothing left to prove."""
+        if self.env['ir.config_parameter'].sudo().get_param(FIRST_RUN_DONE_PARAM):
+            return True
+        return bool(self.env['pan.mail.mailbox'].sudo().search_count(
+            [('sync_enabled', '=', True)], limit=1))
+
+    @api.model
+    def finish_first_run(self):
+        """The first run is over, once. The personal mailboxes it held with
+        their sync off (a colleague who signed in between Save Domains and
+        Start Sync, or the admin's own when another mailbox ended the run)
+        sync from now on: nothing else would ever switch them on."""
+        ICP = self.env['ir.config_parameter'].sudo()
+        if ICP.get_param(FIRST_RUN_DONE_PARAM):
+            return
+        ICP.set_param(FIRST_RUN_DONE_PARAM, 'True')
+        held = self.env['pan.mail.mailbox'].sudo().search([
+            ('sync_enabled', '=', False), ('owner_user_id', '!=', False),
+            ('sync_failure_count', '=', 0)])
+        if held:
+            held.write({'sync_enabled': True})
+
+    @api.model
+    def first_run_mailbox(self):
+        """The mailbox the first run proves mail with: the reader's own,
+        while its sync is not on yet. Empty once the first run is over."""
+        Mailbox = self.env['pan.mail.mailbox'].sudo()
+        # A colleague's mailbox held for the run is not theirs to prove: the
+        # test mail and Start Sync are a mailbox manager's.
+        if self.first_run_done() or not self.env.user.has_group(
+                'pan_mail_pro.group_mail_mailbox_manager'):
+            return Mailbox.browse()
+        own = self.env.user.x_default_mailbox_id.sudo()
+        if own and not own.sync_enabled and own.owner_user_id == self.env.user:
+            return own
+        return Mailbox.search([('owner_user_id', '=', self.env.uid),
+                               ('sync_enabled', '=', False)], limit=1)
+
+    @api.model
+    def proposed_domains(self):
+        """The internal domains proposed from the sign-in, as
+        `[(domain, on)]`, while none is saved yet."""
+        if self.env['pan.mail.domain'].is_configured():
+            return []
+        raw = self.env['ir.config_parameter'].sudo().get_param(PROPOSED_DOMAINS_PARAM)
+        try:
+            stored = json.loads(raw or '[]')
+        except ValueError:
+            return []
+        return [(name, bool(on)) for name, on in stored if name]
+
+    @api.model
+    def propose_internal_domains(self, user, email, tenant_domains=()):
+        """The domains the provider vouched for, proposed and not saved:
+        the signed-in address's own, then the tenant's verified domains
+        (Microsoft names them at sign-in). Never a public mail domain nor
+        the Odoo host. Only while no domain is saved, and only for a mailbox
+        manager, for the reason `propose_internal_domain` gives. Saving is
+        the admin's, on the Internal Domains level: the gate stays closed
+        until then."""
+        Domain = self.env['pan.mail.domain'].sudo()
+        if Domain.is_configured():
+            return []
+        if not user.has_group('pan_mail_pro.group_mail_mailbox_manager'):
+            return []
+        host = Domain._odoo_host()
+        names = []
+        for raw in [email or ''] + list(tenant_domains or ()):
+            for name in Domain._parse(raw):
+                if name in PUBLIC_MAIL_DOMAINS or Domain._is_hosting_domain(name, host):
+                    continue
+                if name not in names:
+                    names.append(name)
+        if names:
+            known = dict(self.proposed_domains())
+            self._store_proposed([(name, known.get(name, True)) for name in names])
+            _logger.info('[OAuth] Proposed %s as the internal domains', ', '.join(names))
+        return names
+
+    def _store_proposed(self, pairs):
+        self.env['ir.config_parameter'].sudo().set_param(
+            PROPOSED_DOMAINS_PARAM, json.dumps([[name, bool(on)] for name, on in pairs]))
+
+    @api.model
+    def toggle_proposed_domain(self, name):
+        self._check_domains_manager()
+        self._store_proposed([(domain, (not on) if domain == name else on)
+                              for domain, on in self.proposed_domains()])
+
+    def _check_domains_manager(self):
+        if not self.env.su and not self.env.user.has_group(
+                'pan_mail_pro.group_mail_mailbox_manager'):
+            raise AccessError(_('Only a mailbox manager can change the internal domains.'))
+
+    @api.model
+    def save_proposed_domains(self):
+        """Save Domains: the proposals that are on become the internal
+        domains, which opens the gate, and the reader's own mailbox is made
+        for the first run (`claim_first_mailbox`)."""
+        self._check_domains_manager()
+        wanted = [name for name, on in self.proposed_domains() if on]
+        if not wanted:
+            raise UserError(_('Turn on at least one domain.'))
+        self.env['pan.mail.domain'].sudo().set_domains(wanted)
+        self.env['ir.config_parameter'].sudo().set_param(PROPOSED_DOMAINS_PARAM, False)
+        self.claim_first_mailbox(self.env.user)
+        return wanted
+
+    @api.model
+    def claim_first_mailbox(self, user):
+        """The reader's own mailbox, at the address they signed in with,
+        made with its sync off: the first run sends its test mail from it
+        and Start Sync switches it on. An address that has a mailbox already
+        is left as it is. Also the notification mailbox while none is."""
+        Account = self.env['pan.mail.account'].sudo()
+        provider = self.env['pan.mail.provider'].current().provider
+        account = Account.search([('user_id', '=', user.id), ('provider', '=', provider)],
+                                 limit=1).filtered('connected')
+        Mailbox = self.env['pan.mail.mailbox'].sudo()
+        if not account or not account.email:
+            return Mailbox.browse()
+        wanted = account.email.strip().lower()
+        existing = Mailbox.with_context(active_test=False).search(
+            [('email', 'ilike', wanted.rpartition('@')[0] + '@')]).filtered(
+            lambda mailbox: (mailbox.email or '').strip().lower() == wanted)[:1]
+        if existing:
+            return existing
+        mailbox = Mailbox.create({
+            'email': account.email,
+            'provider': provider,
+            'owner_user_id': user.id,
+            'sync_enabled': self.first_run_done(),
+        })
+        user.sudo().write({'x_default_mailbox_id': mailbox.id})
+        self.propose_notification_mailbox(user, account.email)
+        _logger.info('[Setup] Made %s for the first run', account.email)
+        return mailbox
+
+    # -------------------------------------------------------------------------
     # Something broke after setup
     # -------------------------------------------------------------------------
 
@@ -308,10 +490,11 @@ class PanMailSetup(models.AbstractModel):
     # The dots, and the end of the line
     # -------------------------------------------------------------------------
     #
-    # What each step's dot on the settings page shows, decided here once: the
-    # view draws the word, `up_and_running` asks whether all five are done, so
-    # the line that says "up and running" cannot disagree with the five dots
-    # it replaces.
+    # Five answers, one word each, read by the heartbeat: `up_and_running`
+    # is its `setup.done`, the moment the Pantalytics app walks the person
+    # to the first mail. The settings page drew these as dots until #508;
+    # its card of rows reads the same tables (`res.config.settings.
+    # _setup_rows`).
     #
     # Five dots, not the phase's three answers (#415): the checklist is
     # configuration only. Step 4 is "a mailbox that works", step 5 "which one
@@ -378,73 +561,38 @@ class PanMailSetup(models.AbstractModel):
     def _notification_dot(self):
         """Step 5: red when the provider refused the owner's sign-in on the
         notification mailbox, amber while a personal mailbox carries the
-        system email (#387), green once the owner's sign-in was seen to read
-        and send from a shared one."""
+        system email (#387) -- an administrator's own while none is ticked
+        (#509) -- green once the owner's sign-in was seen to read and send
+        from a shared one. Red too while the administrator's stands in and
+        mail waits that it may not send (`fallback_holds_mail`): the step
+        is not done for the mail that needs it."""
         access, _sentence = self.notification_mailbox_verified()
         if access == 'broken':
             return 'warn'
         if not self.notification_mailbox_usable():
             return 'todo'
-        if self.env['mail.mail']._notification_mailbox().provider_type == 'personal':
+        if self.fallback_holds_mail():
+            return 'warn'
+        mailbox = self.env['mail.mail']._notification_mailbox()
+        if not mailbox.is_notification_mailbox or mailbox.provider_type == 'personal':
             return 'attention'
         return 'ok' if access == 'ok' else 'todo'
 
     @api.model
     def up_and_running(self, dots=None):
-        """The five steps done (#391, #415).
+        """The five steps done (#391, #415): the heartbeat's `setup.done`.
 
-        Done is green, and for step 5 amber too: a personal mailbox carrying
-        the system email works, and a shared one is a recommendation, not a
-        failure (#387). The line says so under its headline. Red or the open
-        dot blocks. It does not wait for the first mail any more: that is an
-        onboarding moment, and the Pantalytics app walks the person to it once
-        the heartbeat says `setup.done` (`pan.mail.license._setup_report`).
-        Not sticky either: a step that turns red later opens the checklist
-        again, because that is where the red dot is.
+        Done is `ok`, and for the notification mailbox `attention` too: a
+        personal mailbox carrying the system email works, and a shared one is
+        a recommendation, not a failure (#387). Anything else blocks. It does
+        not wait for the first mail: that is an onboarding moment, and the
+        Pantalytics app walks the person to it once the heartbeat says
+        `setup.done` (`pan.mail.license._setup_report`). Not sticky either.
         """
         if dots is None:
             dots = self.step_dots()
         return all(dot == 'ok' or (step, dot) == ('notification', 'attention')
                    for step, dot in dots.items())
-
-    @api.model
-    def celebrate_once(self):
-        """True the first time the end of the line is shown on this database.
-
-        The confetti is once per database, not per person and not per page
-        load, so the moment is a config parameter. Asked by the settings page
-        when it draws "Mail Pro is up and running"; it answers False when the
-        database is not there, so a call from anywhere else cannot spend it.
-        """
-        if not self.env.user.has_group('base.group_system'):
-            raise AccessError(_('Only an administrator can open the Mail Pro settings.'))
-        Params = self.env['ir.config_parameter'].sudo()
-        if Params.get_param(CELEBRATED_PARAM) or not self.up_and_running():
-            return False
-        Params.set_param(CELEBRATED_PARAM, fields.Datetime.to_string(fields.Datetime.now()))
-        _logger.info('[Mail Pro] Up and running')
-        return True
-
-    @api.model
-    def action_invite_colleagues(self):
-        """The one next action once Mail Pro runs: the internal users who
-        have not connected a mailbox, on Odoo's own user list, where Send
-        Mail Pro invite already mails each of them the connect link."""
-        return {
-            'type': 'ir.actions.act_window',
-            'name': _('Invite Colleagues'),
-            'res_model': 'res.users',
-            'views': [(self.env.ref('base.view_users_tree').id, 'list'),
-                      (self.env.ref('base.view_users_form').id, 'form')],
-            'search_view_id': [self.env.ref('base.view_users_search').id],
-            'domain': self._unconnected_colleagues_domain(),
-            'context': {'is_action_res_users': True},
-            'target': 'current',
-        }
-
-    @api.model
-    def _unconnected_colleagues_domain(self):
-        return [('share', '=', False), ('x_pan_mail_connected', '=', False)]
 
     @api.model
     def not_ready_error(self):

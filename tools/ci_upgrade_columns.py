@@ -10,7 +10,10 @@ and a row a cron wrote meanwhile aborts the whole upgrade (Juffermans prod,
 pre-migrate without touching a row, and Odoo then skips the fill.
 
 So: every stored field this branch adds with a default other than False/None
-must be named in a `pre-*.py` under `migrations/<manifest version>/`. A new
+must be named in a `pre-*.py` in a migration folder this branch crosses:
+above the merge base's manifest version, up to and including HEAD's. A
+release from main into a series branch crosses several, and the folder that
+makes a column is the one of the version that added the field. A new
 stored compute or related field on a table a cron writes is recomputed on
 every row too; that cannot be made safe by a column, so it is a warning that
 says to switch the cron off for that release.
@@ -103,9 +106,31 @@ def fields_at(ref):
     return out
 
 
-def manifest_version():
-    manifest = ast.literal_eval(open(f'{MODULE}/__manifest__.py', encoding='utf-8').read())
-    return manifest['version']
+def manifest_version(ref=None):
+    if ref:
+        text = subprocess.run(['git', 'show', f'{ref}:{MODULE}/__manifest__.py'],
+                              capture_output=True, text=True, check=True).stdout
+    else:
+        text = open(f'{MODULE}/__manifest__.py', encoding='utf-8').read()
+    return ast.literal_eval(text)['version']
+
+
+def _key(version):
+    return tuple(int(part) for part in version.split('.'))
+
+
+def crossed_folders(base_version, version):
+    """The migration folders `-u` runs going from `base_version` to `version`."""
+    folders = []
+    for path in glob.glob(f'{MODULE}/migrations/*/'):
+        name = os.path.basename(os.path.normpath(path))
+        try:
+            key = _key(name)
+        except ValueError:
+            continue
+        if _key(base_version) < key <= _key(version):
+            folders.append(name)
+    return sorted(folders, key=_key)
 
 
 def main(merge_base):
@@ -116,8 +141,9 @@ def main(merge_base):
              if key not in before and key[0] in known_models}
     version = manifest_version()
     pre_text = ''
-    for path in glob.glob(f'{MODULE}/migrations/{version}/pre-*.py'):
-        pre_text += open(path, encoding='utf-8').read()
+    for folder in crossed_folders(manifest_version(merge_base), version):
+        for path in glob.glob(f'{MODULE}/migrations/{folder}/pre-*.py'):
+            pre_text += open(path, encoding='utf-8').read()
 
     failures = []
     for (model, field), spec in sorted(added.items()):

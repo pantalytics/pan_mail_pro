@@ -17,6 +17,8 @@
 #
 # Env:
 #   KEEP_DB=1      leave the Postgres container running afterwards
+#   TEST_TAGS=... run only these (default pan_mail_pro), e.g.
+#                  /pan_mail_pro:TestCopyScreens while iterating
 #   LOG_DIR=path   where to write the Odoo logs (default: repo root)
 #
 # .github/workflows/ci.yml calls this file instead of inlining docker commands,
@@ -200,7 +202,7 @@ if [ "$MODE" = "fresh" ] || [ "$MODE" = "module-only" ]; then
     # --log-handler=odoo.tools.convert:DEBUG turns "Invalid view <name>
     # definition" with an empty context into a real traceback.
     odoo_run "$TREE" ci_test \
-        -i "$MODULES" --test-enable --test-tags=pan_mail_pro \
+        -i "$MODULES" --test-enable --test-tags="${TEST_TAGS:-pan_mail_pro}" \
         --without-demo=all --log-level=info \
         --log-handler=odoo.tools.convert:DEBUG 2>&1 | tee "$LOG"
 

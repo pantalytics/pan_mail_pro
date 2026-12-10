@@ -2,20 +2,19 @@
 
 Most organizations need nothing from this page. Mail Pro signs in with the
 **Pantalytics Mail Pro** app (verified publisher Pantalytics BV): once this
-Odoo is connected to Pantalytics, open step 2 of Settings, Mail Pro and
-press **Sign in with Microsoft**. Everybody else connects their mailbox with
+Odoo is connected to Pantalytics, open **Email Provider** on Settings, Mail
+Pro and click **Microsoft 365**. Everybody else connects their mailbox with
 their own Microsoft sign-in. If your organization does not let users approve apps
 themselves, the first person to connect is offered **Approve for the
 organization**, which a Microsoft 365 administrator presses once.
 
 ## Already on your own app registration?
 
-Step 2 of Settings, Mail Pro has a yellow dot and the line "Sign in again
-to finish the move". Open it with the arrow: the provider page says your own
-app registration is deprecated. Press **Sign in with Microsoft** there (it
-needs step 1 done). You sign in once straight away, and that is where an
-organization that wants an administrator's approval asks for it. Step 2
-turns green. Your colleagues each see a banner asking them to sign in once
+The **Email Provider** row of Settings, Mail Pro shows a red **1**. Open it,
+click **Your Azure App** and then **Use Mail Pro's Microsoft App** (it needs
+the Pantalytics Account row done). You sign in once straight away, and that is
+where an organization that wants an administrator's approval asks for it.
+The row then reads **Microsoft 365**. Your colleagues each see a banner asking them to sign in once
 too; their mail keeps working through your own app until they do. When the
 last one has, Mail Pro removes your old app's details from Odoo by itself,
 and you can delete the app in Azure.
@@ -38,7 +37,7 @@ Workspace see [Google Workspace Setup](google-setup.md); for any other host see
 3. Configure:
    - **Name:** `Odoo Mail Pro` (or your preference)
    - **Supported account types:** Accounts in this organizational directory only
-   - **Redirect URI:** Web → copy the Callback URL from Odoo (Settings → Mail Pro, the arrow on step 1). The URL format is `https://your-odoo-domain.com/microsoft_oauth/callback`
+   - **Redirect URI:** Web → copy the Callback URL from Odoo (it is `https://your-odoo-domain.com/microsoft_oauth/callback`). The URL format is `https://your-odoo-domain.com/microsoft_oauth/callback`
 4. Click **Register**
 
 ## Step 2: Note Application IDs
@@ -87,17 +86,10 @@ Azure shows two columns here: **Value** and **Secret ID**. Odoo needs the
 
 ## Step 5: Configure in Odoo
 
-1. Go to **Settings → Mail Pro** and press the arrow on step 1, *Email Provider*
-2. Create the provider row and set **Provider** to *Microsoft 365*
-3. Enter the three values under the same names Azure gives them:
-   - **Application (client) ID**
-   - **Client Secret Value** (the Value from Step 3, not the Secret ID)
-   - **Directory (tenant) ID**
-4. Save. A dialog connects to Microsoft and verifies the three values. If
-   Azure refuses them, it names the field to fix.
-5. Click **Sign in** in that dialog. This walks the real consent screen, which
-   is the only check that also covers the Callback URL, the permissions from
-   Step 4 and whether your tenant lets users consent at all.
+Settings, Mail Pro no longer takes the three values of an own app
+registration: a new database signs in through the Pantalytics Mail Pro app.
+An existing registration keeps working for the accounts still on it until
+they sign in again (see *Already on your own app registration?* above).
 
 ## Telling a user account from a shared mailbox (optional)
 

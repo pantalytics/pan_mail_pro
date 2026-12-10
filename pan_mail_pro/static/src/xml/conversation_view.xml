@@ -26,7 +26,7 @@
                 or a quiet send for the product. No switch: Odoo's
                 neutralization decided (pan_mail_pro#379).
             -->
-            <div t-if="this.isCopy" class="o_mailpro_copy_marker" role="status">This is a copy. Mail is shown, not sent.</div>
+            <div t-if="this.isCopy" class="o_mailpro_copy_marker" role="status">Staging</div>
 
             <!--
                 Not connected: one button, nothing else. Mail Pro works on an

@@ -113,6 +113,7 @@ import requests
 
 from odoo import _, api, fields, models, release
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tools import format_date, format_datetime
 from odoo.http import request
 
 from . import encryption_utils
@@ -208,6 +209,10 @@ CONNECT_BACK_KEY = 'pan_mail_pantalytics_back'
 # parameter rather than a field on the row, so it survives Disconnect and
 # Connect, which is when the row's own answer is thrown away and re-fetched.
 IMPROVE_REFUSED_PARAM = 'pan_mail_pro.improve_refused'
+
+# What the account page and Settings' row call broken: a red count, the
+# status in red, and the row that fixes it.
+BROKEN_STATUSES = ('past_due', 'canceled', 'revoked', 'invalid')
 
 STATUS_SELECTION = [
     ('not_connected', 'Not Connected'),
@@ -410,12 +415,109 @@ class PanMailLicense(models.Model):
                 link.sudo().key_encrypted and link.status in ENTITLED_STATUSES
                 and (not link.is_entitled() or paused))
 
+    # The account page as rows (`mailpro_rows`): what Pantalytics last said
+    # and who connected, the actions in the link colour, Disconnect red and
+    # alone in the last card. A click is `action_open_row(key)`.
+    rows = fields.Text(compute='_compute_rows')
+
+    @api.depends_context('uid', 'lang', 'tz')
+    def _compute_rows(self):
+        statuses = dict(self._fields['status']._description_selection(self.env))
+        for link in self:
+            when = link._when
+            broken = link.status in BROKEN_STATUSES
+            # A fact, grey like the others: the red is the reason row below,
+            # and the count is on the Settings row that opens this page.
+            status = {'key': 'status', 'label': _('Status'),
+                      'value': statuses.get(link.status, ''), 'chevron': False}
+            facts = [
+                status,
+                {'key': 'plan', 'label': _('Plan'), 'value': link.plan or '',
+                 'chevron': False},
+                {'key': 'valid_until', 'label': _('Valid Until'),
+                 'value': when(link.valid_until, date_only=True), 'chevron': False},
+                {'key': 'connected_by', 'label': _('Connected By'),
+                 'value': link.connected_by_name or '', 'chevron': False},
+                {'key': 'connected_on', 'label': _('Connected On'),
+                 'value': when(link.connected_on), 'chevron': False},
+                {'key': 'last_check', 'label': _('Last Check'),
+                 'value': when(link.last_check), 'chevron': False},
+            ]
+            if link.message:
+                facts.append({'key': 'message', 'label': _('From Pantalytics'),
+                              'value': link.message, 'chevron': False})
+            groups = [{'rows': facts}]
+            # Why it is red, first: what Pantalytics last refused, and the
+            # status in its own words, with the one row that fixes it.
+            reason = []
+            if link.last_error:
+                reason.append({'key': 'last_error', 'label': link.last_error,
+                               'tone': 'danger', 'chevron': False})
+            if broken:
+                reason.append({'key': 'status_reason', 'label': statuses.get(link.status, ''),
+                               'tone': 'danger', 'chevron': False})
+            # Usage and the invoice live at Pantalytics: a row out, named for
+            # what is wrong when something is (no plan, a payment that
+            # failed, the month's mails used without a card), not a copy of
+            # the numbers.
+            if link.status == 'canceled':
+                dashboard = _('Choose a Plan')
+            elif link.status == 'past_due':
+                dashboard = _('Update Payment')
+            elif link.mail_paused:
+                dashboard = _('Add a Card')
+            else:
+                dashboard = _('Usage and Billing')
+            dashboard_row = {'key': 'dashboard', 'label': dashboard, 'action': True,
+                             'chevron': False}
+            actions = [dashboard_row]
+            if broken and link.status in ('canceled', 'past_due'):
+                reason.append(dashboard_row)
+                actions = []
+            elif broken:
+                reason.append({'key': 'connect_again', 'label': _('Connect Again'),
+                               'action': True, 'chevron': False})
+            if reason:
+                groups.insert(0, {'rows': reason})
+            if link.check_again:
+                actions.append({'key': 'check_again', 'label': _('Check Again'),
+                                'action': True, 'chevron': False})
+            if actions:
+                groups.append({'rows': actions})
+            groups.append({'rows': [{
+                'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
+                'chevron': False,
+                'confirm': _('Mail stops coming into Odoo until you connect again.')}]})
+            link.rows = json.dumps({'groups': groups})
+
+    def _when(self, value, date_only=False):
+        """A moment as the reader's language and time zone write it."""
+        if not value:
+            return ''
+        if date_only:
+            return format_date(self.env, fields.Datetime.context_timestamp(self, value).date())
+        return format_datetime(self.env, value, dt_format='medium')
+
+    def action_open_row(self, key):
+        """What a row of the account page does: the same three methods its
+        buttons called."""
+        self.ensure_one()
+        if key == 'dashboard':
+            return self.action_open_dashboard()
+        if key == 'check_again':
+            return self.action_check_approval()
+        if key == 'connect_again':
+            return self.action_connect_open()
+        if key == 'disconnect':
+            return self.action_disconnect()
+        return False
+
     @api.depends('status')
     def _compute_display_name(self):
         # The breadcrumb above the account page; the row has no name of its
         # own and "pan.mail.license,1" is not one.
         for link in self:
-            link.display_name = _('Pantalytics account')
+            link.display_name = _('Pantalytics Account')
 
     # -------------------------------------------------------------------------
     # The account page
@@ -430,7 +532,7 @@ class PanMailLicense(models.Model):
         self.ensure_one()
         return {
             'type': 'ir.actions.act_window',
-            'name': _('Pantalytics account'),
+            'name': _('Pantalytics Account'),
             'res_model': self._name,
             'res_id': self.id,
             'view_mode': 'form',

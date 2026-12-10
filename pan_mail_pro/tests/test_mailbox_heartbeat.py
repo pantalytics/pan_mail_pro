@@ -172,10 +172,13 @@ class TestMailboxHeartbeat(MailProTestCase):
     # --------------------------------------------------------------- message
 
     def test_the_error_is_the_sentence(self):
-        """One sentence, written once: the form's alert and the Inbox's mark."""
+        """One sentence, written once: the form's alert and the Inbox's mark.
+        A plain sentence for the reason, never the provider's exception."""
         self.mailbox.write({'state': 'error', 'error_message': 'Graph said 503'})
         self.mailbox.invalidate_recordset()
-        self.assertEqual(self.mailbox.status_message, 'Graph said 503')
+        self.assertEqual(self.mailbox.status_message,
+                         'The provider asked the sync to wait. It tries again every minute.')
+        self.assertNotIn('Graph', self.mailbox.status_message)
 
     # ------------------------------------------------- reported to Pantalytics
 

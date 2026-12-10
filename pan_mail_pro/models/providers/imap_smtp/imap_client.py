@@ -61,6 +61,7 @@ from ...mail_provider_client import (
     identity_shape, no_recipients_result,
 )
 from .. import mime_utils
+from ...pan_mail_domain import address_domain, address_key
 
 _logger = logging.getLogger(__name__)
 
@@ -210,11 +211,12 @@ class ImapSmtpClient(models.AbstractModel):
         where an admin filed the credentials under the user instead.
         """
         if mailbox.email:
+            key = address_key(mailbox.email)
             account = self.env['pan.mail.account'].sudo().with_context(
                 active_test=False).search([
                     ('provider', '=', self.provider_code()),
-                    ('email', '=ilike', mailbox.email),
-                ], limit=1)
+                ] + address_domain('email', mailbox.email)).filtered(
+                    lambda a: address_key(a.email) == key)[:1]
             if account:
                 return account
         return self.account_for_user(mailbox.owner_user_id)

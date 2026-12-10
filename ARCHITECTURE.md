@@ -459,13 +459,13 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 |-------|---------|
 | `pan.mail.mailbox` | Mailbox configuration (email, type, sync mode, routing, `provider` — inherited from `pan.mail.provider.current_code()`, never asked on the form) |
 | `pan.mail.account` | Credentials for one address on one provider (nullable `user_id`), and the identity behind them as the provider reported it at consent: its stable id, the principal name, the display name, the tenant, the scope line of the grant. `registration` is the app that issued the tokens (`pantalytics` / `own`), and the one every refresh goes through (§9.20) |
-| `pan.mail.mailbox.access` | What one sign-in may do with one mailbox, as the provider last said: `can_read`, `can_send`, each yes / no / unknown, and the provider's own sentence for a refusal. One row per (mailbox, account), written by the access check and by the send path; read by health, the checklist and the heartbeat (§2 *Verified access*) |
+| `pan.mail.mailbox.access` | What one sign-in may do with one mailbox, as the provider last said: `can_read`, `can_send`, each yes / no / unknown, and the provider's own sentence for a refusal. One row per (mailbox, account), written by the access check and by the send path; read by health, the settings card and the heartbeat (§2 *Verified access*) |
 | `pan.mail.mailbox.cursor` | Where the fetch cron got to on one mailbox: the inbox and Sent cursors and the heartbeat (`last_check_date`). One row per mailbox, written by the cron through `pan.mail.mailbox._write_sync_state`, so the cron never writes the mailbox row and an upgrade that touches `pan_mail_mailbox` has nothing to race (#473). The mailbox shows the three as its own fields, with an inverse onto this row |
-| `pan.mail.provider` | The application registration of the provider this database runs on. One row, and the default every new mailbox and account takes; has its own list under Settings → Technical → Email → Mail Pro. For Microsoft, `registration` says whose app: the Pantalytics app (default, nothing to register, §9.20) or the customer's own |
+| `pan.mail.provider` | The application registration of the provider this database runs on. One row, and the default every new mailbox and account takes; has its own list under Settings → Technical → Email → Mail Pro, and its form is the Email Provider level (`level_rows`, #508). For Microsoft, `registration` says whose app: the Pantalytics app (default, nothing to register, §9.20) or the customer's own |
 | `pan.mail.domain` | One row per internal domain; the one definition of "is this address ours?". Has its own list under Settings → Technical → Email → Mail Pro |
 | `pan.mail.setup` | Setup steps 2 to 5 and the phase three of them add up to (abstract). Step 1, the Pantalytics account, is `pan.mail.license` |
 | `pan.mail.license` | This database's link to a Pantalytics account: the pairing, the encrypted key, who connected and when, and the last signed entitlement. One row, created on the first Connect. `sync_allowed()` gates incoming sync and new accounts, `incoming_paused()` pauses incoming over the month's mails without a card (§9.17) |
-| `res.config.settings` | The setup checklist — five lines: the account, then four each a link to the table that answers it. Holds no credentials of its own |
+| `res.config.settings` | The setup card: three rows (the account, the provider, the mailboxes), computed by `_setup_rows()` and opened by `action_open_row()`. During the first setup only the rows up to the next step show. Holds no credentials of its own |
 | `res.users` | Default mailbox + OAuth state; **no** token fields since 19.0.5.0.0 |
 | `res.partner` | Contact block list field (`x_email_sync_blocked`) |
 
@@ -494,7 +494,7 @@ shows (§2), and the account form's Test Connection reads the same two fields.
 | `pan.mail.routing.log` | One row per delivered mail: rule, confidence, rejected candidates, and the run that read it |
 | `pan.mail.sync.run` | One pass of the sync over one mailbox (the fetch cron, Run Now, the access check): how much it read, linked, left out and failed. The mailbox's Sync page lists them as Runs; a run's mails are the routing log rows with its `run_id`. A day for an empty run, thirty for the rest |
 | `pan.mail.coverage` | Transient report: how much mail actually lands on a document |
-| `pan.mail.error` | One row per failure the module caught: a code from a fixed list, the flow, the mailbox, the exception and its traceback. Written on its own cursor so a rolled-back transaction keeps its row; thirty days. The codes of the last 24 hours ride the heartbeat (§7, §9.17) |
+| `pan.mail.error` | One row per failure the module caught: a code from a fixed list, the flow, the mailbox, the run it happened in (`run_ref`), the exception and its traceback. Written on its own cursor so a rolled-back transaction keeps its row; thirty days. Read as **Issues**: open or resolved, the problem in plain words and the row that fixes it. The codes of the last 24 hours ride the heartbeat (§7, §9.17) |
 
 **Reading it**
 
@@ -510,6 +510,16 @@ was one read-only lens and a queue, and a tile invites daily use of a
 diagnostic view. 19.0.10.0.0 gives the tile back to the Inbox, by that same
 test: a tile is a promise about how often a screen is opened, and this is where
 somebody answers customer mail all day. The diagnostics stayed where they were.
+Since 19.0.53.0.0 that menu shows four entries to the mailbox managers:
+Mailboxes, Runs, Issues and Mail Log (the Mail Pro canvas, B2). Internal
+Domains left the menu for the Email Provider level, and Errors is Issues.
+Providers, Email Accounts, Mailbox Access, Link Coverage and All
+Communication are in developer mode only (`base.group_no_one`); each stays
+reachable from the screen that leads to it (Access from its Advanced
+group), and the ACL on each model is unchanged. A menu's groups are
+added to on upgrade and only lose one named with a minus, so Runs and Mail
+Log name `-base.group_no_one` (and Mail Log `-base.group_system`) beside
+the manager group.
 
 `pan.mail.conversation` is every internal user's, since 19.0.27.0.0. Until
 then it was the Mailbox Manager group's, which made the Inbox a screen for the
@@ -1062,7 +1072,7 @@ pan_mail_pro/
 │   ├── pan_mail_provider.py       # The application registration: one row, no toggle (§9.13)
 │   ├── pan_mail_license.py        # The link to a Pantalytics account, the heartbeat, sync_allowed()
 │   ├── pan_mail_domain.py         # Internal domains + the fail-closed gate
-│   ├── pan_mail_setup.py          # Setup vs syncing: steps 2 to 5 of the checklist
+│   ├── pan_mail_setup.py          # Setup vs syncing: the setup answers 2 to 5
 │   ├── pan_mail_fetcher.py        # Incoming processor (provider-neutral) + the gate ladder
 │   ├── pan_mail_matcher.py        # Thread matching rule ladder
 │   ├── pan_mail_thread_index.py   # pan.mail.message.ref + pan.mail.thread.link
@@ -1078,7 +1088,7 @@ pan_mail_pro/
 │   ├── mail_message.py            # Threading keys + communication lens
 │   ├── mail_thread.py             # A message the sync imported notifies nobody
 │   ├── mail_compose_message.py    # Send From dropdown + setup warning
-│   ├── mail_alias.py              # Alias display: name only
+│   ├── mail_alias.py              # Alias display: name only, or name → target on the Routing row
 │   ├── ir_http.py                 # The session flags the browser reads
 │   ├── res_users.py / res_partner.py / res_config_settings.py
 │   └── encryption_utils.py        # Fernet encryption
@@ -1104,13 +1114,13 @@ condition of its own.
 
 | # | Step | Answered by |
 |---|------|-------------|
-| 1 | Pantalytics account | `pan.mail.license.sync_allowed()` — a gate of its own, not in `pan.mail.setup`, because its refusal names the state the link is in (§9.17). Steps 2 to 5 are hidden until it is answered |
+| 1 | Pantalytics account | `pan.mail.license.sync_allowed()` — a gate of its own, not in `pan.mail.setup`, because its refusal names the state the link is in (§9.17). The card shows the provider row once it is answered, and keeps it after |
 | 2 | Email provider | the in-use `pan.mail.provider` row, with its application registration complete — or, for IMAP, its accounts |
 | 3 | Internal domains | at least one `pan.mail.domain` row |
-| 4 | Mailboxes | a dot, not a gate: one mailbox that is not stopped and has working credentials (`_has_working_credentials`) |
-| 5 | Notification mailbox | a mailbox with `is_notification_mailbox` ticked that can send |
+| 4 | Mailboxes | a row, not a gate: one mailbox that is not stopped and has working credentials (`_has_working_credentials`) |
+| 5 | Notification mailbox | a mailbox with `is_notification_mailbox` ticked that can send, or while none is ticked, an administrator's own mailbox that can (#509) |
 
-Steps 1, 2, 3 and 5 are mandatory; step 4 is on the checklist and not in the
+Steps 1, 2, 3 and 5 are mandatory; step 4 is a row on the card and not in the
 phase (#415), so sync starts on the same answers as before. There is no partial service: while the phase is `setup`
 the incoming cron returns without fetching, "Try again" refuses with the step
 that is missing, and internal notifications queue with a readable reason instead
@@ -1118,12 +1128,43 @@ of being cancelled. Nothing here has an opinion once the phase is `syncing`.
 
 Three properties are worth naming, because each was a bug first:
 
-- **The checklist is the status.** There is no banner at the top of the
-  settings page. Four lines, each a dot (green: answered, red: answered but
-  broken, outlined: not yet) with its answer beside it, say in one look whether
-  the module is in service — and a mailbox that stopped shows as a red dot on
-  the mailboxes line rather than as a fifth thing to read. A separate status block repeated what the
-  lines already said.
+- **The card is the status (#508).** There is no banner at the top of the
+  settings page. One card of rows (`res.config.settings._setup_rows()`, drawn
+  by the `mailpro_rows` widget): Pantalytics Account, Email Provider,
+  Mailboxes, each a label, a grey value and a chevron, the whole row
+  the click. Red is a count badge in place of the value, nothing under the
+  label, and only for what broke after set-up (a stopped mailbox is a red 1
+  on the mailboxes row; why is on the page the row opens). During the first set-up there is no red: rows appear one step at a
+  time, the first one not done reads "Set Up", and a row once reached never
+  hides again. The Notification Mailbox is not on the card; it is a row of
+  the Email Provider level (`pan.mail.provider.level_rows`), with one grey
+  footer naming the mailbox that sends while none is ticked (#509).
+  `docs/plans/setup-flow.md` is the design.
+- **The first run is proved, not configured (Setup v3, 19.0.54.0.0).**
+  Until the first run is over (`pan.mail.setup.first_run_done`: Start Sync
+  was pressed, the parameter `pan_mail_pro.first_run_done`, or a mailbox
+  already syncs) the card's group carries "N of 3 · Mail on your records",
+  N the rows reached, and the Mailboxes row stays its step whatever the
+  mailbox says. The steps, each a state of a screen that exists:
+  the Email Provider level asks the Provider as a pop-up in its row and
+  offers that provider's sign-in; a sign-in Microsoft held for an
+  administrator's approval comes back as a red row on that level with Copy
+  Approval Link (`SIGN_IN_OUTCOME_KEY`, the session's), and one made as an
+  address other than the admin's own as a red Other Account with Sign In
+  Again. Signed in, the callback **proposes** the internal domains (the
+  address's own and the tenant's verified ones, `tenant_domains` on the
+  contract, Graph's `/organization` under `User.Read`) into the parameter
+  `pan_mail_pro.proposed_domains`, and saves nothing: the gate stays shut
+  until the admin ticks them on the Internal Domains level and presses Save
+  Domains, which makes their own mailbox with its sync off
+  (`claim_first_mailbox`). That mailbox's page is then the test mail
+  (`pan.mail.mailbox._first_run_groups`): Send Test Mail to an outside
+  address, posted on that address's contact through this mailbox; the
+  reply is the next emailed message on the same contact from somebody else
+  (Check Now runs the mailbox once); after `REPLY_WAIT` it reads No Reply
+  Yet. On a copy the mail goes to the catcher (§9.9) and the run carries on.
+  No model: the address and the message are two columns on the mailbox,
+  and the reply is found, not stored.
 - **Half a provider is no provider.** Choosing one and filling in its
   application registration were two steps; a provider without its registration
   cannot do anything, so they are one answer. Two steps that can never be
@@ -1135,7 +1176,8 @@ Three properties are worth naming, because each was a bug first:
   IMAP the credentials belong to the address rather than to a person, so the
   owner's own connection says nothing and the constraint does not ask. An admin
   connects their own mailbox from their profile like every other user; there is
-  no second door on the settings page.
+  no second door on the settings card; the first sign-in also creates the
+  signer's personal mailbox and, while the list is empty, their internal domain.
 - **The answers are about the database, not about the reader.** "Connected"
   means *some* account on the provider is connected. A second admin opening the
   settings page must not be told the product is unconfigured because they
@@ -1150,29 +1192,12 @@ Three properties are worth naming, because each was a bug first:
 - **Inviting the team is not a step.** Mail flows with one connected
   account, so a colleague who has not signed in is a rollout task, not a gate,
   and the invite button lives on the user list, where the users are. A second
-  copy in Settings was a second front door to one action. The end of the line
-  below points at that list; it does not copy the button.
-- **The line has an end (#391, #415).** Five steps done
-  (`pan.mail.setup.up_and_running`): the checklist folds into one
-  line, "Mail Pro is up and running", with Show setup under it. Done is green,
-  and on step 5 amber too: a personal mailbox carrying the system email works
-  and a shared one is a recommendation (#387), so the line keeps step 5's own
-  sentence under its headline, linked to Mailboxes. Red, the open dot, or
-  another step's amber keep the checklist. The checklist is configuration
-  only: the first mail on a record is an onboarding moment, not a setting, so
-  it is not waited for here. The heartbeat's `setup.done` carries this answer,
-  and the Pantalytics app walks the person to their first mail from it. The dot colours
-  are decided once, in `pan.mail.setup.step_dots`; the view draws the word and
-  the end of the line asks whether all five are done, so the two cannot
-  disagree. Not sticky: a step that turns red later unfolds the checklist,
-  because that is where the red dot is. The confetti is once per database
-  (`pan_mail_pro.up_and_running_at`, spent by `celebrate_once` from the page
-  that first draws the line) and never under `prefers-reduced-motion`. The one
-  next action, Invite your colleagues to connect their mailbox, opens the
-  internal users with no mailbox connected on Odoo's own user list, where Send
-  Mail Pro invite already is. Beside it, secondary, Take the tour opens the
-  Inbox with `pan_mail_tour` in the context, and the Inbox starts its tour
-  (#393) once the list has mail, as its "?" would, recorded as seen.
+  copy in Settings was a second front door to one action.
+- **Done is configuration only (#391, #415).** Five answers done
+  (`pan.mail.setup.up_and_running`, read off `step_dots`) is the heartbeat's
+  `setup.done`, and the Pantalytics app walks the person to their first mail
+  from it. The settings page drew this as an up-and-running line with
+  confetti until #508; a card with no red and no "Set Up" says the same.
 
 ---
 
@@ -1198,6 +1223,29 @@ it is a property of one mailbox, and the one exception left is explicit: the
 notification mailbox is personal but sendable by any author, because that is the
 job it exists to do.
 
+**Until one is ticked, an administrator's own mailbox does the job** (#509,
+`mail.mail._admin_notification_mailbox`). A dedicated `notifications@` has to
+exist at Microsoft or Google first, and that was the step customers could not
+take alone: Qubic named one their tenant did not have, setup stood on step 5
+and the fetch cron failed every minute. So `_notification_mailbox()` answers
+the ticked mailbox, and while none is, the oldest personal mailbox of an
+active, internal `base.group_system` user. One answer, never "the first whose
+credentials work": an expired token must not move everybody's system mail to
+another person's mailbox, and a copy (no credentials) must name the sender
+production would. A broken one fails with its reason. Every reader asks that
+one method (the route, the phase, step 5, the sync constraint), so the
+fallback finishes setup and sync starts. It sends only system email that stays
+inside the company (`_fits_admin_fallback`): every recipient partner and every
+address an internal user's. Mail to a customer, a portal user's password reset
+or an auto-reply to an outside sender would leave from a person's Sent Items,
+so it waits for a ticked mailbox as before #509. Step 5 is amber, done with a
+recommendation: the address, and "We recommend a dedicated notifications
+mailbox". Ticking a mailbox later is the whole switch. Only while *nothing* is
+ticked: a ticked mailbox that cannot send fails saying so and is never quietly
+replaced, and a copy routes to the same fallback among its archived mailboxes.
+A colleague's mailbox is never the fallback: a plain user's sign-in does not
+decide where everybody's password resets come from.
+
 Which credentials a mailbox runs on is asked of the provider
 (`resolve_sending_account` / `resolve_receiving_account`), never assumed by the
 caller: only Microsoft 365 lets one person send as another with their own token.
@@ -1222,8 +1270,22 @@ the mailbox being created and a scope the module does not request; Gmail has no
 shared mailboxes, only accounts and delegation; IMAP has a login. What the
 module means by the word is a policy, who may send from here and with whose
 credentials, and that follows from the owner. An owner on their own address
-(one their grant or their user record carries) is personal. No owner, or an
-owner on some other address, is shared. The notification mailbox is personal
+(one their grant or their user record carries, or one the provider listed as
+the same mailbox: an alias or a second domain, `pan.mail.account.own_addresses`
+from Graph's `/me` `proxyAddresses`, #506) is personal. No owner, or an owner
+on some other address, is shared. The list is asked at consent and, for a
+grant stored before that, once by the access check on the one shape it
+changes (the owner's own sign-in on an address that reads as shared); the
+string match is the fallback wherever the provider cannot say. The consent
+callback claims a mailbox at another of the sign-in's addresses instead of
+creating a second one for the same mail: the person's own row, as sudo, so a
+plain user connecting their own alias meets no manager check (#507). An
+unowned row or somebody else's at an alias is left alone and logged, and the
+mailbox at the signed-in address is created as usual. Addresses match whole,
+lower case. The hourly check never turns a shared mailbox that a colleague
+has as default personal: the alias is held out of `own_addresses` and the
+mailbox's chatter says so (`_hold_shared_in_use`). `own_addresses` is a
+mailbox manager's field. The notification mailbox is personal
 whatever its address. 19.0.7.18.0 removed the radio button and recomputed the
 rows that predate the rule.
 
@@ -1239,7 +1301,7 @@ no owner; nothing is borrowed from the sender.
 **Notification** — for system mail (activity reminders, mentions). Uses the
 owner's token, and only one may be active. **Required before any mailbox can
 enable incoming sync**, because mail triggered by an external author has to go
-out from somewhere.
+out from somewhere; an administrator's own mailbox counts while none is ticked.
 
 ### Connected as
 
@@ -1284,8 +1346,11 @@ who may send from here, with whose credentials, derived from the owner, and
 not on screen. `address_kind` is the provider's factual one -- what is at
 this address, and what the Type column reads (`provider_type`) --
 and is written by the check, never typed: `user`, `shared`, `alias`,
-`resource`, `none`, `account` (IMAP: a login that opens a mailbox is one), or
-`unknown` until asked. Read together they name the Emovr shape: a `user`
+`resource`, `none`, `account` (IMAP: a login that opens a mailbox is one),
+`mailbox` (Microsoft without the inspection scope: the inbox answered, so a
+mailbox exists, and which kind was not asked), or `unknown` until asked.
+`mailbox` never overwrites a more specific kind an earlier check found, and
+does replace `none` once the address has been created. Read together they name the Emovr shape: a `user`
 kind on a `shared` type is a person's mailbox owned in Odoo by a sign-in on
 another address, which Exchange will not let near it without rights admins
 rarely grant on a user mailbox, and the status line says so with both ways
@@ -1309,7 +1374,10 @@ would put an HTTP call where the ORM expects none. At the consent callback,
 for every mailbox the new sign-in serves, so the person who just consented
 sees the answer on the screen they land on. Once an hour per mailbox under
 the sync cron, in a savepoint of its own, and before the sync when Try again
-is pressed. The form asks nobody to check anything (#420): a refusal reaches
+is pressed. The hourly check covers every active mailbox, sync on or off
+(`pan.mail.fetcher._verify_unsynced_mailboxes` for the ones the sync loop
+does not read): a team mailbox is usually named before its sync goes on,
+and it is the one nobody has seen exist yet. The form asks nobody to check anything (#420): a refusal reaches
 the status line with what to do about it (`_access_sentence`).
 
 **The probes, per provider.** Microsoft: `GET /users/{address}/mailFolders/inbox`
@@ -1323,8 +1391,11 @@ the customer's registration does not hold turns every reconnect into an
 admin-approval screen, so by default the request is the sending grant and
 nothing more. The check reads `granted_scopes` and does not make a call that
 would 403 for want of consent, because that refusal cannot be told from one
-of rights; without the scope the two rungs are skipped in silence and the
-kind stays `unknown`, which no screen colours. Gmail: the profile call is
+of rights; without the scope (an empty `granted_scopes`, a grant older than
+the field, included) the two rungs are skipped in silence and the kind stays
+`mailbox`, which no screen colours: the Type falls back to the owner rule and
+the Verified badge says the rest. Nothing a sending grant holds tells shared
+from user (getMailTips was checked; provider-probes.md). Gmail: the profile call is
 the read (a mailbox is read by its own sign-in or not at all), `sendAs.list`
 is the kind and the send answer. IMAP: `SELECT INBOX` read-only, then `MAIL
 FROM` and `RSET`: a 5xx is a refusal with the server's line. The response
@@ -1334,10 +1405,10 @@ matrix, with every cell's status (documented, observed, unverified), is
 **Who reads it.** `health_status` (`_access_problem`: a `none`, `resource`
 or `alias` kind, a reader refused, a system or personal sender refused, are
 errors; a refused sender on a shared mailbox, the Emovr shape, a grant to
-reconnect, are warnings), `status_message`, step 4 of the setup checklist
-(green only once the owner's sign-in has been seen to read *and* send from
-the notification mailbox; the phase keeps reading the credentials so no
-database stops syncing at the upgrade), the alert on the mailboxes line, and
+reconnect, are warnings), `status_message`, the mailbox's Access level,
+step 4 of `pan.mail.setup.step_dots` (done only once the owner's sign-in has
+been seen to read *and* send from the notification mailbox; the phase keeps reading the credentials so no
+database stops syncing at the upgrade), the red count on the Mailboxes row, and
 the heartbeat through the `access.*` error codes. The Mailbox access list
 under Settings → Technical is the raw table.
 
@@ -1389,7 +1460,10 @@ conversation from a new contact) and Sending (Replies from your mail app, New
 conversation from your mail app), against one In Odoo column that follows the
 slider. Replies are in at every stop, a new conversation started in the mail
 app at none, and each stop above the first turns on exactly one more row, which
-is what makes it a ladder rather than a menu. Each row's info dot unfolds one
+is what makes it a ladder rather than a menu. An empty mark is a row a higher
+stop brings in, so the top stop leaves none empty; the row no stop brings in
+says Never instead of drawing a mark that waits for a stop that does not come
+(#513). Each row's info dot unfolds one
 muted line on which record Mail Pro links the conversation to; one line under
 the grid names what no stop lets in (internal domains, Block Email Sync). The
 grid is a claim about the gates, so `tests/test_sync_level_slider.py` holds the
@@ -1434,6 +1508,38 @@ contact therefore matches nothing.
 ever waiting for Odoo: every sent item is either mail Odoo itself sent (dropped
 by the loop guard) or a copy of correspondence Odoo was never part of. The Inbox
 holds replies, which are.
+
+### What each level needs from the provider (#512)
+
+The ladder reads at most two folders, and only two rungs change what is read:
+`both` adds the Sent folder (`_folders_to_sync`), and `contacts` / `everyone`
+change what `_gate_wanted` lets in from an Inbox that is read at every level.
+So the provider's side of the ladder has two steps, not four. The sync is
+read-only on every provider: Graph and Gmail list and GET, IMAP selects
+read-only and fetches `BODY.PEEK`; the read state is mirrored into Odoo, never
+written back by the sync. The calls and their answers are in
+`docs/research/provider-probes.md` (*What each sync level reads*).
+
+| `sync_level` | Mail Pro reads | Microsoft 365 | Google Workspace | IMAP/SMTP |
+|---|---|---|---|---|
+| `replies` | Inbox since the cursor: list, then headers, body and attachments of each mail the ladder has not refused | the default grant (`Mail.ReadWrite`, `Mail.ReadWrite.Shared` for a mailbox not the sign-in's own). On a shared mailbox, **Full Access** for the owner's sign-in; without it rung 2 says 403 and nothing is read, so replies never arrive | `gmail.modify`, signed in **as the address**: a token reads `users/me` only, so a shared address is its own account (`_service_account`); Gmail delegation does not help | the login may `SELECT INBOX` |
+| `both` | + the Sent folder, same calls, its own cursor | the same grant on the same mailbox's Sent Items. A person replying in Outlook *as* a shared mailbox leaves the copy in the shared mailbox's Sent Items only when Exchange is told to (`MessageCopyForSentAsEnabled`); otherwise it sits in the person's own Sent Items and the rung reads nothing | the same: the `SENT` label of that account | the login may `SELECT` the folder flagged `\Sent` (RFC 6154), else the admin's override, else `Sent` |
+| `contacts` | nothing more from the provider; `_gate_wanted` also lets in a new conversation from a contact Odoo has | as `both` | as `both` | as `both` |
+| `everyone` | nothing more from the provider; the sender becomes a contact in Odoo | as `both` | as `both` | as `both` |
+
+Three requirements sit beside the table, not in it. Every level above `replies`
+needs a notification mailbox (`_check_notification_mailbox_for_sync`) and, on a
+Microsoft shared mailbox, an owner whose sign-in reads it
+(`_check_owner_required`). **Send As** is never a sync requirement: the sync
+sends nothing, and a reply from Odoo needs Send As at every level alike. And
+none of the four needs a scope the sending grant lacks; `MailboxSettings.Read`
+and `User.ReadBasic.All` only explain a refusal (rungs 3 and 4).
+
+What `pan.mail.mailbox.access` can check today: `can_read` is rung 2 on the
+Inbox, which covers `replies`, `contacts` and `everyone`. `both` also needs the
+Sent folder, and no probe reads it yet: a Full Access grant covers both folders
+on Microsoft and the account's own labels on Gmail, so the gap is real only on
+IMAP, where a server may refuse one folder and not the other.
 
 `mailbox._syncs_more_than_replies()` is the question the health status, the
 credentials check and the constraints ask: did somebody climb above the bottom
@@ -1703,7 +1809,7 @@ Rules run strongest first; the first one at or above `AUTO_ROUTE_CONFIDENCE`
 | 2 | `references` | 1.0 | `In-Reply-To` + the full `References` chain |
 | 3 | `thread_link` | 0.9 | (provider, **mailbox**, thread key) — every key from `thread_keys()` |
 |   | `thread_link_legacy` | 0.85 | unscoped `mail.message.x_provider_thread_id`, read-only since 19.0.6.0.0 |
-| 4 | `record_reference` | 0.85 | a document number quoted in the subject, resolving to exactly one record. Ambiguous: 0.5, proposal |
+| 4 | `record_reference` | 0.85 | a document number quoted in the subject, resolving to exactly one record. Ambiguous: 0.5, proposal. On a mailbox routed through an alias, a record of another kind than the alias creates is a 0.5 proposal too (#494): the alias decides a new conversation |
 | 5 | `only_open_record` | 0.6 | the sender's single open record in the mailbox's routing target — proposal only |
 | 6 | `subject_participants` | 0.5 | normalised subject + same partner — proposal only |
 
@@ -1877,10 +1983,11 @@ mail.compose.message — x_send_from_mailbox_id = selected mailbox
 mail.mail._resolve_route()
   One answer, in this order:
     1. the composer's choice
-    2. system notification → notifications@
+    2. system notification → notifications@ (the admin's own
+       mailbox while none is ticked)
        (account mail: a password reset, an invitation, a portal
         access grant — or mail to one of our own employees)
-    3. no author at all → notifications@
+    3. no author at all → notifications@ (same)
     4. the author's default mailbox
   Anything unanswerable raises RoutingError and the mail FAILS.
   It is never rerouted to a different sender.
@@ -2129,35 +2236,94 @@ is wrong costs a customer an answer. A daily cron drops rows past
 
 ### `pan.mail.sync.run` and the Sync page — is this mailbox being read?
 
-The mailbox form (canvas 04, 05) is a title, one status and rows: Type,
-Notification Mailbox, Owner, Sync, Issues, with the chatter beside it as the
-mailbox's history (`mail.thread`, tracking on the settings a person
-changes). The status (`sync_status`) is said once, in the header: Not
-Checked until the access check or a run has spoken, then Syncing, Failing,
-Stopped or Off; never a green word before anything was read. No primary
-button and no line under a row: a row shows its value, and a problem is a
-short red word beside it (`sign_in_problem` on Owner, `sync_problem` on Sync,
-the count on Issues). The owner and this mailbox are verified together, so
-the Owner row carries Sign In while the sign-in is missing; `action_sign_in`
-picks whose (the address's own on Gmail, `signs_in_as_itself`, the owner's
-otherwise). The only run button is the Sync page's Run Now.
+The mailbox form (A2, 19.0.48.0.0, settings in rows 19.0.49.0.0) is a grouped list on the drill-down
+pattern of the setup page (`docs/design/15-drill-down.md`): the address as the
+title, then Owner ›, Sync (On or Off) and Routing; Mail Log › with today's
+count; a folded Advanced group with the Notification Mailbox switch and
+Access ›; and a red Archive row on its own. The chatter stays beside it as the
+mailbox's history (`mail.thread`, tracking on the settings a person changes).
+No header buttons and no buttons inside rows. Rows that open a level are JSON
+groups drawn by the `mailpro_rows` widget: the whole page is one field
+(`rows_main`), each level one more (`rows_owner`, `rows_access`,
+`rows_sync`); a click comes back as `action_open_row(key)`, which only maps a
+key to a method that already existed. A row that is a setting (Owner,
+Routing, Notification Mailbox, Sync, Import From) carries `control` and
+`field`, and the widget draws Odoo's own field in it.
 
-The Sync row opens the Sync page (canvas 06, 07): the same record in its
-second form (`view_pan_mail_mailbox_sync_form`, opened by `action_open_sync`
-with `pan_mail_sync_page` in the context, which makes its breadcrumb read
-Sync). Settings (Sync Level, Routing, Import From), the switch
-(`sync_enabled`), and Runs: Last Run, Next Run with Run Now, Mail Log.
-Routing is always a row: below Known Contacts it says replies follow their
-conversation, from there on it is the team picked (`alias_id`;
-`route_to_team` follows it on write).
+The status (`sync_status`) is never a green word. A working mailbox reads
+Sync On and counts nothing. A broken one carries the red count badge
+(#d93025) on the row whose level holds the problem: `owner_count`
+(`sign_in_problem`) on Owner, `sync_count` (Failing or Stopped, plus a
+routing problem) on Sync, `access_count` on the Advanced summary, which then
+opens by itself. On the level the problem is a red reason of one to three
+words (`_stop_words`, `_access_words`, `sign_in_problem`) with the fix as
+action rows under it; the provider's sentence is in the error ledger. The
+Mailboxes list is Mailbox, Owner, Sync, and the same count
+(`attention_count`, a cheap compute: the last runs come from one
+`_read_group`) when anything is wrong.
+
+Owner › opens the owner level (`view_pan_mail_mailbox_owner_form`,
+`action_open_owner`): the owner, Signed In As, and while the sign-in is
+missing the red problem with Sign In (and Edit Server Login on IMAP) as rows; `action_sign_in` picks whose
+(the address's own on Gmail, `signs_in_as_itself`, the owner's otherwise).
+Access › opens the access level (`view_pan_mail_mailbox_access_form`,
+`action_open_access`): Access, Kind and Checked, and when the provider said
+no the kind of no in red with Open Admin Center and Check Now as rows.
+
+The Sync row opens the Sync page (A3): the same record in its second form
+(`view_pan_mail_mailbox_sync_form`, opened by `action_open_sync` with
+`pan_mail_sync_page` in the context, which makes its breadcrumb read Sync).
+One group of settings: the switch (`sync_enabled`), Sync Level ›, Import
+From. One group of runs: Last Run, Runs › and Run Now, the only run button,
+drawn as an action row in link colour; a failed Run Now is a failed run, a
+counted failure and an `incoming.mailbox_failed` row, and the person reads
+one sentence ("Could not reach Microsoft 365."). When the sync stopped, a
+group above both says why in red with Catch Up and Skip Missed Mail as rows.
+
+Routing is a row of the mailbox page itself (19.0.44.1.0), under Sync: the
+alias a new conversation goes through (`alias_id`; `route_to_team` follows it
+on write), shown with where it leads ("facturen → Document (Facturen)",
+`pan_mail_alias_target` on `mail.alias`'s display name), or empty for the
+sender's contact. It used to sit on the Sync page and appear only from Known
+Contacts on, which is where nobody looking for "connect this shared mailbox
+to a team" found it. Below Known Contacts no new conversation comes in, so a
+picked alias would route nothing: the Sync row and the Sync Level row count
+it in red (`routing_problem`), rather than refusing the pick.
 
 Every pass writes a `pan.mail.sync.run` outside the savepoint it runs in, so
 a pass that raised still leaves its row, failed. The counts are written
 through the run on the context (`RUN_CTX`); linked is the routing log rows
 the pass wrote, left out is what was read and neither linked nor failed.
 `SYNC_FAILURE_LIMIT` failed runs in a row turn the switch off (Stopped) and
-post once in the chatter to the owner; Run Now that goes through, or the
+post once in the chatter to the owner and every Mailbox Manager, which mails
+them through the notification mailbox; Run Now that goes through, or the
 switch turned on again, resumes it.
+
+A mailbox has a life (19.0.44.2.0), which the Sync row's value names.
+**Catching Up** while more mail waits than
+one run reads: the last run read a full batch (`FETCH_BATCH_SIZE`), oldest
+first, so the first sync from Import From and the way back after a stop both
+show how far they got. **On** otherwise. Stopped or Off with a cursor
+offers the way back (`can_resume`): **Catch Up** turns the switch on where it
+stopped; **Skip Missed Mail** moves the cursors to now first, so what arrived
+meanwhile stays in the mailbox. Both say in the chatter who chose which.
+
+A mailbox saved on its form is checked with the provider at once
+(`_verify_on_save`, set by the Mailboxes action's context, so the cron, the
+consent callback and every other create keep deciding when to ask). The page
+answers on Access › (`access_state`: Read, Send As, No Access or Not
+Checked), with Open Admin Center where the fix is made
+(`admin_console_url`, a constant on each provider's client: Exchange admin
+center, Google Admin, none for IMAP) and Check Now (`action_check_access`)
+as rows; no screen keeps header buttons. The same save refuses a team
+mailbox outside the internal domains (`_check_team_address_is_internal`). Catch Up and Skip Missed Mail are rows of the Sync page's
+stop group after a stop. Brand rule:
+Odoo's own badge, alert and header, Title Case labels, no hand-made controls. That is the team mailbox flow: the address is named
+in Odoo first, created at the provider when the alert says so, and checked
+again. A new team mailbox starts at Everyone on the form (a team address
+exists for new conversations, and its routing receives nothing below that);
+a personal one at Replies. Proposed by an onchange, so a saved level is never
+moved.
 
 ### Correcting a match
 
@@ -2335,9 +2501,32 @@ through. The same count turns `sync_ok` false.
 `_record()` is private: a Python call site inside the module, never RPC.
 Adding a failure to catch is adding a code to `CODES` and one `_record()` call
 at the catch site. The list is under Settings → Technical → Email → Mail Pro →
-**Errors**, grouped by code, and a row opens on the traceback. The server log
-line stays; this is the copy that survives the week and can be read from a
-screen by the person who runs the database.
+**Issues**. The server log line stays; this is the copy that survives the
+week and can be read from a screen by the person who runs the database.
+
+**A row is an Issue** (19.0.53.0.0, Connector Pro's model): a warning or an
+error that always says how to fix it. The list's columns are Severity
+(`level`), Mailbox, Problem, How to Fix, When and Run, open ones by default,
+filters for errors and warnings, grouped by mailbox or severity. Problem and
+fix are computed from the code, and for the codes whose problem is the
+provider's answer (`KIND_CODES`) from the message by `failure_kind`, the
+same reading the mailbox's red row uses: `_problem_and_fix()` gives a short
+sentence and a fix key, `fix_label()` the words (the mailbox's own
+`_fix_row` where it has one, so a fix reads the same on both screens) and
+`open_fix()` the existing action behind it. Nothing new to fix with.
+
+`run_ref` is the run the failure happened in, an integer and not a
+Many2one: `_record` writes on its own cursor, and a foreign key to a run
+row the other transaction has not committed would refuse the insert. The
+run is passed in (`run=`) or read off the fetch's context (`RUN_CTX`).
+`state` is `open` until something says otherwise: a run that goes through
+resolves its mailbox's open `incoming`, `access` and `oauth` issues
+(`pan.mail.sync.run._finish`, an access run only `access`), a delivered mail
+its `outgoing` ones (`mail.mail._after_acceptance`), and the autovacuum
+settles whatever is still open after a week (`OPEN_DAYS`).
+`migrations/19.0.53.0.0` adds the column without touching a row: every old
+row starts resolved and the newest per mailbox and code of the last day
+opens.
 
 Three decisions:
 
@@ -2578,8 +2767,12 @@ So the module neutralizes itself. `database_is_neutralized()` lives in
 `models/neutralization.py`, below both encryption and the provider contract
 because both depend on it, and it is asked in three places:
 
-**Once, at rest.** `data/neutralize.sql` deactivates every mailbox and *removes*
-the OAuth tokens and mailbox passwords. Same reasoning as base wiping
+**Once, at rest.** `data/neutralize.sql` *removes* the OAuth tokens, the
+mailbox passwords and the application secret. It leaves the mailboxes and
+accounts active, as production had them, since 19.0.52.0.0: archived, a
+copy's screens read as a first set-up and its mailbox list was empty, and the
+archive was never what kept a copy from sending (the copy check and the
+dropped credentials are; a mailbox put back always changed nothing). Same reasoning as base wiping
 `smtp_pass`: a neutralized database gets copied around, and a dump carrying a
 live refresh token can send from anywhere it lands. Odoo finds it by path, so it
 is deliberately not listed in `__manifest__.py`.
@@ -2613,9 +2806,9 @@ Mail Pro would do before it touches the real database and the real mailboxes.
 **Outgoing: routed as here, built and sent by Odoo.** `mail.mail.send()` hands
 a copy's batch to `_send_on_staging`. Every mail is routed the way production
 would route it, `_resolve_route(on_copy=True)`: the same rules in the same
-order, with the two things a copy cannot have taken out. `data/neutralize.sql`
-archived every mailbox, so an archived one still answers; it dropped every
-credential, so no account is looked for. A mail production would refuse (no
+order, with the two things a copy cannot have taken out. An archived mailbox
+still answers (copies neutralized before 19.0.52.0.0 archived every one); no
+credential survives, so no account is looked for. A mail production would refuse (no
 default mailbox, a colleague's personal mailbox, no notification mailbox) is
 refused here with the same sentence and never reaches the catcher, because a
 copy that shows what production refuses tests nothing. The rest goes to Odoo's
@@ -2643,9 +2836,12 @@ What survives the handoff, header by header:
 Two things do not survive, on purpose. **To**: Odoo sends one message per
 recipient partner, where a provider send puts everyone the sender addressed in
 one To line (`_one_mail_for_the_addressees`); the catcher shows the same
-recipients, one message each. **The lens**: nothing stamps `x_direction` or
-`x_mailbox_id` on the message, and no thread link or ref row is written,
-because nothing carried the mail.
+recipients, one message each. **The provider's ids**: no thread link or ref
+row is written and `x_account_id` stays empty, because nothing carried the
+mail. The lens is stamped, though (`_sent_lens`, since 19.0.52.0.0): a mail
+the catcher took gets `x_direction = outgoing`, the mailbox it would have
+left from and its recipients, so the Inbox's Sent shows it under that
+mailbox. The route is what a tester came to see.
 
 The From is put in place where the message is built rather than on the record.
 Odoo reads the From off the `mail.mail`, which delegates it to the
@@ -2669,11 +2865,31 @@ read-only through Cloudpepper's API (odoo.conf, the installed modules, the last
   MailHog convention. Production's odoo.conf has neither line.
 - Odoo's own `neutralize.sql` also inserts an active `ir_mail_server` named
   "neutralization - disable emails" on host `invalid`, port 1025, and an
-  active row wins over the command-line fallback. Whether Cloudpepper leaves
-  that row, points it at its catcher or deletes it is not visible from the
-  API, and the log shows no outgoing mail at all in that window. So where a
-  copy's mail lands on Cloudpepper, a catcher or a refusal at `invalid`, is
-  still to be measured with a real send after release.
+  active row wins over the command-line fallback. Cloudpepper leaves that
+  row in place (measured 2026-12-09: id 2, host `invalid`, active, beside
+  Mail Pro's own placeholder, archived), so a copy's mail failed at
+  `invalid` and never reached MailHog: a tester saw nothing.
+
+  So under `pan_mail_on_copy`, and only there, `ir.mail_server
+  ._find_mail_server` lets that one row step aside when odoo.conf names a
+  catcher (`_config_catcher`: an `smtp_port` other than Odoo's default 25,
+  and no `smtp_user`). Odoo then takes its own step 5, "SMTP config in
+  odoo-bin arguments": `_find_mail_server` returns no server and
+  `_connect__` opens `tools.config`'s `smtp_server` (default `localhost`)
+  and `smtp_port`, the copy's MailHog. Nothing else changes: a server the
+  copy's admin switched on still wins, a bare restore with no catcher in
+  odoo.conf still fails at `invalid`, a copy whose chosen server is any
+  other row (Odoo.sh's Mails tab catches at its own) is not touched, and
+  production never sets the context key. The login rule is the safety: a
+  catcher takes mail from anyone, a relay that delivers to the world asks
+  who you are, and odoo.conf on a copy can be production's own.
+
+  A real session also showed what the stood-in one hid: Odoo's
+  `_prepare_email_message__` rewrites the From to the session's
+  `smtp_from`, which is the record's own From, so the mailbox
+  `_build_email__` had put in was gone at send. Under the same key
+  `ir.mail_server` puts it back after Odoo's last word, where the server's
+  from filter takes it (`_keep_copy_from`).
 - Crons are not all stopped. Mail Pro's fetch cron and Connector Pro's three
   run every minute; Odoo's mail queue does not appear once in 2h45m of log.
   That is what a later `-u` of a module does when its cron records are
@@ -2708,12 +2924,30 @@ no provider at all. `tests/test_copy.py` drives every write the contract has
 (mark read, flag, move, delete, the folders, the drafts) on every provider
 with live credentials put back, and asserts that none reaches a transport.
 
-**One line says so**, on the settings page above the checklist
-(`res.config.settings.x_is_copy`) and in the Inbox above everything, the gate
-included (`session_info()['pan_mail_copy']`): "This is a copy. Mail is shown,
-not sent." No switch: the copy is detected the way `neutralization.py` detects
-it, because the person who could flip a switch is the one who restored the
-dump. On a copy the Inbox's gate offers the same Connect button as anywhere,
+**One line says so**, on the settings page above the card
+(`res.config.settings.x_is_copy`), at the top of a mailbox page and of the
+Email Provider level (`is_copy` on each), in place of My Preferences' Connect
+mailbox (`res.users._pan_mail_connect_blocker`), and in the Inbox above
+everything, the gate included (`session_info()['pan_mail_copy']`): "This is a
+copy. Mail goes to the test inbox, not to anyone." (`neutralization.copy_line`).
+No switch: the copy is detected the way `neutralization.py` detects it,
+because the person who could flip a switch is the one who restored the dump.
+
+**The screens show production, and nothing red the copy caused**
+(docs/plans/staging.md). On a copy no sign-in works and nothing is read or
+checked, on purpose, so every health signal would be red for the copy's
+sake: a mailbox's counts are 0 and its Sync row reads On or Off
+(`_compute_counts`), it has no status sentence, and its levels drop the
+reason rows and every action a copy refuses (Run Now, Catch Up, Skip Missed
+Mail, Check Now, Open Admin Center, Sign In, Edit Server Login). The Email
+Provider level shows the sign-ins production had, credential or not, with no
+Set Up and no Disconnect (`_signed_in_groups(on_copy=True)`), and Settings'
+Email Provider and Mailboxes rows read the provider and the count. A mailbox
+that broke in production is not red on its copy either: nothing on the copy
+can fix it. The Pantalytics Account and Internal Domains rows stay as they
+are, because both are fixed on the copy itself. The Inbox offers no live
+folder (`live_mailboxes` is empty): it would ask for a sign-in the copy
+refuses. On a copy the Inbox's gate offers the same Connect button as anywhere,
 and it pairs the copy as staging (below).
 
 **A copy is connected as staging** (pan_mail_pro#384, the platform half in
@@ -2915,36 +3149,42 @@ nonsense alike, so the form had no feedback until the consent screen -- where
 an admin arrives after emailing their users to go and sign in. It then grew
 two header buttons, Test Credentials and Sign In Myself, which stayed on the
 form even once the provider was connected. Now the check runs when the fields
-change: a save that touches the registration opens one dialog
-(`static/src/js/provider_form.js`), which calls `verify_registration()` --
-Microsoft's client-credentials grant, no user, token thrown away, AADSTS code
-translated into the field to fix -- and ends in a verdict. On success its one
-button is the next step, **Sign in**, the only check that also covers the
-Callback URL, the granted permissions and whether the tenant allows consent.
-Google has no user-less check, so its dialog goes straight to the sign-in. A
-connected provider offers one secondary button, **Disconnect**, to whoever is
+change. (Since #508 the registration's values sit one level down, Google
+Workspace's or the own Azure app's, and the check is the level's Sign In
+row, `action_sign_in`: it names a missing value, then signs in, the only
+check that covers the Redirect URI, the granted permissions and whether the
+tenant allows consent. The verify dialog and `verify_registration()` are
+gone with the provider form they belonged to.) A
+signed-in level ends in one red **Disconnect** row, shown to whoever is
 signed in on it: their own sign-in, through `res.users.action_disconnect_mailbox`
 like My Preferences, behind a confirm that says the mailboxes using it stop.
-A colleague's sign-in has no button. A sign-in started on this form lands on
-Settings > Mail Pro, where the next step is, rather than back on a form with
-only a breadcrumb; every other place a sign-in starts keeps landing where it
-was pressed. The form has no New: there is one row, made by step 2.
+A colleague's sign-in has no row. A sign-in started on this level lands on
+Settings > Mail Pro, where the next step is; every other place a sign-in
+starts keeps landing where it was pressed. There is no New: there is one
+row, made when the Email Provider row is first opened.
 
-**One status, two screens.** Settings step 2 draws its dot and its answer from
-this row's `status` (`res.config.settings.x_provider_status`), the field the
-form's badge shows: green and the provider's name once somebody signed in,
-amber and "Not signed in" while the registration is there and nobody has, the
-open dot before that. It used to read `credentials_set`, which through Mail
-Pro's Microsoft app is true the moment the Odoo is paired, so the checklist
-read green "Microsoft 365" over a form that read Not Connected (3 Nov,
-19.0.33.1.2). The phase does not follow: `pan.mail.setup.answers()` keeps
-reading the credentials, because a phase that waited for a sign-in would stop
-sync on every upgraded database. The one exception on the dot is a row still on
-its own Azure app, amber whatever its status until it has moved (#369).
+**One status, two screens.** The Email Provider row of the settings card
+reads this row's `status` (`res.config.settings.x_provider_status`): the
+provider's name once somebody signed in, "Set Up" before that during the
+first setup, and a red count after it. The count is the sum of the level's
+own red counts (`level_count()`): Sign In Again, or Your Google App / Your
+Azure App when the app itself needs attention. It used to read
+`credentials_set`, which through Mail Pro's Microsoft app is true the moment
+the Odoo is paired, so the old checklist read green "Microsoft 365" over a
+form that read Not Connected (3 Nov, 19.0.33.1.2). The phase does not
+follow: `pan.mail.setup.answers()` keeps reading the credentials, because a
+phase that waited for a sign-in would stop sync on every upgraded database.
 
-Step 4 takes the same rule (#387): amber with "System email from a personal
-mailbox" while the notification mailbox's own Type (`provider_type`) is personal
-(`x_notification_mailbox_type`), green once a shared mailbox carries the flag.
+Signed in, the level holds what is the company's (19.0.53.0.0, the Mail Pro
+canvas S5 and G3): **Provider** (it opens the reader's own Signed In As),
+the app it signs in through when that is the customer's own (**Your Google
+App**, **Your Azure App**, with the end of the client id; none on Mail Pro's
+own Microsoft app), **Internal Domains**, and **Disconnect** in red, alone,
+behind a confirm (`action_disconnect_provider`): every sign-in on the
+provider lets go of its credentials, everybody's, and the accounts stay.
+Who is signed in and their own mailbox are each person's, on My
+Preferences. The notification mailbox is a switch on the mailbox's own
+page, not a row here (#387, #509).
 The flag itself hides and skips nothing any more: the first mailbox
 anyone adds is their own and carries the flag on its own, so its sync level,
 its owner's sync level on My Preferences, its place in the Inbox and the
@@ -3136,7 +3376,7 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   session is a page load old and an admin who has just connected has not
   reloaded anything.
 - **Usage and billing are read there, not here.** The account page behind
-  step 1 of the settings checklist carries one button (`dashboard_url()`, the
+  the Pantalytics Account row of the settings card carries one button (`dashboard_url()`, the
   workspace's Mail Pro page at mcp.pantalytics.com), and this module has no
   usage screen of its own: the
   number that decides an invoice is the one our server counted from the
@@ -3146,7 +3386,7 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   `_heartbeat_body()` and nothing else: database id, module and Odoo version,
   connected accounts, whether sync is healthy, the setup answers
   (`_setup_report`: the phase's three booleans from `pan.mail.setup.answers()`,
-  and `done`, the five checklist steps done, the one the platform reads, #415;
+  and `done`, the five setup answers done, the one the platform reads, #415;
   step 1 is the row the heartbeat is sent under), and for the last 24 hours how
   many mails were sent and received (`_mail_counts_since`: off
   `mail.message.x_direction`, so one message is one mail, counted on the day
@@ -3236,19 +3476,16 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   unreadable anyway because it goes through `decrypt_value`.
 - **Check Approval is a button, not a poll loop.** The admin knows when they
   approved. Dropped: the page does not refresh itself.
-- **The account is step 1 of the checklist, and until it is answered the
-  page is that step and About.** Steps 2 to 5 are hidden until step 1 is
-  green (`x_setup_account_done`, an entitled link): before connecting, and
-  after the link broke. Every one of them configures a product that will
-  not sync, and a checklist you cannot finish reads as the broken thing on
-  the screen. One screen, one action, and the action is the fix for the
-  state: Connect to Pantalytics; Connect again for a refused or revoked key
-  (`DEAD_STATUSES`, which `action_connect` clears itself, so there is no
-  Disconnect first). Those two, and Check approval while pending, stay on
-  the line because there is no page to open yet. A connected link with
-  something wrong (no plan, an answer that lapsed, the month's mails used)
-  only reports it on the line; Choose a plan, Add a card and Check again
-  are on the account page its row opens (`mail_paused`, `check_again`,
+- **The account is the first row of the card, and until it is answered it
+  is the only one** (#508). The provider row appears once the link is
+  connected, and stays once it has: a link that broke later is a red count
+  on the account row (the account page says `Disconnected`, `No Plan` or
+  `Incoming Paused`), never rows hiding. The row is the one action: with no link, a
+  lapsed pairing or a refused or revoked key (`DEAD_STATUSES`) it starts the
+  pairing (`action_connect_open`, the same call the Inbox's gate makes);
+  while pending it collects the key if it was approved or reopens the
+  approval page; connected, it opens the account page, where Choose a plan,
+  Add a card, Check again and Disconnect are (`mail_paused`, `check_again`,
   #382). Step 1 is not in `pan.mail.setup`'s
   tuple: `sync_allowed()` is asked by the same callers with a refusal that
   names the exact state, which a generic "step 1 is open" would hide; the
@@ -3396,9 +3633,16 @@ credentials it carries, whether an alias routes it to a team, which mailbox
 carries the system email -- is the workspace's, and stays under Settings with
 the mailbox managers.
 
-So the ladder appears twice and is stored once. On the mailbox form it is the
-sync level row. On **My Preferences → Mail Pro** it is the same slider and
-grid (§3) and the one warning that matters, next to Send from:
+So the ladder appears twice and is stored once. On the mailbox's Sync page it
+is the Sync Level row. On **My Preferences → Mail Pro** (B1) it is the Sync
+row, with Signed In As, My Mailbox and Last Run beside it; Signed In As and
+Sync each open their level over the dialog (`x_pan_mail_rows`,
+`action_open_row`). Signed In As (B3) is the account, its provider, when it
+signed in, and Disconnect. When the user's own sync stopped, the reason sits
+on top in red with **Sign In Again** under it, and the owner was told once,
+in their Odoo inbox, by the stop's own chatter message
+(`_record_sync_failure`, once per stop, never per failed run). The Sync
+level is the same slider and grid (§3):
 `res.users.x_pan_mail_sync_level`, computed from the user's own personal
 mailbox and written back to it. The selection comes from
 `pan.mail.mailbox._fields['sync_level']`, so a rung added to the ladder cannot
@@ -3413,6 +3657,12 @@ under `sudo()`, which is how My Preferences, the cron and the migrations write
 (#258). The Sync Level page shows the slider read-only to everybody else
 (`sync_level_editable`). A manager who wants a colleague's level lower
 disconnects the mailbox.
+
+The owner and the address decide whose level it is, so they carry the same
+guard (`_check_ownership_is_mine`, 19.0.44.3.1): a manager may not change
+`owner_user_id` or `email` of a colleague's own mailbox, nor make a mailbox a
+colleague's own address, by write or by create. Otherwise the mailbox could be
+shared for one write and its level set in between.
 
 Three decisions hold it up.
 
@@ -3457,12 +3707,15 @@ moves. For the Pantalytics app `credentials_set` is "this Odoo is connected
 to Pantalytics, or holds the app's id from an earlier sign-in": step 2 then
 reads done once the row exists, and a lapsed connection never reads as a
 missing registration, because the refresh needs nothing from us. With no
-row yet, step 2's row makes one (`action_open_current`: Microsoft 365
-through the app, saved) and opens its form, whose one primary button is
-**Sign in with Microsoft** while the provider is not connected (Sign in with
-Google for a Gmail row with its client). The verify dialog is for an own
-registration only: on the app there is nothing typed to verify, and closing
-the dialog used to leave a form with nothing to press (3 Nov, #382).
+row yet, the Email Provider row makes one (`action_open_current`: Microsoft
+365 through the app, saved) and opens the Email Provider level on it (#508):
+Microsoft 365, Google Workspace and Other (IMAP/SMTP) as rows. Microsoft 365
+starts the sign-in through the app directly; Google Workspace opens a level
+with the OAuth client's two values and Sign In with Google; Other opens the
+IMAP account form. On a row still on its own app, Microsoft 365 and Signed In
+As both call `action_switch_to_pantalytics`. Nothing on the level edits an
+own registration any more: it is read by the accounts still on it and
+cleared by `_forget_unused_own_registration`.
 
 One sign-in, in order:
 
@@ -3547,19 +3800,19 @@ What the move guarantees is that nothing stops in between.
   row's current choice. `migrations/19.0.32.0.0` sets every existing
   Microsoft and Google account to `own`, except on a database that already
   signed in through the app on 19.0.31.0.0.
-- *The switch is one click.* **Sign in with Microsoft**, on the provider
-  form, under one line ("Your own app registration is deprecated"), while
-  the row is on its own app (`pan.mail.provider.action_switch_to_pantalytics`).
-  No confirm: it only sends the administrator to Microsoft. Settings step 2
-  only reports the state (#369): an amber dot (`o_mailpro_dot_attention`,
-  not the red of broken: the old sign-ins keep working) and one line, "Sign
-  in again to finish the move", while the row is on its own app
-  (`x_microsoft_on_own_app`), green once it has moved. Accounts still
-  refreshing through the old app do not keep the step amber: that is each
-  mailbox's status and each person's own nudge. Step 2's arrow opens the
-  row itself (`pan.mail.provider.action_open_current`, a form by `res_id`),
-  never a list that could land on a new, unsaved form. Neither screen names
-  the Pantalytics app: Pantalytics is not an email provider, so the step
+- *The switch is one click.* **Use Mail Pro's Microsoft App**, the last
+  row of the Your Azure App level (the row of that name on the Email Provider
+level), while the row
+  is on its own app (`pan.mail.provider.action_switch_to_pantalytics`). No confirm: it only
+  sends the administrator to Microsoft. While the row is on its own app
+  (`x_microsoft_on_own_app`) the level's Your Azure App row carries a red 1
+  and opens the own app's values one level down, and the settings card's
+  Email Provider row carries that count (#369). Accounts still refreshing
+  through the old app do not keep the count: that is each mailbox's status
+  and each person's own nudge. The Email Provider row opens the level
+  itself (`pan.mail.provider.action_open_current`, by `res_id`), never a
+  list that could land on a new, unsaved record. Neither screen names the
+  Pantalytics app: Pantalytics is not an email provider, so the row
   answers Microsoft 365 (19.0.33.0.1, #366). The switch needs this Odoo
   connected to Pantalytics, else the form says so. It sets `registration`
   and keeps the own app's client id, secret and tenant on the row, because
@@ -3843,8 +4096,8 @@ eight groups:
 | Contracts | `test_provider_contract.py` | Every provider answers the contract identically |
 | Providers | `test_microsoft_provider.py`, `test_google_provider.py`, `test_imap_provider.py`, `test_imap_live.py`, `test_pan_mail_provider.py`, `test_mail_account.py` | Wire-level behaviour per vendor, the application registration, and the credential rows behind them |
 | Pipeline | `test_incoming_sync.py`, `test_incoming_sync_gmail.py`, `test_incoming_mail.py`, `test_incoming_gates.py`, `test_internal_domains.py`, `test_mail_matcher.py`, `test_thread_drift.py`, `test_reply_sync.py`, `test_attachments.py`, `test_routing_log.py`, `test_mail_coverage.py`, `test_sync_sends_nothing.py` | Fetch → filter → match → post, the reply that comes back to its record, and the one invariant of the sync's outbound side |
-| Sending | `test_outgoing_mail.py`, `test_outgoing_threading.py`, `test_recipient_split.py`, `test_recipient_columns.py`, `test_no_mailbox_fallback.py`, `test_system_notifications.py`, `test_internal_notes.py` | Routing, threading, one mail for the To line and one send per follower, what leaves when nothing is configured, and what a note never does |
-| Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
+| Sending | `test_outgoing_mail.py`, `test_outgoing_threading.py`, `test_recipient_split.py`, `test_recipient_columns.py`, `test_no_mailbox_fallback.py`, `test_system_notifications.py`, `test_admin_notification_mailbox.py`, `test_internal_notes.py` | Routing, threading, one mail for the To line and one send per follower, what leaves when nothing is configured, the admin's own mailbox while no notification mailbox is ticked, and what a note never does |
+| Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_setup_rows.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
 | The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_failed_reply.py`, `test_live_mailbox.py`, `test_remote_images.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py` | What the Inbox may show and to whom, every public method over RPC, read state, drafts, correcting a match and who may, a reply that failed and why, the live mailbox, remote images held until asked for, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
 | The outside | `test_oauth_routes.py`, `test_pantalytics_app.py`, `test_pantalytics_switch.py`, `test_connect_banner.py`, `test_license.py`, `test_inbox_gate.py`, `test_mail_limit.py`, `test_neutralized.py`, `test_copy.py`, `test_staging.py`, `test_hosting.py`, `test_errors.py`, `test_improve.py` | Every route this module opens and who may call it, signing in with Microsoft through the Pantalytics app and moving an own registration to it, the Pantalytics link and the Inbox's gate that connects it, the month's mails it counts and what it pauses over them, a copied database that must not talk to a provider and shows its outgoing mail in the host's catcher instead, and connects as staging of its production, where the Odoo runs and that an Odoo.sh staging branch is a copy, the error ledger, and what leaves for PostHog |
 | Migrations | `test_account_migration.py`, `test_rename_migration.py`, `test_provider_migration.py`, `test_sync_level_migration.py`, `test_session_schema_behind.py`, `test_cron_schema_behind.py`, `test_upgrade_columns.py`, `test_sync_cursor.py` | The scripts in `migrations/`, run against real rows, and the page load between a pull and the `-u` |

@@ -83,6 +83,8 @@ class GoogleGmailClient(models.AbstractModel):
     # real Workspace account, authorized once, with its own credentials.
     supports_shared_mailbox = False
     supported_mailbox_types = ('personal', 'shared')
+    # Google Admin, Users: a shared address on Workspace is a user of its own.
+    admin_console_url = 'https://admin.google.com/ac/users'
 
     # Odoo's folder roles -> Gmail's system labels.
     #

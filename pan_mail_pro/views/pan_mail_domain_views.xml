@@ -9,7 +9,7 @@
         <field name="model">pan.mail.domain</field>
         <field name="arch" type="xml">
             <list string="Internal domains" editable="bottom" js_class="pan_mail_domain_list">
-                <field name="name" placeholder="company.com"/>
+                <field name="name" widget="mailpro_host" placeholder="company.com"/>
             </list>
         </field>
     </record>
@@ -24,10 +24,4 @@
         </field>
     </record>
 
-    <menuitem id="menu_communication_domains"
-              name="Internal Domains"
-              parent="pan_mail_pro.menu_pan_mail_root"
-              action="action_pan_mail_domain"
-              sequence="40"
-              groups="pan_mail_pro.group_mail_mailbox_manager"/>
 </odoo>

@@ -140,7 +140,7 @@ answer:
 4. **Subject and participants** — only ever a suggestion, never acted on alone
 
 **Solution:** Open the mail's row under **Settings → Technical → Email → Mail
-Pro → Mail Routing**. It records which rule placed it and every candidate it
+Pro → Mail Log**. It records which rule placed it and every candidate it
 rejected. To thread onto older conversations, set a **Import from** date on the
 mailbox that predates them.
 

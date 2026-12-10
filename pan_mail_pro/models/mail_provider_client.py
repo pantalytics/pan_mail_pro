@@ -120,6 +120,10 @@ Normalized identity (returned by read_user_info / test_connection)
                                           # `userPrincipalName`); often not the address
         'tenant_id':        str or None,  # whose directory it is: Entra `tid`, the
                                           # Workspace domain (`hd`) on Google
+        'addresses':        list or None, # every address mail to this sign-in's own
+                                          # mailbox arrives at, lower case: Graph's
+                                          # SMTP `proxyAddresses`. None where the
+                                          # provider was not asked or cannot say
     }
 
 `identity_shape()` builds one; every key is present on every provider, and
@@ -141,7 +145,7 @@ send, and an SMTP server's 250 to MAIL FROM proves nothing.
 
 The account actions
 -------------------
-A sign-in is a `pan.mail.account`, and three things can be asked of one. They
+A sign-in is a `pan.mail.account`, and these things can be asked of one. They
 sit on the contract because the question is the same at every provider and
 only the call behind it differs, and a caller that asked the provider
 directly would be the second copy of that difference:
@@ -150,6 +154,7 @@ directly would be the second copy of that difference:
     identity_refusal      why this sign-in may not be stored, if it may not
     test_connection       does this sign-in still work
     inspect_mailbox       what an address is, and what this sign-in may do with it
+    account_addresses     every address this sign-in's own mailbox receives at
 
 `read_user_info` is what "Connected as" stores at consent: the address the
 provider reports, which is not necessarily the address on the Odoo user who
@@ -284,6 +289,10 @@ ERROR_ACCESS_DENIED = 'access_denied'
 # What a provider says an address is (`pan.mail.mailbox.address_kind`).
 ADDRESS_KINDS = [
     ('unknown', 'Not checked yet'),
+    # A mailbox answers at the address and the sign-in reads it, but the
+    # provider was not asked which kind: Microsoft says user or shared only
+    # to a grant with the optional inspection scope (19.0.28.1.0).
+    ('mailbox', 'Mailbox'),
     ('user', 'User mailbox'),
     ('shared', 'Shared mailbox'),
     ('alias', 'Alias'),
@@ -307,7 +316,8 @@ ACCESS_ANSWERS = [('unknown', 'Not checked'), ('yes', 'Yes'), ('no', 'No')]
 
 # The identity keys, in one place: the contract's docstring, every client and
 # `pan.mail.account._store_tokens` read the same tuple.
-IDENTITY_KEYS = ('email', 'name', 'provider_user_id', 'principal_name', 'tenant_id')
+IDENTITY_KEYS = ('email', 'name', 'provider_user_id', 'principal_name', 'tenant_id',
+                 'addresses')
 
 
 def identity_shape(**values):
@@ -593,6 +603,10 @@ class MailProviderClient(models.AbstractModel):
     # Can the application registration be checked on its own, before anybody
     # has signed in? See `test_credentials()`.
     supports_credential_test = False
+    # Where an administrator creates a mailbox or grants rights on one, for
+    # the sentence that says a mailbox is missing or may not be read. False
+    # where there is no such console (a plain IMAP server).
+    admin_console_url = False
 
     @api.model
     def provider_code(self):
@@ -904,6 +918,18 @@ class MailProviderClient(models.AbstractModel):
         raise NotImplementedError
 
     @api.model
+    def tenant_domains(self, token):
+        """The mail domains the signed-in organization has verified, lower
+        case, as the provider names them, or `[]` when it cannot say.
+
+        Asked by the consent callback during the first run, to propose the
+        internal domains (`pan.mail.setup.propose_internal_domains`): what
+        the provider vouches for is a better first guess than the one
+        address that signed in. The default knows none; never raises.
+        """
+        return []
+
+    @api.model
     def identity_refusal(self, identity, registration=None):
         """Why this sign-in may not be stored, as one sentence, or None.
 
@@ -913,6 +939,22 @@ class MailProviderClient(models.AbstractModel):
         what its registration cannot serve: a Microsoft sign-in from a
         tenant other than the single-tenant registration's, a consumer
         Google account on a Workspace product.
+        """
+        return None
+
+    @api.model
+    def account_addresses(self, account):
+        """Every address `account`'s own mailbox receives at, lower case, or
+        None when the provider cannot say.
+
+        What tells a person's alias or second domain (fabio@x.nl on the
+        mailbox of fabio@x.com) from a shared mailbox their sign-in merely
+        reads (#506): the owner rule compares addresses, and only the
+        provider knows which addresses are one mailbox. Asked at consent
+        through `read_user_info`, and by the access check for a grant stored
+        before the question existed. The default knows nothing: a Gmail
+        send-as alias is a different question, and an IMAP login is one
+        address. Never raises.
         """
         return None
 

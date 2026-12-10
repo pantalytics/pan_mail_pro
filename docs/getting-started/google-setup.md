@@ -10,16 +10,16 @@ see [Microsoft 365 Setup](azure-setup.md); for any other host see
 [IMAP/SMTP Setup](imap-setup.md). A personal @gmail.com account cannot be
 connected: Mail Pro on Google is for Workspace accounts only.
 
-Before you start, finish step 1 of **Settings → Mail Pro** (connect this Odoo
-to Pantalytics).
+Before you start, finish the **Pantalytics Account** row of **Settings → Mail
+Pro** (connect this Odoo to Pantalytics).
 
 ## Step 1: Pick Gmail in Odoo
 
-1. Go to **Settings → Mail Pro** and press the arrow on step 2, *Email provider*.
-   The provider page opens on Microsoft 365.
-2. Set **Provider** to *Gmail*.
-3. Copy the **Callback URL** it shows. It looks like
-   `https://your-odoo-domain.com/google_oauth/callback`.
+1. Go to **Settings → Mail Pro** and click **Email Provider**.
+2. Click **Google Workspace**.
+3. Copy the **Redirect URI** it shows. It looks like
+   `https://your-odoo-domain.com/google_oauth/callback`. **Create in Google
+   Cloud** opens the Google Cloud console in a new tab.
 
 Leave this tab open; you come back to it in Step 5.
 
@@ -50,8 +50,8 @@ afterwards fails.
 4. **Contact information:** your address. Agree to the policy and press **Create**
 5. Go to **Clients** and press **Create client**
 6. **Application type:** *Web application*. Name: `Odoo Mail Pro`
-7. Under **Authorized redirect URIs**, press **Add URI** and paste the Callback
-   URL from Step 1
+7. Under **Authorized redirect URIs**, press **Add URI** and paste the Redirect
+   URI from Step 1
 8. Press **Create**, then copy the **Client ID** and the **Client secret**
 
 Google shows the client secret only now. Copy it, or press **Download JSON**,
@@ -63,11 +63,12 @@ scopes on the sign-in screen for an app that only your own Workspace uses.
 
 ## Step 5: Enter the client in Odoo
 
-1. Back on the provider page, paste the **Client ID** and **Client secret**
-2. Press **Save**
-3. Press **Sign in with Google** and sign in with your own Workspace account
+1. Back on the Google Workspace page, paste the **Client ID** and **Client Secret**
+2. Click **Sign In with Google** and sign in with your own Workspace account
 
-Step 2 of Settings, Mail Pro turns green. Your colleagues each connect their
+The **Email Provider** row of Settings, Mail Pro now reads **Google
+Workspace**. Your own mailbox is set up, and your domain is added to
+Internal Domains when that list was empty. Your colleagues each connect their
 own mailbox next: see [User Setup](user-setup.md).
 
 ## What Mail Pro asks for
@@ -88,13 +89,15 @@ Google, `sales@` is a Workspace user of its own, with its own password, and it
 signs in as itself. A Google Group cannot sign in, so make `sales@` a user,
 not a group.
 
-1. Add the mailbox under **Settings → Mail Pro**, step 4, with no **Owner**
-2. Open it. It says it is not signed in yet: press **Sign in as this address**
+1. Add the mailbox from the **Mailboxes** row of **Settings → Mail Pro**, with
+   no **Owner**
+2. Open it and open its **Owner** row. A red row says it is not signed in
+   yet: click **Sign In** under it
 3. Google asks which account to use. Choose **Use another account** and sign
    in as `sales@`
 
 Signed in as anybody else, Mail Pro stores nothing and says which address it
-expected. Only a mailbox manager sees the button.
+expected. Only a mailbox manager sees the Sign In row.
 
 The same goes for the notification mailbox. An `accounts@` that carries
 Odoo's system email is signed in as `accounts@`, whoever its **Owner** is:

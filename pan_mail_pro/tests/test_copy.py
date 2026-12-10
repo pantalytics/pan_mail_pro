@@ -19,10 +19,14 @@ import imaplib
 import os
 import smtplib
 from contextlib import ExitStack
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import requests
 
+import odoo
+
+from odoo import tools
+from odoo.addons.base.models import ir_mail_server as base_mail_server
 from odoo.exceptions import UserError
 from odoo.tests import HttpCase, tagged
 
@@ -31,7 +35,8 @@ from ..models.mail_provider_client import PROVIDER_CLIENTS, get_provider_client
 from ..models.neutralization import COPY_FROM_HEADER
 from .common import MailProTestCase, build_email, let_smtp_send, send_and_capture
 
-MARKER = 'This is a copy. Mail is shown, not sent.'
+# A label, not a sentence (the Mail Pro canvas, V11 and V17).
+MARKER = '>Staging<'
 MODULE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -130,8 +135,7 @@ class TestCopyOutgoing(MailProTestCase):
     def test_a_reply_reaches_the_catcher_as_the_mailbox_would_send_it(self):
         """The From is the mailbox, the reply threads, the loop guard is on.
 
-        The salesperson's default is the shared mailbox, archived by the
-        neutralization like every other: the copy still names it.
+        The salesperson's default is the shared mailbox: the copy names it.
         """
         mail = self._mail()
         message = mail.mail_message_id
@@ -156,6 +160,30 @@ class TestCopyOutgoing(MailProTestCase):
         self.assertEqual(msg['X-Odoo-Message-Id'], str(message.id))
         self.assertTrue(msg['X-Odoo-Db'])
         self.assertEqual(msg['To'], 'customer@example.com')
+
+    def test_the_inbox_sent_shows_what_the_catcher_got(self):
+        """Stamped as production stamps a sent mail, under the mailbox it
+        would have left from, with no account: nothing carried it."""
+        mail = self._mail()
+        message = mail.mail_message_id
+        stack, sent, _provider_sends, _transports = self._watched()
+        with stack:
+            send_and_capture(mail)
+
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(message.x_direction, 'outgoing')
+        self.assertEqual(message.x_mailbox_id, self.shared_mailbox)
+        self.assertFalse(message.x_account_id)
+        self.assertEqual(message.x_email_to, 'customer@example.com')
+
+    def test_a_refused_mail_is_not_in_sent(self):
+        mail = self._mail(author_id=self.other_user.partner_id.id)
+        message = mail.mail_message_id
+        stack, sent, _provider_sends, _transports = self._watched()
+        with stack:
+            send_and_capture(mail)
+        self.assertFalse(sent)
+        self.assertFalse(message.x_direction)
 
     def test_the_mailbox_a_person_chose_is_the_from(self):
         """Send From on the mail wins, archived or not."""
@@ -224,6 +252,114 @@ class TestCopyOutgoing(MailProTestCase):
         self.assertEqual(build_email(
             on_copy, email_from='odoo@company.test', email_to=['b@example.com'], subject='s',
             body='b')['From'], 'odoo@company.test')
+
+
+def neutralize_servers(env):
+    """Odoo base's half of the neutralization (`base/data/neutralize.sql`):
+    every server switched off, and one active row on host `invalid`."""
+    env.flush_all()
+    env.cr.execute("UPDATE ir_mail_server SET active = false, smtp_user = NULL, smtp_pass = NULL")
+    env.cr.execute("""
+        INSERT INTO ir_mail_server(name, smtp_port, smtp_host, smtp_encryption, active,
+                                   smtp_authentication, sequence)
+        VALUES ('neutralization - disable emails', 1025, 'invalid', 'none', true, 'login', 10)
+    """)
+    env.invalidate_all()
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestCopyCatcher(MailProTestCase):
+    """Where a copy's mail lands: the host's catcher, never the world.
+
+    Cloudpepper writes `smtp_port = 1025` and no `smtp_server` into a copy's
+    odoo.conf (MailHog on localhost), and Odoo's own neutralization leaves an
+    active server on host `invalid`, which wins over odoo.conf. These tests
+    stand in for the SMTP socket only: Odoo picks the server, opens the
+    session and builds the message for real.
+    """
+
+    def setUp(self):
+        super().setUp()
+        neutralize(self.env)
+        neutralize_servers(self.env)
+
+    def _send(self, config=None):
+        """Send one reply on the copy with odoo.conf saying `config`; hand
+        back (host, port) of every SMTP session opened and the messages."""
+        config = config or {}
+        real_get = tools.config.get
+
+        def config_get(key, default=None):
+            return config[key] if key in config else real_get(key, default)
+
+        opened, sent = [], []
+
+        def smtp(host, port, *args, **kwargs):
+            opened.append((host, port))
+            session = MagicMock()
+            session.send_message.side_effect = lambda msg, *a, **k: sent.append(msg)
+            return session
+
+        mail = self.env['mail.mail'].sudo().create({
+            'subject': 'Re: A question',
+            'body_html': '<p>An answer</p>',
+            'email_to': 'customer@example.com',
+            'author_id': self.salesperson.partner_id.id,
+            'model': 'res.partner',
+            'res_id': self.external_partner.id,
+        })
+        mail_server = type(self.env['ir.mail_server'])
+        with ExitStack() as stack:
+            if hasattr(mail_server, '_disable_send'):
+                stack.enter_context(patch.object(mail_server, '_disable_send', return_value=False))
+            else:
+                stack.enter_context(patch.object(odoo.modules.module, 'current_test', False))
+            stack.enter_context(patch.object(tools.config, 'get', side_effect=config_get))
+            stack.enter_context(patch.object(base_mail_server.smtplib, 'SMTP', side_effect=smtp))
+            send_and_capture(mail)
+        return opened, sent
+
+    def test_a_catcher_in_odoo_conf_gets_the_mail(self):
+        """Cloudpepper's copy: the `invalid` row steps aside, MailHog gets
+        the mail, and the From is still the mailbox."""
+        opened, sent = self._send({'smtp_port': 1025})
+        self.assertEqual(opened, [('localhost', 1025)])
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]['From'], 'info@company.test')
+
+    def test_no_catcher_keeps_failing_at_invalid(self):
+        """A bare restore: odoo.conf names nothing, Odoo's row stays."""
+        opened, sent = self._send({'smtp_port': 25})
+        self.assertEqual(opened, [('invalid', 1025)])
+
+    def test_a_relay_with_a_login_is_not_a_catcher(self):
+        """A server that asks who you are delivers to the world."""
+        opened, _sent = self._send({'smtp_port': 587, 'smtp_server': 'smtp.example.com',
+                                    'smtp_user': 'odoo@example.com'})
+        self.assertEqual(opened, [('invalid', 1025)])
+
+    def test_a_server_the_admin_set_up_on_the_copy_wins(self):
+        """A copy whose admin switched a real server on sends through it,
+        even behind the `invalid` row in sequence, never through odoo.conf."""
+        self.env['ir.mail_server'].sudo().create({
+            'name': 'Staging catcher', 'smtp_host': 'mailpit.staging.test',
+            'smtp_port': 1025, 'sequence': 20,
+        })
+        opened, sent = self._send({'smtp_port': 1025})
+        self.assertEqual(opened, [('mailpit.staging.test', 1025)])
+        self.assertEqual(sent[0]['From'], 'info@company.test')
+
+    def test_outside_a_copy_send_odoos_choice_stands(self):
+        """The row only steps aside inside `_send_on_staging`."""
+        Server = self.env['ir.mail_server']
+        real_get = tools.config.get
+        with patch.object(tools.config, 'get', side_effect=lambda k, d=None: (
+                1025 if k == 'smtp_port' else real_get(k, d))):
+            server, _from = Server._find_mail_server('info@company.test')
+            on_copy, _from = Server.with_context(**{ON_COPY: True})._find_mail_server(
+                'info@company.test')
+        self.assertEqual(server.smtp_host, 'invalid')
+        self.assertFalse(on_copy)
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
@@ -312,9 +448,9 @@ class TestCopyMarker(MailProTestCase):
         self.env['ir.config_parameter'].sudo().set_param('database.is_neutralized', 'True')
         self.assertTrue(Settings.create({}).x_is_copy)
 
+        # The card says it in its Pantalytics Account row, no line above it.
         arch = self.env.ref('pan_mail_pro.res_config_settings_view_form').arch
-        self.assertIn(MARKER, arch)
-        self.assertIn('invisible="not x_is_copy"', arch)
+        self.assertNotIn('o_mailpro_copy_marker', arch)
 
     def test_the_first_onchange_fills_the_copy_fields(self):
         """The web client opens a form with one onchange over every field,

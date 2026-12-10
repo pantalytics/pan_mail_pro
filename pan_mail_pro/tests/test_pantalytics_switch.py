@@ -13,6 +13,7 @@ The platform is faked at `requests.post` in `pan_mail_license`, Microsoft at
 the Graph client's own methods or at its `requests.post`.
 """
 import importlib.util
+import json
 import os
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -183,7 +184,7 @@ class TestTheSwitch(TransactionCase):
 
     def test_without_a_pantalytics_connection_the_switch_says_where_to_connect(self):
         with patch(PLATFORM_POST) as post, a_browser(self.env), \
-                self.assertRaisesRegex(UserError, 'step 1'):
+                self.assertRaisesRegex(UserError, 'Pantalytics Account'):
             self.row.action_switch_to_pantalytics()
         post.assert_not_called()
         self.assertEqual(self.row.registration, 'own')
@@ -391,78 +392,82 @@ class TestTheNudgeAndTheCleanup(TransactionCase):
         return root, etree.tostring(root, encoding='unicode')
 
     def test_step_two_reports_and_does_not_act(self):
-        """The overview shows the status, the provider form holds the action
-        (#369): on an own app step 2 is an amber dot and one line, with no
-        button, no count and no cleanup. Pantalytics is not an email
-        provider, so its app has no name on the settings page (#366)."""
+        """The overview shows the status, the provider level holds the action
+        (#369, #508): a working own app is no fault, so the provider row is
+        never red for it, before or after set-up; the move to Mail Pro's app
+        is a row on the level, and the row is the only thing to press. Pantalytics is not an
+        email provider, so its app has no name on the settings page (#366)."""
         app, page = self._arch_text('res.config.settings',
                                     'pan_mail_pro.res_config_settings_view_form',
                                     "//app[@name='pan_mail_pro']")
         self.assertNotIn('Pantalytics app', page)
-        self.assertIn('Sign in again to finish the move', page)
-        self.assertIn('o_mailpro_dot_attention', page, 'amber, not the red of broken')
-        for gone in ('Sign in with Microsoft', 'Remove your old app registration',
-                     'still has to sign in', 'still have to sign in', 'no longer needed'):
-            self.assertNotIn(gone, page)
-        arrows = app.xpath("//button[@name='action_open_provider']")
-        self.assertEqual(len(arrows), 1, 'the arrow opens the row through a method')
-        self.assertEqual(arrows[0].get('type'), 'object')
+        def provider_row():
+            row, = [r for r in json.loads(self._settings().x_setup_rows)['groups'][0]['rows']
+                    if r['key'] == 'provider']
+            return row
+
+        # The first set-up is never red, an own app included.
+        self.assertEqual(provider_row()['value'], 'Microsoft 365')
+        self.assertNotIn('count', provider_row())
+        self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'nora@company.test', 'provider': 'outlook',
+            'owner_user_id': self.nora.id, 'sync_enabled': False})
+        row = provider_row()
+        self.assertNotIn('count', row, 'a working own app is not red after set-up either')
+        self.assertEqual(row['value'], 'Microsoft 365')
+        self.assertNotIn('line', row)
+        action = self.env['res.config.settings'].action_open_row('provider')
+        self.assertEqual((action['res_model'], action['res_id']),
+                         ('pan.mail.provider', self.row.id))
 
     def test_the_checklist_rows_carry_no_action(self):
-        """Every action lives behind a row's arrow (#382): no Use Microsoft
-        365, no Add <domain>, no Choose a plan, Add a card or Check again on
-        a row that has a page to open. Only step 1 while it has none (not
-        connected, waiting, a dead key) keeps its buttons."""
+        """Every action lives behind a row (#382, #508): the card is one
+        field drawn as rows, with no button beside it."""
         app, page = self._arch_text('res.config.settings',
                                     'pan_mail_pro.res_config_settings_view_form',
                                     "//app[@name='pan_mail_pro']")
+        card, = app.xpath(".//div[contains(concat(' ', @class, ' '), ' o_mailpro_setup ')]")
+        self.assertEqual([f.get('widget') for f in card.xpath('.//field')], ['mailpro_rows'])
+        self.assertFalse(card.xpath('.//button'))
         for gone in ('action_use_microsoft_app', 'Use Microsoft 365',
                      'action_apply_suggested_internal_domains', 'x_internal_domains_suggested',
                      'action_license_plan', 'action_license_add_card'):
             self.assertNotIn(gone, page)
-        buttons = {b.get('name') for b in app.xpath(
-            ".//div[contains(concat(' ', @class, ' '), ' o_mailpro_step ')]"
-            "//button[not(contains(@class, 'o_mailpro_step_edit'))]")}
-        self.assertEqual(buttons, {'action_license_connect', 'action_license_check',
-                                   'action_license_disconnect'})
 
-    def test_the_provider_form_signs_in_whenever_it_is_not_connected(self):
-        """The provider form's one primary button (#382): closing a dialog
-        used to leave "Microsoft 365, Not Connected" and nothing to press."""
+    def test_the_provider_level_has_no_top_bar_buttons(self):
+        """The level is its title and its rows (#508): no header, no status
+        pill, nothing to press but a row."""
         form, _page = self._arch_text('pan.mail.provider',
                                       'pan_mail_pro.view_pan_mail_provider_form')
-        signs = {b.get('string'): b for b in form.xpath(
-            "//button[@name='action_connect_myself']")}
-        self.assertEqual(set(signs), {'Sign in with Microsoft', 'Sign in with Google'})
-        for button in signs.values():
-            self.assertIn('btn-primary', button.get('class'))
-            self.assertIn("status == 'connected'", button.get('invisible'))
-            self.assertEqual(button.getparent().tag, 'header', 'in Odoo\'s header')
+        self.assertFalse(form.xpath('//header'))
+        self.assertEqual([f.get('widget') for f in form.xpath('//field[@widget]')],
+                         ['mailpro_rows'])
 
-    def test_the_provider_form_holds_the_move(self):
-        """The provider form has the move and nothing to choose (#369): no
-        "Sign in through" radio, the deprecation in one line and Sign in with
-        Microsoft without a confirm. Nothing about people: who still has to
-        sign in again is each mailbox's status, and the cleanup is automatic."""
-        form, page = self._arch_text('pan.mail.provider',
-                                     'pan_mail_pro.view_pan_mail_provider_form')
-        self.assertNotIn('Pantalytics app', page)
-        self.assertNotIn('Pantalytics Mail Pro app', page)
-        self.assertNotIn('Nothing to register in Microsoft Entra', page)
-        self.assertIn('Your own app registration is deprecated.', page)
-        for gone in ('own_account_count', 'Remove your old app registration',
-                     'action_remove_own_registration', 'sign in again'):
-            self.assertNotIn(gone, page)
-        registration, = form.xpath("//field[@name='registration']")
-        self.assertEqual(registration.get('invisible'), '1', 'no choice on screen')
-        switch, = form.xpath("//button[@name='action_switch_to_pantalytics']")
-        self.assertEqual(switch.get('string'), 'Sign in with Microsoft')
-        self.assertFalse(switch.get('confirm'), 'it only sends the admin to Microsoft')
-        for name in ('client_id', 'tenant_id', 'client_secret'):
-            microsoft = [f for f in form.xpath(f"//field[@name='{name}']")
-                         if f.get('invisible') == "provider != 'outlook'"]
-            self.assertTrue(microsoft and microsoft[0].get('readonly') == '1',
-                            f"the own app's {name} is read-only")
+    def test_the_provider_level_holds_the_move(self):
+        """On an own app, Microsoft 365 moves the row to the Pantalytics
+        app (#369); the registration is never a choice on screen. Signed
+        In As opens the own app's level, where its values can still be
+        changed (a secret runs out) and the move is a row of its own."""
+        _form, page = self._arch_text('pan.mail.provider',
+                                      'pan_mail_pro.view_pan_mail_provider_form')
+        self.assertNotIn('registration', page)
+        with patch.object(type(self.row), 'action_switch_to_pantalytics',
+                          return_value={'moved': True}) as switch:
+            self.assertEqual(self.row.action_open_row('outlook'), {'moved': True})
+        self.assertEqual(switch.call_count, 1)
+        action = self.row.action_open_row('signed_in')
+        azure = self.env.ref('pan_mail_pro.view_pan_mail_provider_azure_form')
+        self.assertEqual((action['res_id'], action['views'][0][0]), (self.row.id, azure.id))
+        form, _page = self._arch_text('pan.mail.provider',
+                                      'pan_mail_pro.view_pan_mail_provider_azure_form')
+        self.assertEqual(sorted(f.get('name') for f in form.xpath('//field')),
+                         ['client_id', 'client_secret', 'redirect_uri', 'registration_fix',
+                          'registration_reason', 'tenant_id'])
+        self.assertFalse(form.xpath('//field[@required]'))
+        self.assertEqual(sorted({a.get('name') for a in form.xpath('//a[@type="object"]')}),
+                         ['action_sign_in', 'action_switch_to_pantalytics'])
+        self.assertEqual(self.row.action_open_row('azure_app')['res_id'], self.row.id)
+        self.assertFalse(form.xpath('//button'), 'an action is a row, not a button')
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

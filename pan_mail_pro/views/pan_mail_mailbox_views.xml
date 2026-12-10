@@ -1,138 +1,109 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- List View -->
+    <!-- List View (A1): the address, who owns it, the sync's state in one
+         word (On, Off, Stopped, Sign-In Needed), and a red count beside it
+         only where something broke. Nothing green: a mailbox that
+         works says On and nothing more. -->
     <record id="view_pan_mail_mailbox_list" model="ir.ui.view">
         <field name="name">pan.mail.mailbox.list</field>
         <field name="model">pan.mail.mailbox</field>
         <field name="arch" type="xml">
-            <list string="Mailboxes" js_class="mailbox_list">
+            <list string="Mailboxes" js_class="mailbox_list" class="o_mailpro_mailbox_list_view">
                 <field name="sequence" widget="handle"/>
                 <field name="email" string="Mailbox"/>
-                <!-- What the mailbox is at the provider. Mail Pro's own
-                     sending policy (`mailbox_type`) is not shown. -->
-                <field name="provider_type" string="Type" optional="show"/>
-                <!-- The same one word as the mailbox page's header. -->
-                <field name="sync_status" string="Status" widget="badge"
-                       decoration-success="sync_status == 'syncing'"
-                       decoration-danger="sync_status in ('failing', 'stopped')"
-                       decoration-muted="sync_status in ('not_checked', 'off')"/>
-                <!-- Editable straight from the list: exactly one mailbox
-                     sends the system email, so ticking one here unticks the
-                     other, and the last one cannot be unticked. -->
-                <field name="is_notification_mailbox" string="Notification"
-                       widget="boolean_toggle"/>
-                <!-- What the provider says is at the address, as the access
-                     check last found it: the detail behind Type. -->
-                <field name="address_kind" string="Kind" optional="hide"/>
-                <field name="provider" string="Provider" optional="hide"/>
-                <field name="owner_user_id" string="Owner" optional="hide"/>
-                <field name="sync_level" string="Sync" optional="hide"/>
-                <!-- The cursor, named as one. It used to say "Last Synced"
-                     here too, which is the question the next column answers. -->
-                <field name="last_sync_date" string="Newest mail read" optional="hide"/>
-                <field name="last_check_date" string="Last checked" optional="hide"/>
-                <field name="error_message" string="Error" optional="hide"/>
+                <field name="owner_user_id" string="Owner"/>
+                <field name="sync_onoff" string="Sync" class="text-muted"/>
+                <field name="attention_count" string="" nolabel="1" widget="mailpro_count"
+                       class="o_mailpro_count_cell"/>
             </list>
         </field>
     </record>
 
-    <!-- Form View: the mailbox page (the Mail Pro canvas, 04 and 05).
-
-         One status in the header, said once: Not Checked until the access
-         check or a run has spoken, then Syncing, Failing, Stopped or Off.
-         No primary button: what is wrong is said on the row it belongs to,
-         as a short red word next to the row's value. The rows
-         are Odoo's own group; the Sync row opens the Sync page, the same
-         record in its second form. The chatter is the mailbox's history. -->
+    <!-- Form View (A2): the mailbox page as grouped rows (pantalytics-odoo-ui
+         15-drill-down.md, `mailpro_rows`): Owner, Sync and Routing; the Mail
+         Log; Advanced; Archive alone at the end. A row opens its level
+         through `action_open_row`; a setting (Routing, Notification
+         Mailbox) is Odoo's own field in its row, declared here so the
+         widget can draw it. No header, no buttons; the chatter is the
+         mailbox's history. A many2one a row draws is hidden with d-none,
+         never invisible="1": an invisible field is read without its
+         display name, and the row would say "Unnamed". -->
     <record id="view_pan_mail_mailbox_form" model="ir.ui.view">
         <field name="name">pan.mail.mailbox.form</field>
         <field name="model">pan.mail.mailbox</field>
         <field name="arch" type="xml">
-            <form string="Mailbox" class="o_mailpro_mailbox_form">
-                <header>
-                    <field name="sync_status" widget="badge" class="ms-auto o_mailpro_mailbox_status"
-                           decoration-success="sync_status == 'syncing'"
-                           decoration-danger="sync_status in ('failing', 'stopped')"
-                           decoration-muted="sync_status in ('not_checked', 'off')"/>
-                </header>
+            <form string="Mailbox" class="o_mailpro_level o_mailpro_mailbox_form">
                 <sheet>
                     <field name="provider" invisible="1"/>
-                    <field name="state" invisible="1"/>
                     <field name="active" invisible="1"/>
-                    <field name="owner_is_address" invisible="1"/>
-                    <field name="health_status" invisible="1"/>
+                    <field name="sync_level" invisible="1"/>
+                    <field name="owner_user_id" class="d-none"/>
+                    <field name="alias_id" class="d-none" context="{'pan_mail_alias_target': True}"/>
+                    <field name="is_notification_mailbox" invisible="1"/>
+                    <field name="is_copy" invisible="1"/>
+                    <!-- A copy (docs/plans/staging.md): one line, above
+                         everything, the same words as Settings'. -->
+                    <div class="o_mailpro_copy_marker" role="status" invisible="not is_copy">Staging</div>
 
-                    <div name="button_box" class="oe_button_box">
-                        <button name="action_open_routing_log" type="object"
-                                class="oe_stat_button" icon="fa-random">
-                            <field name="routing_log_count" widget="statinfo" string="Routed Here"/>
-                        </button>
-                    </div>
-
-                    <div class="oe_title o_mailpro_mailbox_head">
+                    <div class="oe_title">
                         <h1>
                             <field name="email" placeholder="support@company.com"/>
                         </h1>
                     </div>
-
-                    <group class="o_mailpro_mailbox_rows">
-                        <!-- Read, not asked: see _compute_provider_type. -->
-                        <field name="provider_type" string="Type"
-                               invisible="not provider_type"/>
-                        <field name="is_notification_mailbox" string="Notification Mailbox"/>
-                        <!-- The owner and this mailbox are verified
-                             together: a row that is right says nothing, a
-                             problem names who lacks what, and Sign In appears
-                             only while the sign-in is missing (Mail Pro picks
-                             whose). On a personal mailbox whoever connected it
-                             owns it, so the owner is read, not picked. -->
-                        <label for="owner_user_id" string="Owner"/>
-                        <div class="o_mailpro_row_owner d-flex align-items-center gap-2">
-                            <field class="w-auto" name="owner_user_id" nolabel="1"
-                                   readonly="owner_is_address and id"
-                                   required="is_notification_mailbox"/>
-                            <field name="sign_in_problem" readonly="1" nolabel="1"
-                                   class="w-auto text-danger small o_mailpro_row_problem"
-                                   invisible="not sign_in_problem"/>
-                            <field name="can_sign_in" invisible="1"/>
-                            <button name="action_sign_in" type="object"
-                                    string="Sign In" class="btn-secondary btn-sm text-nowrap"
-                                    invisible="not can_sign_in"/>
-                            <!-- The only way from an IMAP mailbox to its password. -->
-                            <button name="action_open_account" type="object"
-                                    string="Edit Server Login" class="btn-link btn-sm"
-                                    invisible="provider != 'imap'"/>
-                        </div>
-                        <!-- The value says how it runs; a problem is a red
-                             word next to it. The only run button lives on the
-                             Sync page (Run Now). -->
-                        <label for="sync_value" string="Sync" invisible="not id"/>
-                        <div class="o_mailpro_row_sync d-flex align-items-center gap-2" invisible="not id">
-                            <field name="sync_value" readonly="1" nolabel="1" class="w-auto text-muted"/>
-                            <field name="sync_problem" readonly="1" nolabel="1"
-                                   class="w-auto text-danger small o_mailpro_row_problem"
-                                   invisible="not sync_problem"/>
-                            <button name="action_open_sync" type="object" string="Open"
-                                    class="btn-link btn-sm"/>
-                        </div>
-                        <label for="issue_text" string="Issues" invisible="not id"/>
-                        <div class="o_mailpro_row_issues d-flex align-items-center gap-2" invisible="not id">
-                            <field name="issue_count" invisible="1"/>
-                            <field name="issue_text" readonly="1" nolabel="1"
-                                   decoration-danger="issue_count &gt; 0"
-                                   class="w-auto small"/>
-                            <button name="action_open_issues" type="object" string="Open"
-                                    class="btn-link btn-sm" invisible="not issue_count"/>
-                        </div>
-                    </group>
-
-                    <group string="Advanced" groups="base.group_no_one">
-                        <field name="address_kind" string="Kind" readonly="1"/>
-                        <field name="last_check_date" string="Last Checked" readonly="1"/>
-                        <field name="access_checked_date" string="Access Checked" readonly="1"/>
-                    </group>
+                    <field name="rows_main" widget="mailpro_rows" nolabel="1" readonly="1"/>
                 </sheet>
                 <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <!-- The Owner level: who reads and sends with this mailbox. When that
+         sign-in does not work, the reason in red and Sign In under it (Mail
+         Pro picks whose); on a personal mailbox whoever connected it owns
+         it, so the owner is read, not picked. -->
+    <record id="view_pan_mail_mailbox_owner_form" model="ir.ui.view">
+        <field name="name">pan.mail.mailbox.owner.form</field>
+        <field name="model">pan.mail.mailbox</field>
+        <field name="priority">120</field>
+        <field name="arch" type="xml">
+            <form string="Owner" class="o_mailpro_level o_mailpro_mailbox_owner"
+                  create="false" delete="false" duplicate="false">
+                <sheet>
+                    <div class="oe_title"><h1>Owner</h1></div>
+                    <field name="provider" invisible="1"/>
+                    <field name="owner_is_address" invisible="1"/>
+                    <field name="is_notification_mailbox" invisible="1"/>
+                    <field name="owner_user_id" class="d-none"/>
+                    <!-- Carried so a new owner's onchange can propose a level. -->
+                    <field name="sync_level" invisible="1"/>
+                    <field name="rows_owner" widget="mailpro_rows" nolabel="1" readonly="1"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- The Access level: what the provider said each sign-in may do here;
+         when it said no, the kind of no in red, the admin center and Check
+         Now under it. -->
+    <record id="view_pan_mail_mailbox_access_form" model="ir.ui.view">
+        <field name="name">pan.mail.mailbox.access.level.form</field>
+        <field name="model">pan.mail.mailbox</field>
+        <field name="priority">130</field>
+        <field name="arch" type="xml">
+            <form string="Access" class="o_mailpro_level o_mailpro_mailbox_access"
+                  create="false" delete="false" duplicate="false">
+                <sheet>
+                    <div class="oe_title"><h1>Access</h1></div>
+                    <field name="rows_access" widget="mailpro_rows" nolabel="1" readonly="1"/>
+                    <field name="access_ids" readonly="1" class="mt-4">
+                        <list>
+                            <field name="account_id"/>
+                            <field name="can_read"/>
+                            <field name="can_send"/>
+                            <field name="checked_date"/>
+                        </list>
+                    </field>
+                </sheet>
             </form>
         </field>
     </record>
@@ -145,84 +116,59 @@
         <field name="model">pan.mail.mailbox</field>
         <field name="priority">110</field>
         <field name="arch" type="xml">
-            <form string="Sync Level" class="o_mailpro_mailbox_sync_level" create="false" delete="false">
+            <form string="Sync Level" class="o_mailpro_level o_mailpro_mailbox_sync_level"
+                  create="false" delete="false" duplicate="false">
                 <sheet>
                     <field name="sync_level_editable" invisible="1"/>
+                    <!-- Read-only for the reader: Set By names the owner,
+                         who sets it on My Preferences (§9.19). -->
+                    <field name="rows_sync_level" widget="mailpro_rows" nolabel="1" readonly="1"
+                           invisible="sync_level_editable"/>
                     <field name="sync_level" widget="mailpro_sync_level" nolabel="1"
                            readonly="not sync_level_editable"/>
-                    <div class="text-muted" invisible="sync_level_editable">
-                        The owner sets this on My Preferences.
-                    </div>
                 </sheet>
             </form>
         </field>
     </record>
 
-    <!-- The Sync page (the Mail Pro canvas, 06 and 07): the same mailbox in
-         its second form, opened from the mailbox's Sync row. Settings, the
-         switch, and the runs; the chatter beside it. -->
+    <!-- Send Test Mail (the Mail Pro canvas, V12): the one value a row cannot
+         hold, the outside address, and Send. A dialog: it is a question
+         asked on the way, not a level. -->
+    <record id="view_pan_mail_mailbox_test_mail_form" model="ir.ui.view">
+        <field name="name">pan.mail.mailbox.test.mail.form</field>
+        <field name="model">pan.mail.mailbox</field>
+        <field name="priority">120</field>
+        <field name="arch" type="xml">
+            <form string="Send Test Mail" create="false" delete="false" duplicate="false">
+                <group>
+                    <field name="test_mail_to" placeholder="you@gmail.com" required="1"/>
+                </group>
+                <footer>
+                    <button name="action_send_test_mail" type="object" string="Send"
+                            class="btn-primary"/>
+                    <button special="cancel" string="Cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <!-- The Sync page (A3): the same mailbox in its second form, opened from
+         the mailbox's Sync row. When the sync stopped: the reason in one to
+         three red words and the fix under it. Then the switch, the level
+         and Import From, then the runs with Run Now as an action row. -->
     <record id="view_pan_mail_mailbox_sync_form" model="ir.ui.view">
         <field name="name">pan.mail.mailbox.sync.form</field>
         <field name="model">pan.mail.mailbox</field>
         <field name="priority">100</field>
         <field name="arch" type="xml">
-            <form string="Sync" class="o_mailpro_mailbox_sync" create="false" delete="false">
+            <form string="Sync" class="o_mailpro_level o_mailpro_mailbox_sync"
+                  create="false" delete="false" duplicate="false">
                 <sheet>
-                    <group string="Settings" class="o_mailpro_sync_settings">
-                        <!-- One row with the level; the slider and its grid
-                             of what lands where are a page of their own. -->
-                        <label for="sync_level" string="Sync Level"/>
-                        <div class="d-flex align-items-center gap-2">
-                            <field class="w-auto" name="sync_level" readonly="1" nolabel="1"/>
-                            <button name="action_open_sync_level" type="object" string="Open"
-                                    class="btn-link btn-sm"/>
-                        </div>
-                        <!-- Routing is always a row. Replies follow their
-                             conversation whatever is set here; from Known
-                             Contacts on, a new conversation goes to the team
-                             picked, or to the sender's contact. -->
-                        <label for="alias_id" string="Routing"/>
-                        <div class="d-flex align-items-center gap-2">
-                            <span class="text-muted"
-                                  invisible="sync_level in ('contacts', 'everyone')">Replies follow their conversation</span>
-                            <field class="w-auto" name="alias_id" nolabel="1"
-                                   invisible="sync_level not in ('contacts', 'everyone')"
-                                   options="{'no_create': True, 'no_create_edit': True}"
-                                   placeholder="Sender's Contact"/>
-                        </div>
-                        <field name="sync_start_date" string="Import From"/>
-                    </group>
-                    <group string="Sync">
-                        <label for="sync_enabled" string="Sync"/>
-                        <div class="d-flex align-items-center gap-2">
-                            <field class="w-auto" name="sync_enabled" widget="boolean_toggle" nolabel="1"
-                                  />
-                            <field class="w-auto" name="sync_status" widget="badge" nolabel="1" 
-                                   decoration-success="sync_status == 'syncing'"
-                                   decoration-danger="sync_status in ('failing', 'stopped')"
-                                   decoration-muted="sync_status in ('not_checked', 'off')"/>
-                        </div>
-                    </group>
-                    <group string="Runs">
-                        <label for="last_run_text" string="Last Run"/>
-                        <div class="d-flex align-items-center gap-2">
-                            <field class="w-auto" name="last_run_text" readonly="1" nolabel="1"/>
-                            <button name="action_open_runs" type="object" string="Open"
-                                    class="btn-link btn-sm"/>
-                        </div>
-                        <label for="next_run" string="Next Run"/>
-                        <div class="d-flex align-items-center gap-2">
-                            <field class="w-auto" name="next_run" readonly="1" nolabel="1"/>
-                            <button name="action_sync_now" type="object" string="Run Now"
-                                    class="btn-secondary btn-sm text-nowrap"/>
-                        </div>
-                        <label for="routing_log_count" string="Mail Log"/>
-                        <div class="d-flex align-items-center gap-2">
-                            <field class="w-auto" name="routing_log_count" readonly="1" nolabel="1"/>
-                            <button name="action_open_routing_log" type="object" string="Open"
-                                    class="btn-link btn-sm"/>
-                        </div>
-                    </group>
+                    <div class="oe_title"><h1>Sync</h1></div>
+                    <field name="sync_level" readonly="1" invisible="1"/>
+                    <field name="sync_enabled" invisible="1"/>
+                    <field name="sync_start_date" invisible="1"/>
+                    <field name="rows_sync" widget="mailpro_rows" nolabel="1" readonly="1"/>
                 </sheet>
                 <chatter/>
             </form>
@@ -234,6 +180,11 @@
         <field name="name">Mailboxes</field>
         <field name="res_model">pan.mail.mailbox</field>
         <field name="view_mode">list,form</field>
+        <!-- A mailbox saved on its form is checked with the provider at once.
+             A new one starts with the person creating it as owner: on a fresh
+             database nobody else has signed in, and an owner who has not
+             signed in yet shows Sign In on the row rather than an empty list. -->
+        <field name="context">{'pan_mail_verify_on_save': True, 'default_owner_user_id': uid}</field>
         <field name="help" type="html">
             <p>No mailboxes yet</p>
             <p>Add one with New.</p>

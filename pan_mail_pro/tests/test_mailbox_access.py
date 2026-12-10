@@ -76,7 +76,7 @@ class TestContract(TransactionCase):
 
     def test_access_shape_refuses_what_is_not_in_the_vocabulary(self):
         with self.assertRaises(ValueError):
-            access_shape(kind='mailbox')
+            access_shape(kind='mailbox_of_sorts')
         with self.assertRaises(ValueError):
             access_shape(can_read='maybe')
         self.assertEqual(access_shape()['can_send'], 'unknown')
@@ -164,14 +164,32 @@ class TestMicrosoftLadder(TransactionCase):
         """A sending grant answers the question that matters (can it read),
         is not sent on a probe that would 403 for want of consent, and is
         not told to reconnect for a permission the database never asked
-        for. The kind stays unknown, which no screen colours."""
+        for. The inbox answered, so the kind is `mailbox`: it exists, and
+        which kind it is was not asked."""
         self.account.granted_scopes = 'openid Mail.ReadWrite Mail.Send'
         fake = GraphFake(graph_response(200, {'id': 'x'}))
         answer = self._inspect(fake)
-        self.assertEqual((answer['kind'], answer['can_read']), ('unknown', 'yes'))
+        self.assertEqual((answer['kind'], answer['can_read']), ('mailbox', 'yes'))
         self.assertIsNone(answer['error'])
         self.assertNotIn('needs_reconnect', answer)
         self.assertEqual(len(fake.paths), 1)
+
+    def test_a_grant_from_before_scopes_were_recorded_still_reads(self):
+        """Juffermans: `granted_scopes` empty, a grant older than the field.
+        The read probe needs nothing a sending grant lacks, so it is made;
+        the two optional rungs are not."""
+        self.account.granted_scopes = False
+        fake = GraphFake(graph_response(200, {'id': 'x'}))
+        answer = self._inspect(fake, 'facturen@juffermans.test')
+        self.assertEqual((answer['kind'], answer['can_read']), ('mailbox', 'yes'))
+        self.assertEqual(len(fake.paths), 1)
+        self.assertIn('/mailFolders/inbox', fake.paths[0])
+
+    def test_a_user_purpose_it_does_not_know_is_still_a_mailbox(self):
+        fake = GraphFake(graph_response(200, {'id': 'x'}),
+                         graph_response(200, {'value': 'somethingNew'}),
+                         graph_response(200, {'mail': 'info@emovr.test'}))
+        self.assertEqual(self._inspect(fake)['kind'], 'mailbox')
 
     def test_the_inspection_scopes_are_requested_only_on_opt_in(self):
         """A scope in the request that the customer's registration does not
@@ -458,6 +476,63 @@ class TestAccessTable(MailProTestCase):
         with patch(f'{GRAPH_CLIENT}.inspect_mailbox', return_value=self._answer(can_read='yes')):
             mailbox._verify_access()
         self.assertFalse(mailbox._access_check_due())
+
+    def test_a_mailbox_does_not_forget_a_kind_a_wider_grant_found(self):
+        """`mailbox` says less than `shared`: a later check by a sending
+        grant keeps the kind; it does replace `none` once the address exists."""
+        mailbox = self.shared_mailbox
+        account = self.salesperson.x_pan_mail_account_ids
+        for before, after in (('shared', 'shared'), ('none', 'mailbox'),
+                              ('unknown', 'mailbox')):
+            with self.subTest(before=before):
+                mailbox.sudo().address_kind = before
+                with patch(f'{GRAPH_CLIENT}.inspect_mailbox',
+                           return_value=self._answer(kind='mailbox', can_read='yes')):
+                    mailbox._verify_access(account)
+                self.assertEqual(mailbox.address_kind, after)
+
+    def test_a_mailbox_with_its_sync_off_is_checked_by_the_cron(self):
+        """administratie@ at Juffermans: a team mailbox named before its
+        sync went on was never asked about. The cron's hourly check reaches
+        it, once an hour, and leaves the synced ones to the sync loop."""
+        off = self.shared_mailbox
+        off.sync_enabled = False
+        fetcher = self.env['pan.mail.fetcher']
+        Mailbox = type(self.env['pan.mail.mailbox'])
+        account = self.salesperson.x_pan_mail_account_ids
+        checked = []
+        original = Mailbox._verify_access
+
+        def verify(mailbox, account_=None):
+            # The fixture's shared mailbox has no receiving sign-in of its
+            # own; the salesperson's stands in, as in the tests above.
+            checked.append(mailbox.email)
+            return original(mailbox, account)
+
+        with patch.object(Mailbox, '_has_working_credentials', return_value=True), \
+                patch.object(Mailbox, '_verify_access', autospec=True, side_effect=verify), \
+                patch(f'{GRAPH_CLIENT}.inspect_mailbox',
+                      return_value=self._answer(kind='mailbox', can_read='yes')):
+            fetcher._verify_unsynced_mailboxes()
+            self.assertEqual(checked, [off.email])
+            fetcher._verify_unsynced_mailboxes()
+            self.assertEqual(checked, [off.email], 'once an hour, not every minute')
+        self.assertEqual(off.address_kind, 'mailbox')
+        self.assertTrue(off.access_checked_date)
+
+    def test_the_sync_cron_runs_the_check_for_mailboxes_it_does_not_read(self):
+        off = self.shared_mailbox
+        off.sync_enabled = False
+        fetcher = self.env['pan.mail.fetcher']
+        License = type(self.env['pan.mail.license'])
+        with patch.object(type(self.env['pan.mail.setup']), 'is_ready', return_value=True), \
+                patch.object(License, 'sync_allowed', return_value=True), \
+                patch.object(License, 'incoming_paused', return_value=False), \
+                patch.object(type(self.env['pan.mail.mailbox']), '_has_working_credentials',
+                             return_value=False), \
+                patch.object(type(fetcher), '_verify_unsynced_mailboxes') as unsynced:
+            fetcher._cron_fetch_incoming_mail()
+        unsynced.assert_called_once()
 
     def test_a_plain_user_reads_their_own_rows_and_a_colleagues_not(self):
         Access = self.env['pan.mail.mailbox.access']

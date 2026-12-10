@@ -25,8 +25,10 @@ encryption, but both depend on this.
 **On a copy, mail is shown, not sent** (pan_mail_pro#379). Outgoing mail is
 routed as production would route it and handed to Odoo's own mail server, so
 the host's catcher shows it (`mail.mail._send_on_staging`); incoming mail is
-not read at all (ARCHITECTURE.md §9.9 says why). The settings page and the
-Inbox say so in one line: "This is a copy. Mail is shown, not sent."
+not read at all (ARCHITECTURE.md §9.9 says why). Every screen that would
+offer something a copy refuses says so in one line instead (`copy_line`), and
+shows what production configured without a red count the copy caused
+(docs/plans/staging.md).
 
 **A copy can be connected** (pan_mail_pro#384). Connect, Check approval and
 the heartbeat run on a copy too, and say so with `staging: true`; the
@@ -52,6 +54,15 @@ from .hosting import host_says_copy
 # catcher shows. `ir.mail_server` reads the From back from it, and it is what
 # still names the route when a host's mail server rewrites the From.
 COPY_FROM_HEADER = 'X-Mail-Pro-Mailbox'
+
+
+def copy_line(env):
+    """The label a copy's screens carry (the Mail Pro canvas, V11): a word,
+    not a sentence.
+    The views that cannot call this (Settings, the mailbox, the provider, the
+    Inbox) carry the same words, and `tests/test_copy_screens.py` holds them
+    to it."""
+    return env._('Staging')
 
 
 def database_is_neutralized(env):

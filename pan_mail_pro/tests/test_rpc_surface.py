@@ -29,7 +29,9 @@ ALLOWED_PUBLIC = {
     # Codes and counts, nothing that names anyone. `_record()` writes as the
     # superuser on a cursor of its own; public, it let any session fill the
     # ledger and push its own strings into the heartbeat.
-    'pan.mail.error': {'codes_since', 'signature_since'},
+    # The Issues list's fix and rows: an issue the caller may read, opening
+    # the action its fix names, as the caller.
+    'pan.mail.error': {'codes_since', 'signature_since', 'action_open_row', 'action_fix'},
     'pan.mail.message.ref': {'record'},
     'pan.mail.thread.link': {'record', 'record_all'},
     # The whole API the Inbox has. Every one of these starts with
