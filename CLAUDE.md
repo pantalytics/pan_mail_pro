@@ -646,6 +646,16 @@ After every `/compact`, update the **Lessons Learned** section below with new in
 
 ## Lessons Learned
 
+### A copy shows production, not its own absence (19.0.52.0.0)
+
+- **Archiving at neutralization hid the thing a tester came to see.**
+  `neutralize.sql` archived every mailbox and account, so staging's
+  Settings said "Set Up" on a database production had set up long ago,
+  and every mailbox read red for a sign-in the copy was never going to
+  have. The credentials are what must not survive; the configuration is
+  what the copy is for. Drop the tokens, keep the rows, and let each
+  screen ask `database_is_copy` before it counts a missing sign-in.
+
 ### A setting in its row, and the name it was read without (19.0.49.0.0)
 
 - **An `invisible="1"` many2one is read without its display name.** The

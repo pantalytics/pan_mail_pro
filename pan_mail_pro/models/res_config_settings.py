@@ -292,10 +292,18 @@ class ResConfigSettings(models.TransientModel):
         """
         Setup = self.env['pan.mail.setup']
         mailboxes = self.env['pan.mail.mailbox'].sudo().search([])
-        stopped = mailboxes.filtered(lambda m: m.state == 'error')
-        running = mailboxes - stopped
-        refused = running.filtered(lambda m: (m._access_problem() or (None,))[0] == 'error')
-        working = any(m._has_working_credentials() for m in running - refused)
+        if database_is_copy(self.env):
+            # A copy (docs/plans/staging.md): production's mailboxes, none
+            # of them red, because their health is production's and no
+            # credential survives the copy.
+            stopped = refused = mailboxes.browse()
+            working = bool(mailboxes)
+        else:
+            stopped = mailboxes.filtered(lambda m: m.state == 'error')
+            running = mailboxes - stopped
+            refused = running.filtered(
+                lambda m: (m._access_problem() or (None,))[0] == 'error')
+            working = any(m._has_working_credentials() for m in running - refused)
         access_state, access_msg = Setup.notification_mailbox_verified()
         notification = self.env['mail.mail']._notification_mailbox()
         notification_type = notification.provider_type or False
@@ -384,7 +392,10 @@ class ResConfigSettings(models.TransientModel):
         count = provider.level_count() if provider and seen else 0
         if count:
             row['count'] = count
-        elif self.x_provider_status == 'connected':
+        elif self.x_provider_status == 'connected' or (
+                self.x_is_copy and provider and (seen or provider._in_use())):
+            # On a copy no sign-in survives, on purpose: the provider
+            # production uses, not Sign In Again.
             row['value'] = provider.level_label()
         elif seen:
             row['count'] = 1

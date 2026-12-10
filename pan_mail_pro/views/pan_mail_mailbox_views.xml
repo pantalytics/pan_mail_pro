@@ -40,6 +40,10 @@
                     <field name="owner_user_id" class="d-none"/>
                     <field name="alias_id" class="d-none" context="{'pan_mail_alias_target': True}"/>
                     <field name="is_notification_mailbox" invisible="1"/>
+                    <field name="is_copy" invisible="1"/>
+                    <!-- A copy (docs/plans/staging.md): one line, above
+                         everything, the same words as Settings'. -->
+                    <div class="o_mailpro_copy_marker" role="status" invisible="not is_copy">This is a copy. Mail goes to the test inbox, not to anyone.</div>
 
                     <div class="oe_title">
                         <h1>

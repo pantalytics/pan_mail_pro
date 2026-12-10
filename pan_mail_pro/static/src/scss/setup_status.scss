@@ -201,9 +201,11 @@ $mailpro-rows-primary: if(global-variable-exists(o-brand-primary), $o-brand-prim
 }
 
 // A copy (staging, a restore): one line above the card. Not an alert box:
-// it is a fact about the database. Scoped to the settings page: the Inbox's
-// line has the same class and its own rule.
-.o_settings_container .o_mailpro_copy_marker {
+// it is a fact about the database. Scoped to the settings page and the
+// levels (the mailbox page, the Email Provider): the Inbox's line has the
+// same class and its own rule.
+.o_settings_container .o_mailpro_copy_marker,
+.o_mailpro_level .o_mailpro_copy_marker {
     max-width: 46rem;
     margin-bottom: 0.75rem;
     font-weight: 600;

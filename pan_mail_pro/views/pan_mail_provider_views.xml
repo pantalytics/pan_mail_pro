@@ -32,6 +32,8 @@
         <field name="arch" type="xml">
             <form string="Email Provider" create="0" delete="0" duplicate="0" edit="0" class="o_mailpro_level">
                 <sheet>
+                    <field name="is_copy" invisible="1"/>
+                    <div class="o_mailpro_copy_marker" role="status" invisible="not is_copy">This is a copy. Mail goes to the test inbox, not to anyone.</div>
                     <div class="oe_title">
                         <h1><field name="level_title" readonly="1"/></h1>
                     </div>

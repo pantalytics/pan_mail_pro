@@ -284,6 +284,14 @@ logic. The same widget draws the Email Provider level, from
   domain list then is red, not "Set Up". A setup page that opens in red
   reads as a product that is already failing, so the first set-up has no
   red at all.
+- **A copy shows production, not its own absence** (docs/plans/staging.md).
+  On a staging copy no sign-in works and nothing is read, on purpose, so red
+  there would be the copy's and not a fault. The rows show what production
+  configured with no count (except the Pantalytics Account and Internal
+  Domains, which are fixed on the copy itself), every row a copy refuses is
+  left out (Run Now, Check Now, Sign In, Disconnect), and one line at the
+  top says "This is a copy. Mail goes to the test inbox, not to anyone." It
+  is the only sentence a screen carries for it.
 - **One "Set Up" at a time.** During the first set-up the first row not done
   reads "Set Up" in the link colour; the rows after it read "None".
 - **Rows appear as the work reaches them, and never leave.** The account

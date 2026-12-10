@@ -542,7 +542,7 @@ class Checks:
         Inbox it sits above the bar, never over a pane.
         """
         page = self.page
-        text = 'This is a copy. Mail is shown, not sent.'
+        text = 'This is a copy. Mail goes to the test inbox, not to anyone.'
 
         def open_settings():
             page.goto(f'{self.base}/odoo/settings', wait_until='domcontentloaded')
@@ -589,6 +589,79 @@ class Checks:
             self.error_free('Inbox on a copy')
         finally:
             self.call('ir.config_parameter', 'set_param', 'database.is_neutralized', False)
+
+    # The rows a copy refuses (docs/plans/staging.md): on a copy they would
+    # end in "This Odoo instance is neutralized".
+    COPY_REFUSED = ('run_now', 'catch_up', 'skip_missed', 'check_access', 'admin_center',
+                    'sign_in', 'server_login', 'pick_owner', 'disconnect')
+
+    def copy_screens(self):
+        """A copy shows production: Settings, the Email Provider level and a
+        mailbox page each carry the copy line, no red count and no row the
+        copy refuses (docs/plans/staging.md). The seed has two stopped
+        mailboxes, red outside a copy (`settings`): on a copy their health
+        is production's, so nothing here counts it."""
+        page = self.page
+        text = 'This is a copy. Mail goes to the test inbox, not to anyone.'
+        action = dict(module_menu_actions(self.call)).get('Mailboxes')
+        stopped = self.call('pan.mail.mailbox', 'search_read', [('state', '=', 'error')],
+                            fields=['email'], limit=1)
+
+        def judge(where, rows):
+            line = [m for m in page.query_selector_all('.o_mailpro_copy_marker')
+                    if m.is_visible()]
+            if len(line) != 1 or ' '.join(line[0].inner_text().split()) != text:
+                self.fail(f'{where} on a copy does not carry the copy line once: '
+                          f'{[m.inner_text() for m in line]}')
+            read = [self.read_row(r) for r in rows]
+            red = [r['key'] for r in read if r['count']]
+            if red:
+                self.fail(f'{where} on a copy is red on {red}')
+            refused = [r['key'] for r in read if r['key'] in self.COPY_REFUSED]
+            if refused:
+                self.fail(f'{where} on a copy offers {refused}, which a copy refuses')
+            if [r for r in read if r['value'] == 'Set Up']:
+                self.fail(f'{where} on a copy offers Set Up')
+            self.error_free(f'{where} on a copy')
+
+        # 1440, the laptop a tester opens staging on; the card's 2000 is
+        # `settings`'s.
+        was = dict(page.viewport_size)
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        self.call('ir.config_parameter', 'set_param', 'database.is_neutralized', 'True')
+        try:
+            rows = self.open_card()
+            self.shot('copy-settings.png')
+            judge('Settings', rows)
+
+            if self.open_provider_row():
+                rows = self.level()
+                self.shot('copy-provider-level.png')
+                judge('the Email Provider level', rows)
+
+            if action and stopped:
+                page.goto(f'{self.base}/odoo/action-{action}/{stopped[0]["id"]}',
+                          wait_until='domcontentloaded')
+                rows = self.level()
+                self.shot('copy-mailbox.png')
+                judge('a stopped mailbox page', rows)
+                page.click('.o_form_view .o_mailpro_row[data-key="sync"]')
+                page.wait_for_selector('.o_form_view .o_mailpro_row[data-key="sync_switch"]',
+                                       timeout=30000)
+                page.wait_for_timeout(800)
+                rows = [r for r in page.query_selector_all('.o_form_view .o_mailpro_row')
+                        if r.is_visible()]
+                self.shot('copy-mailbox-sync.png')
+                read = [self.read_row(r) for r in rows]
+                bad = [r['key'] for r in read if r['count'] or r['key'] in self.COPY_REFUSED]
+                if bad:
+                    self.fail(f'the Sync level of a stopped mailbox on a copy shows {bad}')
+                self.error_free('the Sync level on a copy')
+            else:
+                self.fail('the seed has no stopped mailbox to open on a copy')
+        finally:
+            self.call('ir.config_parameter', 'set_param', 'database.is_neutralized', False)
+            page.set_viewport_size(was)
 
     def inbox_no_mailbox(self):
         """A database with no mailbox yet opens the Inbox on the way back to
@@ -6016,6 +6089,7 @@ def main():
         checks.settings_mail_limit()
         checks.account_page_past_due()
         checks.copy_marker()
+        checks.copy_screens()
         checks.inbox_tour()
         checks.inbox_not_connected()
         checks.inbox_gate_on_copy()

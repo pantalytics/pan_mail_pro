@@ -59,6 +59,7 @@ from odoo.exceptions import UserError, ValidationError
 from odoo.http import request
 
 from . import encryption_utils
+from .neutralization import database_is_copy
 from .mail_provider_client import (
     DEFAULT_PROVIDER,
     OAUTH_CALLBACK_PATHS,
@@ -275,6 +276,15 @@ class PanMailProvider(models.Model):
     # notification mailbox, and Disconnect.
     level_title = fields.Char(compute='_compute_level')
     level_rows = fields.Text(compute='_compute_level')
+    # A copy (docs/plans/staging.md): the level shows who production signed
+    # in as, under one line saying so, with nothing red and no sign-in.
+    is_copy = fields.Boolean(compute='_compute_is_copy')
+
+    @api.depends('provider')
+    def _compute_is_copy(self):
+        is_copy = database_is_copy(self.env)
+        for record in self:
+            record.is_copy = is_copy
     # The Notification Mailbox level: every mailbox as a row, a check on the
     # one that sends, a red count on one that could not; a click moves it.
     notification_rows = fields.Text(compute='_compute_notification_rows')
@@ -670,9 +680,15 @@ class PanMailProvider(models.Model):
                  'registration', 'pantalytics_client_id')
     @api.depends_context('uid')
     def _compute_level(self):
+        on_copy = database_is_copy(self.env)
         for record in self:
             record.invalidate_recordset(['status', 'connected', 'credentials_set'])
-            if record.status == 'connected':
+            if on_copy and (record.status == 'connected' or record._in_use()):
+                # A copy dropped every credential on purpose: production's
+                # sign-ins, read and not red, and nothing to sign in with.
+                record.level_title = record.level_label()
+                groups = record._signed_in_groups(on_copy=True)
+            elif record.status == 'connected':
                 record.level_title = record.level_label()
                 groups = record._signed_in_groups()
             elif record._in_use():
@@ -691,6 +707,7 @@ class PanMailProvider(models.Model):
     @api.depends_context('uid')
     def _compute_notification_rows(self):
         Mailbox = self.env['pan.mail.mailbox'].sudo()
+        on_copy = database_is_copy(self.env)
         for record in self:
             rows = []
             for mailbox in Mailbox.search([('email', '!=', False)]):
@@ -698,7 +715,7 @@ class PanMailProvider(models.Model):
                        'chevron': False, 'pick': True}
                 if mailbox.is_notification_mailbox:
                     row['check'] = True
-                if notification_problem(mailbox) is not None:
+                if not on_copy and notification_problem(mailbox) is not None:
                     row['count'] = 1
                 rows.append(row)
             groups = [{'rows': rows}] if rows else []
@@ -770,13 +787,20 @@ class PanMailProvider(models.Model):
             {'key': 'imap', 'label': _('Other (IMAP/SMTP)'), 'icon': 'fa-envelope-o'},
         ]
 
-    def _signed_in_groups(self):
+    def _signed_in_groups(self, on_copy=False):
         """Signed in: who, my mailbox and the domains; the notification
-        mailbox with where notifications go for now; Disconnect last."""
+        mailbox with where notifications go for now; Disconnect last.
+
+        `on_copy`: the sign-ins production had, whether or not their
+        credentials survived the copy, and nothing red, Set Up or
+        Disconnect: each would start or drop a sign-in a copy refuses."""
         self.ensure_one()
         user = self.env.user
+        domain = [('provider', '=', self.provider)]
+        if not on_copy:
+            domain.append(('connected', '=', True))
         accounts = self.env['pan.mail.account'].sudo().with_context(active_test=False).search(
-            [('provider', '=', self.provider), ('connected', '=', True)])
+            domain)
         mine = accounts.filtered(lambda a: a.user_id == user)[:1]
         seen = bool(self.env['pan.mail.mailbox'].sudo().search_count([], limit=1))
         who = {'key': 'signed_in', 'label': _('Signed In As'),
@@ -786,7 +810,7 @@ class PanMailProvider(models.Model):
             # The own Azure app: its values one level down, under the
             # level's own name, and red with the reason there.
             azure = {'key': 'azure_app', 'label': _('Your Azure App')}
-            if self.registration_reason:
+            if self.registration_reason and not on_copy:
                 azure['count'] = 1
             else:
                 azure['value'] = self.client_id or ''
@@ -794,14 +818,17 @@ class PanMailProvider(models.Model):
         my_mailbox = {'key': 'my_mailbox', 'label': _('My Mailbox')}
         if personal:
             my_mailbox['value'] = personal.email
-        else:
+        elif not on_copy:
             my_mailbox['todo'] = True
         domains = domains_row(self.env, seen)
 
         notification, broken = notification_state(self.env)
         ticked = notification if notification.is_notification_mailbox else notification.browse()
         notification_row = {'key': 'notification', 'label': _('Notification Mailbox')}
-        if broken:
+        if on_copy:
+            if notification:
+                notification_row['value'] = notification.email
+        elif broken:
             notification_row['count'] = 1
         elif ticked:
             notification_row['value'] = ticked.email
@@ -820,7 +847,7 @@ class PanMailProvider(models.Model):
 
         groups = [{'rows': [who] + ([azure] if azure else []) + [my_mailbox, domains]},
                   notifications]
-        if mine:
+        if mine and not on_copy:
             groups.append({'rows': [{
                 'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
                 'chevron': False,

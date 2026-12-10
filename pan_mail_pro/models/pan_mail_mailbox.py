@@ -851,6 +851,16 @@ class PanMailMailbox(models.Model):
         return age.total_seconds() > STALE_AFTER_MINUTES * 60
 
     status_message = fields.Char(compute='_compute_status_message')
+    # A copy (docs/plans/staging.md): the page shows what production
+    # configured, one line at the top says where the mail goes, nothing is
+    # red because of the copy and no row offers what a copy refuses.
+    is_copy = fields.Boolean(compute='_compute_is_copy')
+
+    @api.depends('email')
+    def _compute_is_copy(self):
+        is_copy = database_is_copy(self.env)
+        for record in self:
+            record.is_copy = is_copy
 
     @api.depends('health_status', 'error_message', 'last_check_date',
                  'sync_failure_count', 'state', 'address_kind',
@@ -863,8 +873,11 @@ class PanMailMailbox(models.Model):
         falsy value rather than each deciding for themselves what healthy looks
         like. Two screens, one sentence, written once.
         """
+        on_copy = database_is_copy(self.env)
         for record in self:
-            if record.health_status == 'healthy':
+            if on_copy or record.health_status == 'healthy':
+                # On a copy nothing is read and no sign-in works, on
+                # purpose: there is nothing to warn about.
                 record.status_message = False
             elif record._needs_credentials() and not record._has_working_credentials():
                 # Phrased by the provider's own client, which needs the client
@@ -1328,7 +1341,15 @@ class PanMailMailbox(models.Model):
     attention_count = fields.Integer(string='Problems', compute='_compute_counts')
 
     def _compute_counts(self):
+        on_copy = database_is_copy(self.env)
         for record in self:
+            if on_copy:
+                # A mailbox's health on a copy is production's, and nothing
+                # here can fix it: no count, and Sync says only its switch.
+                record.level_count = record.sync_count = record.owner_count = 0
+                record.access_count = record.attention_count = 0
+                record.sync_onoff = _('On') if record.sync_enabled else _('Off')
+                continue
             broken = record.sync_status in ('failing', 'stopped')
             record.level_count = 1 if record.routing_problem else 0
             record.sync_count = (1 if broken else 0) + record.level_count
@@ -1383,7 +1404,7 @@ class PanMailMailbox(models.Model):
         `fix` is the key of the one row under it (`_fix_row`). What the
         provider said is in the error ledger and the chatter."""
         self.ensure_one()
-        if self.sync_status not in ('failing', 'stopped'):
+        if self.sync_status not in ('failing', 'stopped') or self.is_copy:
             return None
         if self.sign_in_problem:
             return self.sign_in_problem, 'sign_in'
@@ -1516,6 +1537,10 @@ class PanMailMailbox(models.Model):
                             chevron=False),
             ]
             fix = []
+            if record.is_copy:
+                # A copy holds no credential and starts no sign-in.
+                record.rows_owner = json.dumps({'groups': [{'rows': rows}]})
+                continue
             if record.sign_in_problem:
                 fix.append({'key': 'reason', 'label': record.sign_in_problem,
                             'tone': 'danger', 'chevron': False})
@@ -1544,6 +1569,10 @@ class PanMailMailbox(models.Model):
                             chevron=False),
                 record._row('checked', _('Checked'), checked or _('Never'), chevron=False),
             ]
+            if record.is_copy:
+                # What production found, and no check: a copy asks no provider.
+                record.rows_access = json.dumps({'groups': [{'rows': facts}]})
+                continue
             fix = []
             words = record._access_words()
             if words:
@@ -1577,7 +1606,7 @@ class PanMailMailbox(models.Model):
                 fix = record._fix_row(reason[1]) if reason[1] else None
                 if fix:
                     stop.append(fix)
-            if record.can_resume:
+            if record.can_resume and not record.is_copy:
                 stop += [record._action_row('catch_up', _('Catch Up')),
                          record._action_row('skip_missed', _('Skip Missed Mail'))]
             if stop:
@@ -1593,7 +1622,7 @@ class PanMailMailbox(models.Model):
             groups.append({'rows': [
                 record._row('last_run', _('Last Run'), record.last_run_text, chevron=False),
                 record._row('runs', _('Runs'), _('%s Today', runs.get(record._origin.id, 0))),
-            ] + ([] if fix and fix['key'] == 'run_now'
+            ] + ([] if (fix and fix['key'] == 'run_now') or record.is_copy
                  else [record._action_row('run_now', _('Run Now'))])})
             record.rows_sync = json.dumps({'groups': groups})
 

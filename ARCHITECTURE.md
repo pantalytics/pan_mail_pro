@@ -2715,8 +2715,12 @@ So the module neutralizes itself. `database_is_neutralized()` lives in
 `models/neutralization.py`, below both encryption and the provider contract
 because both depend on it, and it is asked in three places:
 
-**Once, at rest.** `data/neutralize.sql` deactivates every mailbox and *removes*
-the OAuth tokens and mailbox passwords. Same reasoning as base wiping
+**Once, at rest.** `data/neutralize.sql` *removes* the OAuth tokens, the
+mailbox passwords and the application secret. It leaves the mailboxes and
+accounts active, as production had them, since 19.0.52.0.0: archived, a
+copy's screens read as a first set-up and its mailbox list was empty, and the
+archive was never what kept a copy from sending (the copy check and the
+dropped credentials are; a mailbox put back always changed nothing). Same reasoning as base wiping
 `smtp_pass`: a neutralized database gets copied around, and a dump carrying a
 live refresh token can send from anywhere it lands. Odoo finds it by path, so it
 is deliberately not listed in `__manifest__.py`.
@@ -2750,9 +2754,9 @@ Mail Pro would do before it touches the real database and the real mailboxes.
 **Outgoing: routed as here, built and sent by Odoo.** `mail.mail.send()` hands
 a copy's batch to `_send_on_staging`. Every mail is routed the way production
 would route it, `_resolve_route(on_copy=True)`: the same rules in the same
-order, with the two things a copy cannot have taken out. `data/neutralize.sql`
-archived every mailbox, so an archived one still answers; it dropped every
-credential, so no account is looked for. A mail production would refuse (no
+order, with the two things a copy cannot have taken out. An archived mailbox
+still answers (copies neutralized before 19.0.52.0.0 archived every one); no
+credential survives, so no account is looked for. A mail production would refuse (no
 default mailbox, a colleague's personal mailbox, no notification mailbox) is
 refused here with the same sentence and never reaches the catcher, because a
 copy that shows what production refuses tests nothing. The rest goes to Odoo's
@@ -2780,9 +2784,12 @@ What survives the handoff, header by header:
 Two things do not survive, on purpose. **To**: Odoo sends one message per
 recipient partner, where a provider send puts everyone the sender addressed in
 one To line (`_one_mail_for_the_addressees`); the catcher shows the same
-recipients, one message each. **The lens**: nothing stamps `x_direction` or
-`x_mailbox_id` on the message, and no thread link or ref row is written,
-because nothing carried the mail.
+recipients, one message each. **The provider's ids**: no thread link or ref
+row is written and `x_account_id` stays empty, because nothing carried the
+mail. The lens is stamped, though (`_sent_lens`, since 19.0.52.0.0): a mail
+the catcher took gets `x_direction = outgoing`, the mailbox it would have
+left from and its recipients, so the Inbox's Sent shows it under that
+mailbox. The route is what a tester came to see.
 
 The From is put in place where the message is built rather than on the record.
 Odoo reads the From off the `mail.mail`, which delegates it to the
@@ -2866,11 +2873,29 @@ no provider at all. `tests/test_copy.py` drives every write the contract has
 with live credentials put back, and asserts that none reaches a transport.
 
 **One line says so**, on the settings page above the card
-(`res.config.settings.x_is_copy`) and in the Inbox above everything, the gate
-included (`session_info()['pan_mail_copy']`): "This is a copy. Mail is shown,
-not sent." No switch: the copy is detected the way `neutralization.py` detects
-it, because the person who could flip a switch is the one who restored the
-dump. On a copy the Inbox's gate offers the same Connect button as anywhere,
+(`res.config.settings.x_is_copy`), at the top of a mailbox page and of the
+Email Provider level (`is_copy` on each), in place of My Preferences' Connect
+mailbox (`res.users._pan_mail_connect_blocker`), and in the Inbox above
+everything, the gate included (`session_info()['pan_mail_copy']`): "This is a
+copy. Mail goes to the test inbox, not to anyone." (`neutralization.copy_line`).
+No switch: the copy is detected the way `neutralization.py` detects it,
+because the person who could flip a switch is the one who restored the dump.
+
+**The screens show production, and nothing red the copy caused**
+(docs/plans/staging.md). On a copy no sign-in works and nothing is read or
+checked, on purpose, so every health signal would be red for the copy's
+sake: a mailbox's counts are 0 and its Sync row reads On or Off
+(`_compute_counts`), it has no status sentence, and its levels drop the
+reason rows and every action a copy refuses (Run Now, Catch Up, Skip Missed
+Mail, Check Now, Open Admin Center, Sign In, Edit Server Login). The Email
+Provider level shows the sign-ins production had, credential or not, with no
+Set Up and no Disconnect (`_signed_in_groups(on_copy=True)`), and Settings'
+Email Provider and Mailboxes rows read the provider and the count. A mailbox
+that broke in production is not red on its copy either: nothing on the copy
+can fix it. The Pantalytics Account and Internal Domains rows stay as they
+are, because both are fixed on the copy itself. The Inbox offers no live
+folder (`live_mailboxes` is empty): it would ask for a sign-in the copy
+refuses. On a copy the Inbox's gate offers the same Connect button as anywhere,
 and it pairs the copy as staging (below).
 
 **A copy is connected as staging** (pan_mail_pro#384, the platform half in

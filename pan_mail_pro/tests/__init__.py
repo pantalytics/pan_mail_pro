@@ -94,3 +94,4 @@ from . import test_setup_rows
 from . import test_mailbox_page
 from . import test_notification_hold
 from . import test_address_forms
+from . import test_copy_screens

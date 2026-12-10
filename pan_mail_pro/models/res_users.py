@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from odoo import fields, models, api, _
 from odoo.exceptions import AccessError, UserError
 from odoo.http import request
-from .neutralization import database_is_copy
+from .neutralization import copy_line, database_is_copy
 from .mail_provider_client import (
     get_provider_client,
     oauth_redirect_uri,
@@ -401,6 +401,10 @@ class ResUsers(models.Model):
         answer when the caller has already asked it -- `ir.http` again, which
         needs the same answer for a flag of its own -- and `None` means ask.
         """
+        if database_is_copy(self.env):
+            # A copy holds no credential and starts no sign-in: the copy's
+            # one line takes the button's place (docs/plans/staging.md).
+            return copy_line(self.env)
         if self.env.user.has_group('base.group_system'):
             setup = _('Finish the setup under Settings > Mail Pro, then connect here.')
         else:

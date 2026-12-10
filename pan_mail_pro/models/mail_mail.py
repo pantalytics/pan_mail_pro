@@ -613,13 +613,18 @@ class MailMail(models.Model):
 
         failures = []
         shown = self.env['mail.mail']
+        # What each mail will say on its message once the catcher took it,
+        # worked out before the send: an `auto_delete` mail is gone after.
+        lens = {}
         for mail in mails:
             try:
-                mail._resolve_route(on_copy=True)
+                mailbox, _account = mail._resolve_route(on_copy=True)
             except RoutingError as e:
                 failures.append(mail._fail(str(e), code='outgoing.no_route', error=e))
                 continue
             shown |= mail
+            if mail.mail_message_id:
+                lens[mail.id] = (mail.mail_message_id, mail._sent_lens(mailbox, None))
 
         delivered = 0
         if shown:
@@ -632,7 +637,19 @@ class MailMail(models.Model):
                 raise_exception=raise_exception,
                 post_send_callback=post_send_callback,
             )
-            delivered = len(shown.filtered(lambda m: not m.exists() or m.state == 'sent'))
+            caught = shown.filtered(lambda m: not m.exists() or m.state == 'sent')
+            delivered = len(caught)
+            # The Inbox's Sent shows what the catcher got, under the mailbox
+            # production would have sent it from (docs/plans/staging.md).
+            # No account and no thread index: nothing carried the mail.
+            # One message sent as one mail per recipient merges their To.
+            for mail_id in caught.ids:
+                if mail_id in lens:
+                    message, vals = lens[mail_id]
+                    for name in ('x_email_to', 'x_email_cc'):
+                        vals[name] = self._addresses(
+                            ', '.join(filter(None, [message[name], vals[name]])))
+                    message.sudo().write(vals)
         mails._raise_batch_failures(failures, delivered, auto_commit, raise_exception)
         return True
 
@@ -894,6 +911,28 @@ class MailMail(models.Model):
             'outgoing.after_send_failed', error, level='warning', mailbox=mailbox,
             account=account)
 
+    def _sent_lens(self, mailbox, account):
+        """What a sent mail writes on its message: outgoing, from `mailbox`,
+        with `account` (none on a copy, where nothing carried it), to these
+        addresses. Read by the Inbox's Sent and its To line."""
+        self.ensure_one()
+        return {
+            'x_direction': 'outgoing',
+            'x_mailbox_id': mailbox.id,
+            'x_account_id': account.id if account else False,
+            # Who the mail went to, the way the sync records it for a
+            # received one: addresses, as text. A chatter reply carries
+            # its recipients as partners and a template mail as
+            # `email_to`; either way the Inbox's To line reads one column.
+            # Merged, not replaced: a message split into one send per
+            # recipient reaches this line once per send.
+            'x_email_to': self._addresses(
+                ', '.join(filter(None, [self.mail_message_id.x_email_to, self.email_to])),
+                self.recipient_ids),
+            'x_email_cc': self._addresses(
+                ', '.join(filter(None, [self.mail_message_id.x_email_cc, self.email_cc]))),
+        }
+
     def _record_sent(self, result, mailbox, account, reply_context=None, batch=None):
         """Store the provider's ids so replies thread onto this message.
 
@@ -928,22 +967,7 @@ class MailMail(models.Model):
             # stamping direction and mailbox costs no extra query. They are set
             # here rather than at create() because only a mail that actually
             # went out is outgoing communication.
-            self.mail_message_id.write({
-                'x_direction': 'outgoing',
-                'x_mailbox_id': mailbox.id,
-                'x_account_id': account.id,
-                # Who the mail went to, the way the sync records it for a
-                # received one: addresses, as text. A chatter reply carries
-                # its recipients as partners and a template mail as
-                # `email_to`; either way the Inbox's To line reads one column.
-                # Merged, not replaced: a message split into one send per
-                # recipient reaches this line once per send.
-                'x_email_to': self._addresses(
-                    ', '.join(filter(None, [self.mail_message_id.x_email_to, self.email_to])),
-                    self.recipient_ids),
-                'x_email_cc': self._addresses(
-                    ', '.join(filter(None, [self.mail_message_id.x_email_cc, self.email_cc]))),
-            })
+            self.mail_message_id.write(self._sent_lens(mailbox, account))
 
         self._index_sent_message(mailbox, message_id, thread_id, reply_context, batch=batch)
         _logger.info(f"[Outgoing Mail] Mail {self.id} sent from {mailbox.email} "
