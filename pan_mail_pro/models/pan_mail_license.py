@@ -136,7 +136,7 @@ from .ir_http import (
 )
 from .neutralization import database_is_copy, database_sees_a_copy
 from .pan_mail_error import MAX_CODES_REPORTED
-from .res_users import _referer_path
+from .res_users import SETTINGS_URL, _referer_path
 
 _logger = logging.getLogger(__name__)
 
@@ -833,16 +833,30 @@ class PanMailLicense(models.Model):
 
     @api.model
     def action_connect_open(self):
-        """Connect, then the approval page in this tab: Settings' button and
-        the Inbox's gate both press this one.
+        """Connect, then the approval page in this tab: the Inbox's gate, the
+        account row and Connect Again all press this one.
 
-        The same tab, because a new one opened after this call answers is no
-        longer the click, and Brave and Safari block it. Approve on that page
-        sends the browser back to `/mail_pro/pantalytics/return`, which
-        collects the key and lands where Connect was pressed, so there is
-        nothing left to press afterwards."""
-        link = self.action_connect()
-        return {'type': 'ir.actions.act_url', 'url': link.verify_url, 'target': 'self'}
+        The pairing is pan_apps' (decision 2026-12-10: one connection to
+        Pantalytics). It carries where Connect was pressed (`pan_apps_back`:
+        the gate names its screen in `pan_mail_back`, otherwise the RPC's
+        Referer, Settings named in full) and, on a copy, `staging`, so Approve
+        on the platform's page lands back here through
+        `/pan_apps/pantalytics/return`, with the key collected and nothing
+        left to press. The same tab, because a new one opened after this call
+        answers is no longer the click, and Brave and Safari block it.
+        pan_apps already connected: its settings, not a second pairing."""
+        self._check_admin()
+        Apps = self.env['pan.apps.link']
+        if Apps.current().status == 'active':
+            return self.action_open_pan_apps()
+        back = self.env.context.get('pan_mail_back')
+        if back is None and request:
+            back = _referer_path()
+        if not self.env['pan.mail.setup'].sudo().is_ready():
+            # Connect is step 1; the provider is step 2, on Settings. The
+            # Inbox would only say "No mailbox yet" (Rutger's test, 6 Nov).
+            back = SETTINGS_URL
+        return Apps.with_context(pan_apps_back=back or False).action_connect()
 
     def _remember_back(self):
         """Keep where Connect was pressed, for the return route to land on.
@@ -871,9 +885,18 @@ class PanMailLicense(models.Model):
         link = self.current()
         if link:
             link.collect_on_return()
+        apps = self.env['pan.apps.link'].current()
+        if apps.status == 'pending' and self.env.user.has_group('base.group_system'):
+            # The same collection pan_apps' return route makes.
+            try:
+                apps.action_check_approval()
+            except UserError as error:
+                _logger.info('[License] collecting pan_apps\' key: %s', error)
+            link = self.current()
         return {
             'connected': bool(link) and link.sync_allowed(),
-            'pairs': not link or link.status in PAIRING_STATUSES,
+            'pairs': apps.status != 'active' and (
+                not link or link.status in PAIRING_STATUSES),
         }
 
     def action_check_approval(self):
@@ -1058,14 +1081,14 @@ class PanMailLicense(models.Model):
         """pan_apps' own connection, the one Mail Pro connects through.
 
         Connected or waiting for approval: its block in Settings, where its
-        status and Check approval are. Not connected: its Connect, the
-        approval page in this tab, which brings the browser back to Apps
-        with the key collected. Mail Pro's own pairing is no longer offered;
+        status and Check approval are. Not connected: its Connect
+        (`action_connect_open`), the approval page in this tab, which brings
+        the browser back where Connect was pressed with the key collected. Mail Pro's own pairing is no longer offered;
         a database paired that way keeps its key until pan_apps connects."""
         self._check_admin()
         Apps = self.env['pan.apps.link']
         apps = Apps.current()
-        if apps and apps.status in ('active', 'pending'):
+        if apps.status in ('active', 'pending'):
             return {
                 'type': 'ir.actions.act_window',
                 'name': _('Settings'),
@@ -1074,7 +1097,7 @@ class PanMailLicense(models.Model):
                 'target': 'inline',
                 'context': {'module': 'general_settings', 'bin_size': False},
             }
-        return Apps.action_connect()
+        return self.action_connect_open()
 
     def _reports_in(self):
         """Can this row ask Pantalytics anything: its own key, or pan_apps."""

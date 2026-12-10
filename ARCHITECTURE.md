@@ -3586,9 +3586,14 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   page opens again; connected, the account page (plan, usage and billing),
   whose last row, Connection, opens pan_apps' block in Settings
   (`action_open_pan_apps`). Mail Pro's own Connect and Disconnect are no
-  longer offered there. The Inbox's gate still starts Mail Pro's own
-  pairing (`action_connect_open`), with the way back to the Inbox and the
-  copy's `staging` it carries.
+  longer offered there. The Inbox's gate pairs through pan_apps too
+  (`action_connect_open` calls `pan.apps.link.action_connect`): the screen
+  Connect was pressed on rides as `pan_apps_back` (Settings while setup is
+  unfinished), pan_apps keeps it in the session and its return route
+  (`/pan_apps/pantalytics/return`) pops it once, and on a copy pan_apps'
+  start says `staging`, which the platform accepts for pan_apps as for
+  Mail Pro (`STAGING_PAIRED`). pan_apps already connected, the gate's
+  Connect opens its settings instead of pairing again.
   **Release order:** the platform, then pan_apps on every instance, then
   this version, then both `latest_version`s checked; a Mail Pro whose
   pan_apps is not installed is skipped from Odoo's module graph

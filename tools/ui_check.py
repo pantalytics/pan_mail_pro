@@ -769,6 +769,27 @@ class Checks:
             if made:
                 self.call('res.partner', 'write', made, {'active': False})
 
+    def pan_apps_status(self):
+        rows = self.call('pan.apps.link', 'search_read', [], fields=['status'])
+        return rows[0]['status'] if rows else 'not_connected'
+
+    def pan_apps_approved(self):
+        """What Approve and the poll leave on pan_apps' row: a key and
+        active. Collecting it is pan_apps' own test (tests/test_connect.py
+        in odoo-pantalytics-app-store)."""
+        self.call('pan.apps.link', 'write', self.call('pan.apps.link', 'search', []), {
+            'status': 'active', 'key': 'mp_' + 'U' * 52,
+            'user_code': False, 'verify_url': False, 'device_token': False})
+
+    def pan_apps_forget(self):
+        """pan_apps' row back to never connected. Its ACL refuses unlink
+        (a row is the connection, not a record to throw away), so it is
+        written, the way Disconnect writes it."""
+        self.call('pan.apps.link', 'write', self.call('pan.apps.link', 'search', []), {
+            'status': 'not_connected', 'key': False, 'user_code': False,
+            'verify_url': False, 'device_token': False, 'staging': False,
+            'valid_until': False, 'entitlement_json': False, 'last_error': False})
+
     def inbox_not_connected(self):
         """Without a Pantalytics account the Inbox is one button, and the
         button connects (#380).
@@ -776,8 +797,9 @@ class Checks:
         The read layer refuses on an unconnected instance, so panes drawn over
         that refusal would be a product that looks finished and is not. What
         this asserts: no folder list, exactly one Connect button, and that the
-        button starts the pairing itself and opens the approval page in this
-        tab. Approve there comes back to the Inbox, open, with nothing more to
+        button starts pan_apps' pairing (the one connection to Pantalytics,
+        2026-12-10; Mail Pro's own is not started) and opens the approval
+        page in this tab. Approve there comes back to the Inbox, open, with nothing more to
         press. It used to open Settings, where a second Connect button and
         "Not connected" read as if the first click had failed.
 
@@ -794,7 +816,7 @@ class Checks:
             return
         page = self.page
         approval = 'https://pantalytics.test/admin/link'
-        back = f'{self.base}/mail_pro/pantalytics/return'
+        back = f'{self.base}/pan_apps/pantalytics/return'
 
         def approval_page(route):
             route.fulfill(status=200, content_type='text/html', body=(
@@ -802,6 +824,7 @@ class Checks:
                 f'<a id="approve" href="{back}">Approve</a>'))
 
         self.call('pan.mail.license', 'unlink', self.call('pan.mail.license', 'search', []))
+        self.pan_apps_forget()
         self.call('ir.config_parameter', 'set_param', 'pan_mail_pro_ci.platform_stub', approval)
         page.route(f'{approval}**', approval_page)
         try:
@@ -843,20 +866,21 @@ class Checks:
                 return
             if 'code=UICK-0380' not in page.url:
                 self.fail(f'the approval page opens without the code in it: {page.url}')
-            link = self.call('pan.mail.license', 'search_read', [],
-                             fields=['status', 'user_code'])
-            if not link or link[0]['status'] != 'pending':
-                self.fail(f'Connect on the Inbox gate started no pairing: {link}')
+            if self.call('pan.mail.license', 'search', []):
+                self.fail('Connect on the Inbox gate started Mail Pro\'s own pairing')
+            if self.pan_apps_status() != 'pending':
+                self.fail(f'Connect on the Inbox gate started no pan_apps pairing: '
+                          f'{self.pan_apps_status()}')
                 return
-            # What Approve and the poll leave on the row.
-            self.call('pan.mail.license', 'write', [link[0]['id']], {
+            # What Approve, the poll and pan_apps' first heartbeat leave:
+            # pan_apps connected, Mail Pro's answer carried onto its row.
+            self.pan_apps_approved()
+            link = [{'id': self.call('pan.mail.license', 'create', {
                 'status': 'active',
-                'user_code': False, 'verify_url': False, 'device_token_encrypted': False,
-                'connected_account': 'seed@pantalytics.test',
-                'connected_on': datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%d %H:%M:%S'),
+                'entitlement_json': json.dumps({'status': 'active'}),
                 'valid_until': (datetime.datetime.now(datetime.UTC)
                                 + datetime.timedelta(days=14)
-                                ).strftime('%Y-%m-%d %H:%M:%S')})
+                                ).strftime('%Y-%m-%d %H:%M:%S')})}]
             page.click('#approve')
             try:
                 page.wait_for_selector('.o_mailpro_folder', timeout=60000)
@@ -887,6 +911,7 @@ class Checks:
         finally:
             page.unroute(f'{approval}**')
             self.call('ir.config_parameter', 'set_param', 'pan_mail_pro_ci.platform_stub', False)
+            self.pan_apps_forget()
             self.call('pan.mail.license', 'unlink', self.call('pan.mail.license', 'search', []))
             self.call('pan.mail.license', 'create', {
                 'status': 'active', 'key_encrypted': 'ui-check',
@@ -914,7 +939,7 @@ class Checks:
             return
         page = self.page
         approval = 'https://pantalytics.test/admin/link'
-        back = f'{self.base}/mail_pro/pantalytics/return'
+        back = f'{self.base}/pan_apps/pantalytics/return'
         start_param = 'pan_mail_pro_ci.platform_stub_start'
 
         def approval_page(route):
@@ -923,6 +948,7 @@ class Checks:
                 f'<a id="approve" href="{back}">Link</a>'))
 
         self.call('pan.mail.license', 'unlink', self.call('pan.mail.license', 'search', []))
+        self.pan_apps_forget()
         self.call('ir.config_parameter', 'set_param', 'database.is_neutralized', 'True')
         self.call('ir.config_parameter', 'set_param', 'pan_mail_pro_ci.platform_stub', approval)
         self.call('ir.config_parameter', 'set_param', start_param, False)
@@ -953,17 +979,16 @@ class Checks:
             start = json.loads(self.call('ir.config_parameter', 'get_param', start_param) or '{}')
             if start.get('staging') is not True:
                 self.fail(f'Connect on a copy did not say staging: {start}')
-            link = self.call('pan.mail.license', 'search_read', [], fields=['status'])
-            if not link or link[0]['status'] != 'pending':
-                self.fail(f'Connect on a copy started no pairing: {link}')
+            if self.pan_apps_status() != 'pending':
+                self.fail(f'Connect on a copy started no pan_apps pairing: '
+                          f'{self.pan_apps_status()}')
                 return
-            # What Link and the poll leave on the row: a staging answer.
-            self.call('pan.mail.license', 'write', [link[0]['id']], {
+            # What Link, the poll and pan_apps' heartbeat leave: a staging
+            # answer for Mail Pro, carried onto its row.
+            self.pan_apps_approved()
+            self.call('pan.mail.license', 'create', {
                 'status': 'active',
-                'user_code': False, 'verify_url': False, 'device_token_encrypted': False,
-                'connected_account': 'seed@pantalytics.test',
                 'entitlement_json': json.dumps({'staging': True, 'status': 'active'}),
-                'connected_on': datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%d %H:%M:%S'),
                 'valid_until': (datetime.datetime.now(datetime.UTC)
                                 + datetime.timedelta(days=14)
                                 ).strftime('%Y-%m-%d %H:%M:%S')})
@@ -985,6 +1010,7 @@ class Checks:
         finally:
             page.unroute(f'{approval}**')
             self.call('ir.config_parameter', 'set_param', 'pan_mail_pro_ci.platform_stub', False)
+            self.pan_apps_forget()
             self.call('ir.config_parameter', 'set_param', start_param, False)
             self.call('ir.config_parameter', 'set_param', 'database.is_neutralized', False)
             self.call('pan.mail.license', 'unlink', self.call('pan.mail.license', 'search', []))

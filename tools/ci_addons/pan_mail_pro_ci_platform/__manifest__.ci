@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-# The Pantalytics platform's pairing start, for the UI check.
+# The Pantalytics platform's pairing starts (Mail Pro's own and pan_apps'),
+# for the UI check.
 #
 # The Inbox's gate connects by itself (pan_mail_pro#380): Odoo's server asks
 # the platform for a pairing, and the browser opens the approval page it names.
@@ -13,7 +14,7 @@
 # tools/ci_addons_stage.sh copies it out under the name Odoo reads.
 {
     'name': 'Mail Pro CI: platform stand-in',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'depends': ['pan_mail_pro'],
     'author': 'Pantalytics',
     'license': 'LGPL-3',
