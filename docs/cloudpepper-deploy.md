@@ -27,6 +27,44 @@ white screens come from.
 Reversing 2 and 3 gives you a module built for the new core running on
 the old one, or the other way round. Both look like a white screen.
 
+## Release with pan_apps (19.0.56.0.0 and later)
+
+From 19.0.56.0.0 Mail Pro depends on `pan_apps`, the module that connects an
+Odoo to Pantalytics (repository `pantalytics/odoo-pantalytics-app-store`, one
+branch per Odoo series). A dependency in another repository means the order
+between three deploys matters, on top of the order above:
+
+1. **The platform first.** `odoo-mcp-pro-admin` with the carried apps
+   (`claude/pan-apps-carries-apps`), so pan_apps' heartbeat can carry the
+   `mail_pro` section. Before it, Mail Pro keeps its own heartbeat: nothing
+   breaks, nothing is carried.
+2. **Then pan_apps on every instance**, before the Mail Pro version that
+   needs it: attached as a git addon on Cloudpepper (the branch of the
+   instance's series), a submodule on Odoo.sh, listed in the Apps store
+   next to Mail Pro for store installs. Attached is enough; the `-u` of step
+   3 installs it.
+3. **Then Mail Pro 19.0.56.0.0 or later**, with its `-u`. `-u pan_mail_pro`
+   installs `pan_apps` as a new dependency.
+4. **Check both.** `latest_version` of `pan_apps` and `pan_mail_pro` in
+   `ir_module_module` (`list_installed_modules`) equal their manifests, and
+   both are `installed`.
+
+**What breaks if the order is wrong.** Odoo builds its module graph from the
+manifests on disk. A Mail Pro whose manifest names `pan_apps`, on an
+instance where pan_apps is not installed, is *skipped from the graph*
+("some depends are not loaded, skipped"): its models, its mail routing and
+its views are gone from the registry while its tables and the views that
+other modules inherit from it are still in the database. That is the
+window between the pull and the `-u` (code ahead of the database), and it
+lasts for good when pan_apps is not on the addons path at all, because
+`-u pan_mail_pro` then refuses ("depends on pan_apps, but this module is not
+available"). So pan_apps is attached before the pull, never after, and a
+Mail Pro that did not upgrade is checked for a missing pan_apps first.
+
+A database paired through Mail Pro's own key keeps working through all of
+this: nothing is migrated, and its own heartbeat stays until pan_apps is
+connected and answers for Mail Pro (ARCHITECTURE.md §9.17).
+
 ## Why the white screen
 
 Odoo only runs `-u` when `__manifest__.py`'s version is **higher** than

@@ -5,7 +5,8 @@
 # store, public, so no token is needed), and every run that installs Mail Pro
 # needs it on the addons path: the suite, the upgrade, the browser check.
 #
-#   tools/pan_apps_fetch.sh DEST              # DEST/pan_apps at $PAN_APPS_REF
+#   tools/pan_apps_fetch.sh DEST [SERIES]     # DEST/pan_apps for that Odoo
+#                                             # series (default: the manifest's)
 #   PAN_APPS_REF=<sha> tools/pan_apps_fetch.sh DEST
 #   PAN_APPS_SRC=~/odoo-pantalytics-app-store tools/pan_apps_fetch.sh DEST
 #                                             # a local checkout, as it stands
@@ -15,9 +16,22 @@
 # on any __manifest__.py but the module's (Odoo.sh would offer it in Apps).
 set -euo pipefail
 
-DEST=${1:?usage: tools/pan_apps_fetch.sh DEST}
-# TODO: pin 19.0 once claude/pan-apps-carried is merged there.
-PAN_APPS_REF=${PAN_APPS_REF:-claude/pan-apps-carried}
+DEST=${1:?usage: tools/pan_apps_fetch.sh DEST [SERIES]}
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+SERIES=${2:-$(python3 -c "import ast;print('.'.join(ast.literal_eval(open('$REPO/pan_mail_pro/__manifest__.py').read())['version'].split('.')[:2]))")}
+# pan_apps carries one Odoo series per branch, like Mail Pro. The loader
+# refuses a module whose version names another series, so the ref follows
+# the series being run. PAN_APPS_REF overrides it for every series.
+# TODO: pin 18.0 / 19.0 / 20.0 once those branches exist in
+# odoo-pantalytics-app-store.
+case "$SERIES" in
+    18.0) DEFAULT_REF=claude/pan-apps-18 ;;
+    19.0) DEFAULT_REF=claude/pan-apps-carried ;;
+    20.0) DEFAULT_REF=claude/pan-apps-20 ;;
+    *) echo "pan_apps: no branch known for Odoo $SERIES; set PAN_APPS_REF" >&2; DEFAULT_REF= ;;
+esac
+PAN_APPS_REF=${PAN_APPS_REF:-$DEFAULT_REF}
+[ -n "$PAN_APPS_REF" ] || exit 2
 PAN_APPS_REPO=${PAN_APPS_REPO:-https://github.com/pantalytics/odoo-pantalytics-app-store.git}
 
 mkdir -p "$DEST"
@@ -34,7 +48,7 @@ else
     git -C "$WORK" init -q
     git -C "$WORK" fetch -q --depth 1 "$PAN_APPS_REPO" "$PAN_APPS_REF"
     git -C "$WORK" archive FETCH_HEAD pan_apps | tar -x -C "$DEST"
-    echo "pan_apps at $PAN_APPS_REF ($(git -C "$WORK" rev-parse --short FETCH_HEAD))"
+    echo "pan_apps for Odoo $SERIES at $PAN_APPS_REF ($(git -C "$WORK" rev-parse --short FETCH_HEAD))"
 fi
 find "$DEST/pan_apps" -name '__pycache__' -prune -exec rm -rf {} +
 chmod -R a+rX "$DEST"

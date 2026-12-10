@@ -111,7 +111,7 @@ fi
 # pan_apps, which Mail Pro depends on, from its own repository
 # (tools/pan_apps_fetch.sh; PAN_APPS_REF or PAN_APPS_SRC pick which).
 PAN_APPS_DIR="$WORK/pan_apps-$SERIES"
-"$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR"
+"$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR" "$SERIES"
 
 DB="pan_local_${SERIES//./_}"
 LOG="$LOG_DIR/odoo-local-$SERIES.log"

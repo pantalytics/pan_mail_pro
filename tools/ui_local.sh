@@ -47,7 +47,7 @@ fi
 CI_ADDONS=$(mktemp -d)
 "$TREE/tools/ci_addons_stage.sh" "$CI_ADDONS"
 # pan_apps, which Mail Pro depends on (tools/pan_apps_fetch.sh), next to them.
-"$REPO/tools/pan_apps_fetch.sh" "$CI_ADDONS"
+"$REPO/tools/pan_apps_fetch.sh" "$CI_ADDONS" "$SERIES"
 
 odoo_cli() {
     python3 "$ODOO/odoo-bin" -d "$DB" --db_user="$DB_USER" --db_password="$DB_PASS" --db_host=127.0.0.1 \

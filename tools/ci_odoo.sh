@@ -20,8 +20,11 @@
 #   TEST_TAGS=... run only these (default pan_mail_pro), e.g.
 #                  /pan_mail_pro:TestCopyScreens while iterating
 #   LOG_DIR=path   where to write the Odoo logs (default: repo root)
-#   PAN_APPS_REF=  the pan_apps ref to fetch (tools/pan_apps_fetch.sh), or
+#   PAN_APPS_REF=  the pan_apps ref to fetch (default: the branch for the
+#                  series, tools/pan_apps_fetch.sh), or
 #   PAN_APPS_SRC=  a local checkout of odoo-pantalytics-app-store to take it from
+#   ODOO_IMAGE=    the Odoo image repository (default odoo), e.g.
+#                  mirror.gcr.io/library/odoo when Docker Hub rate-limits
 #
 # .github/workflows/ci.yml calls this file instead of inlining docker commands,
 # so what CI runs and what you can run yourself cannot drift apart.
@@ -143,7 +146,7 @@ done
 # addons path entry of its own, the way Cloudpepper attaches each repository.
 # ---------------------------------------------------------------------------
 PAN_APPS_DIR=$(mktemp -d)
-"$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR"
+"$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR" "$SERIES"
 
 # 1 while the mount is the whole repository: a test that reads a repository
 # file (tests/common.py's repo_file) then fails when it is missing rather than
@@ -164,7 +167,7 @@ odoo_run() {
         -v "${tree}:/mnt/extra-addons:ro" \
         -v "${PAN_APPS_DIR}:/mnt/pan-apps:ro" \
         -e PAN_TEST_IMAP_HOST="$MAIL" "${repo_env[@]}" \
-        --entrypoint odoo "odoo:${SERIES}" \
+        --entrypoint odoo "${ODOO_IMAGE:-odoo}:${SERIES}" \
         -d "$db" \
         --db_host="$DB" --db_port=5432 --db_user=odoo --db_password=odoo \
         --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/pan-apps \

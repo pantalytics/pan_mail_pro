@@ -3573,6 +3573,10 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   `neutralization.pan_apps_says_staging` reads pan_apps' own answer too.
   Signing a mailbox in through the Pantalytics app (`microsoft_start`) still
   goes under Mail Pro's own key.
+  **Release order:** the platform, then pan_apps on every instance, then
+  this version, then both `latest_version`s checked; a Mail Pro whose
+  pan_apps is not installed is skipped from Odoo's module graph
+  (docs/cloudpepper-deploy.md, *Release with pan_apps*).
 
 ### 9.18 Read state belongs to the mailbox, not to a user
 
