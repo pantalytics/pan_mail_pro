@@ -142,10 +142,19 @@ class TestProviderCredentials(TransactionCase):
         in through the Pantalytics app, with nothing to type."""
         arch = self.env['pan.mail.provider'].get_view(
             self.env.ref('pan_mail_pro.view_pan_mail_provider_google_form').id, 'form')['arch']
-        for label in ('Client ID', 'Client Secret', 'Create in Google Cloud'):
+        for label in ('Client ID', 'Client Secret'):
             with self.subTest(label=label):
                 self.assertIn(label, arch)
         self.assertNotIn('tenant', arch)
+
+    def test_the_google_level_links_its_guide_from_a_help_icon(self):
+        """How to make the client is the guide's, one (?) beside Client ID
+        away; the console link that sat in its own row is gone."""
+        arch = self.env['pan.mail.provider'].get_view(
+            self.env.ref('pan_mail_pro.view_pan_mail_provider_google_form').id, 'form')['arch']
+        self.assertNotIn('Create in Google Cloud', arch)
+        self.assertIn('href="https://pantalytics.odoo.com/knowledge/article/116"', arch)
+        self.assertIn('aria-label="How to create a Google app"', arch)
 
     def test_the_name_is_the_label_not_the_code(self):
         """`_rec_name = 'provider'` showed the raw selection value everywhere a

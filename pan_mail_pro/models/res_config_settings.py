@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """The setup page: one card of rows (#508, docs/plans/setup-flow.md).
 
-Four rows in the order of the work: Pantalytics Account, Email Provider,
-Internal Domains, Mailboxes. Each reports whether the next step can succeed,
+Three rows in the order of the work: Pantalytics Account, Email Provider,
+Mailboxes. The internal domains are a row of the Email Provider level. Each reports whether the next step can succeed,
 not whether somebody filled in a field: a mailbox whose sign-in expired is
 not a working mailbox.
 
@@ -18,8 +18,8 @@ reached. After set-up (a mailbox exists) a row that broke carries Odoo's red
 count in place of its value, and nothing under its label: what broke is
 on the page the row opens.
 
-The notification mailbox is not a row here: it is a row of the Email
-Provider level (`pan.mail.provider`) and a setting on the mailbox form.
+The notification mailbox is not a row here: it is a setting on the
+mailbox page.
 Step 1 is the Pantalytics account (`pan_mail_license.py`); the phase the
 other answers add up to lives in `pan_mail_setup.py`.
 """
@@ -31,7 +31,7 @@ from odoo.exceptions import AccessError
 
 from .neutralization import database_is_copy
 from .pan_mail_license import BROKEN_STATUSES, IMPROVE_REFUSED_PARAM, STATUS_SELECTION
-from .pan_mail_provider import PROVIDER_STATUS_SELECTION, domains_row, settle_set_up
+from .pan_mail_provider import PROVIDER_STATUS_SELECTION, notification_state, settle_set_up
 
 _logger = logging.getLogger(__name__)
 
@@ -306,6 +306,17 @@ class ResConfigSettings(models.TransientModel):
             working = any(m._has_working_credentials() for m in running - refused)
         access_state, access_msg = Setup.notification_mailbox_verified()
         notification = self.env['mail.mail']._notification_mailbox()
+        # The notification mailbox is a mailbox's switch, so what is wrong
+        # with it counts on the Mailboxes row: it broke (and is not already
+        # counted as stopped or refused), or nothing is ticked and mail
+        # waits that the stand-in may not send (#509).
+        notification_trouble = 0
+        if notification and not database_is_copy(self.env):
+            broken = notification_state(self.env, access_state)[1]
+            if broken and notification not in (stopped | refused):
+                notification_trouble = 1
+            elif not notification.is_notification_mailbox and Setup.fallback_holds_mail():
+                notification_trouble = 1
         notification_type = notification.provider_type or False
         notification_done = Setup.notification_mailbox_usable()
         active_provider = self.env['pan.mail.provider'].current()
@@ -329,7 +340,7 @@ class ResConfigSettings(models.TransientModel):
             record.x_notification_mailbox_type = notification_type
             record.x_mailboxes_summary = summary
             record.x_notification_mailbox_email = notification.email or False
-            record.x_mailboxes_broken = len(stopped | refused)
+            record.x_mailboxes_broken = len(stopped | refused) + notification_trouble
             record.x_mailboxes_working = working
 
     # -------------------------------------------------------------------------
@@ -344,26 +355,35 @@ class ResConfigSettings(models.TransientModel):
             record.x_setup_rows = json.dumps({'groups': [{'rows': record._setup_rows()}]})
 
     def _setup_rows(self):
-        """The card, in the order of the work (docs/plans/setup-flow.md).
+        """The card, in the order of the work (the Mail Pro canvas, S1, S2
+        and S6): Pantalytics Account, Email Provider, Mailboxes.
 
         A row is `key`, `label`, `value`; `tone` is `link` on the one row
         that is the next step of the first set-up, `count` is what broke
         after it, red in place of the value. No line under the label: the
-        detail is on the page the row opens. Rows appear one step at a
-        time while the first set-up runs, and a row whose step was reached
-        stays: the provider row once there is a provider row, the last two
-        once either has something in it. Once a mailbox exists (`seen`)
-        the first set-up is over, and a step that empties again is red.
+        detail is on the page the row opens. While the first set-up runs
+        the card shows the rows up to and including the next step, and no
+        further: a row for a step nobody can take yet is a grey "None" that
+        reads as missing. Once a mailbox exists (`seen`) the first set-up
+        is over: every row shows, and a step that empties again is red.
+        The internal domains are part of the provider's step: they are on
+        its level, and the provider is done once they are answered.
         """
         self.ensure_one()
         provider = self.x_active_provider_id
         seen = bool(self.env['pan.mail.mailbox'].sudo().search_count([], limit=1))
         rows = [self._account_row(seen)]
-        if self.x_license_state == 'connected' or provider:
+        if self.x_license_state == 'connected' or provider or seen:
             rows.append(self._provider_row(seen))
-        if self.x_provider_status == 'connected' or self.x_setup_domains_done or seen:
-            rows.append(domains_row(self.env, seen, self.x_internal_domain_ids))
+        if (self.x_provider_status == 'connected' and self.x_setup_domains_done) or seen:
             rows.append(self._mailboxes_row())
+        if not seen:
+            # Up to and including the next step. A row after it stays only
+            # when its step was reached (it has a value or a count): a row
+            # never leaves, but nothing reads "None".
+            todo = next((index for index, row in enumerate(rows) if row.get('todo')), None)
+            if todo is not None:
+                rows = rows[:todo + 1] + [row for row in rows[todo + 1:] if not row.get('todo')]
         return settle_set_up(self.env, rows)
 
     def _account_row(self, seen):
@@ -384,14 +404,20 @@ class ResConfigSettings(models.TransientModel):
 
     def _provider_row(self, seen):
         """The level's own red counts, added up (`level_count`): Sign In
-        Again, an own Azure app, a notification mailbox that broke. With
-        none, its name once signed in, and Set Up before that. Nothing red
+        Again, an own app that broke, emptied internal domains. With none,
+        its name once signed in and the domains answered, and Set Up
+        before that. Nothing red
         before the first mailbox: that is still the first set-up."""
         row = {'key': 'provider', 'label': _('Email Provider')}
         provider = self.x_active_provider_id
         count = provider.level_count() if provider and seen else 0
         if count:
             row['count'] = count
+        elif self.x_provider_status == 'connected' and not seen \
+                and not self.x_setup_domains_done:
+            # Signed in, the internal domains not answered yet: still the
+            # provider's step, finished on its level.
+            row['todo'] = True
         elif self.x_provider_status == 'connected' or (
                 self.x_is_copy and provider and (seen or provider._in_use())):
             # On a copy no sign-in survives, on purpose: the provider
@@ -422,9 +448,6 @@ class ResConfigSettings(models.TransientModel):
             return self._open_account_row()
         if key == 'provider':
             return self.env['pan.mail.provider'].action_open_current()
-        if key == 'domains':
-            return self.env['ir.actions.act_window']._for_xml_id(
-                'pan_mail_pro.action_pan_mail_domain')
         if key == 'mailboxes':
             return self.env['ir.actions.act_window']._for_xml_id(
                 'pan_mail_pro.action_pan_mail_mailbox')

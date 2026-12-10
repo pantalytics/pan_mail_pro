@@ -23,8 +23,9 @@
          Settings' Email Provider row opens. A drill-down: a title and
          grouped rows (`mailpro_rows`), the whole row the click, no buttons
          in a top bar and no status pill. Nothing signed in: the three
-         providers. Signed in: who, my mailbox, the domains, the
-         notification mailbox, and Disconnect on its own at the bottom.
+         providers. Signed in: what is the company's (the provider, its app
+         when it is the customer's own, the internal domains), and
+         Disconnect on its own at the bottom.
          What the rows say is `pan.mail.provider._compute_level`. -->
     <record id="view_pan_mail_provider_form" model="ir.ui.view">
         <field name="name">pan.mail.provider.form</field>
@@ -44,7 +45,8 @@
     </record>
 
     <!-- Google Workspace, one level down: the OAuth client's two values,
-         where to make them, the address Google sends the sign-in back to,
+         a (?) beside Client ID to the guide on making them, the address
+         Google sends the sign-in back to,
          and Sign In with Google as the group's last row. Nothing is marked
          required: a fresh level is not red before anybody typed, and Sign
          In names a missing value (`action_sign_in`). -->
@@ -60,7 +62,16 @@
                     </div>
                     <div class="list-group o_mailpro_rows o_mailpro_google mb-3" role="list">
                         <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
-                            <label for="client_id" class="o_form_label mb-0 o_mailpro_row_label">Client ID</label>
+                            <div class="d-flex align-items-center o_mailpro_row_label">
+                                <label for="client_id" class="o_form_label mb-0">Client ID</label>
+                                <!-- How to make the client: the guide, in a new
+                                     tab. An icon with a name, not a sentence. -->
+                                <a class="o_mailpro_help ms-1 text-muted"
+                                   href="https://pantalytics.odoo.com/knowledge/article/116"
+                                   target="_blank" rel="noopener" aria-label="How to create a Google app">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4"/><path d="M12 17.5h.01"/></svg>
+                                </a>
+                            </div>
                             <field name="client_id" nolabel="1" class="flex-grow-1"/>
                         </div>
                         <div class="list-group-item d-flex align-items-center gap-3" role="listitem">
@@ -72,12 +83,6 @@
                             <field name="redirect_uri" nolabel="1" readonly="1" widget="CopyClipboardChar"
                                    class="flex-grow-1"/>
                         </div>
-                        <a class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_google_console"
-                           href="https://console.cloud.google.com/apis/credentials"
-                           target="_blank" rel="noopener">
-                            <span class="flex-grow-1">Create in Google Cloud</span>
-                            <i class="fa fa-external-link text-muted" title="Opens Google Cloud" role="img"/>
-                        </a>
                         <a name="action_sign_in" type="object" role="button"
                            class="list-group-item list-group-item-action d-flex align-items-center gap-3 o_mailpro_row o_mailpro_row_action o_mailpro_provider_sign_in">
                             <span class="o_mailpro_row_label flex-grow-1">Sign In with Google</span>
@@ -196,6 +201,6 @@
               name="Providers"
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_provider"
-              sequence="10"
+              sequence="60"
               groups="-base.group_no_one,base.group_system"/>
 </odoo>

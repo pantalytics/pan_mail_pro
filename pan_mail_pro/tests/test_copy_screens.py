@@ -59,7 +59,7 @@ class TestCopyScreens(MailProTestCase):
         rows = {row['key']: row for row in self.env['res.config.settings'].create({})._setup_rows()}
         self.assertEqual(rows['mailboxes'].get('value'), '3 mailboxes')
         self.assertEqual(rows['provider'].get('value'), 'Microsoft 365')
-        for key in ('provider', 'domains', 'mailboxes'):
+        for key in ('provider', 'mailboxes'):
             self.assertFalse(rows[key].get('count'), f'{key} is red on a copy: {rows[key]}')
             self.assertNotEqual(rows[key].get('value'), 'Set Up')
 
@@ -85,8 +85,9 @@ class TestCopyScreens(MailProTestCase):
         provider.invalidate_recordset()
         rows = {row['key']: row for row in rows_of(provider.level_rows)}
         self.assertEqual(provider.level_count(), 0)
-        self.assertIn('signed_in', rows, f'the level offers {list(rows)} on a copy')
-        self.assertTrue(rows['signed_in']['value'])
+        self.assertIn('provider_name', rows, f'the level offers {list(rows)} on a copy')
+        self.assertTrue(rows['provider_name']['value'])
+        self.assertNotIn('disconnect', rows, 'a copy drops no sign-in')
         self.assertFalse(REFUSED & set(rows))
         self.assertFalse([r for r in rows.values() if r.get('tone') == 'link'],
                          'a copy offers Set Up, which would start a sign-in')

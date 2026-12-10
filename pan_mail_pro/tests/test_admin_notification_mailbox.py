@@ -8,7 +8,6 @@ mailbox carries `is_notification_mailbox`, an administrator's own mailbox sends
 the system email, the phase can finish, and step 5 is amber with a
 recommendation. Ticking a mailbox later is the whole switch.
 """
-import json
 from unittest.mock import patch
 
 from odoo.tests import TransactionCase, tagged
@@ -95,16 +94,8 @@ class TestAdminNotificationMailbox(TransactionCase):
         self.assertEqual(self.env['pan.mail.setup'].step_dots()['notification'], 'attention')
         settings = self.settings()
         self.assertEqual(settings.x_notification_mailbox_email, 'admin@fallback.test')
-        # The Email Provider level asks for a shared one and says which
-        # mailbox sends meanwhile (#508).
-        Provider = self.env['pan.mail.provider']
-        row = Provider.current() or Provider.create({'provider': 'outlook'})
-        # Read by the administrator, whose own mailbox is set up: the
-        # notification mailbox is the first row not done, so it says Set Up.
-        notification = row.with_user(self.admin).sudo()._signed_in_groups()[1]
-        self.assertEqual(notification['rows'][0]['value'], 'Set Up')
-        self.assertEqual(notification['footer'],
-                         'Notifications go out from admin@fallback.test for now.')
+        # Nothing waits on the fallback yet, so nothing is red.
+        self.assertFalse(settings.x_mailboxes_broken)
 
     def test_a_copy_routes_it_the_same_way(self):
         """A copy archives every mailbox and drops every credential, and still
@@ -206,8 +197,9 @@ class TestAdminNotificationMailbox(TransactionCase):
 
     def test_mail_waiting_on_the_fallback_is_red_up_to_settings(self):
         """The administrator's mailbox stands in and mail waits that it may
-        not send: a red count on the Notification Mailbox row, and on
-        Settings' Email Provider row, which sums the level."""
+        not send: a red count on Settings' Mailboxes row, where the
+        notification mailbox is ticked. The Email Provider level stays the
+        company's sign-in and counts nothing for it."""
         Provider = self.env['pan.mail.provider']
         row = Provider.current() or Provider.create({'provider': 'outlook'})
         row.write({'provider': 'outlook', 'registration': 'pantalytics',
@@ -221,15 +213,10 @@ class TestAdminNotificationMailbox(TransactionCase):
         }).send()
         self.assertEqual(self.env['pan.mail.setup'].fallback_holds_mail(), 1)
         level.invalidate_recordset(['level_rows'])
-        self.assertEqual(level.level_count(), 1)
-        provider_row = next(r for r in self.settings().with_user(self.admin)._setup_rows()
-                            if r['key'] == 'provider')
-        self.assertEqual(provider_row.get('count'), 1)
-        notification = json.loads(level.level_rows)['groups'][1]
-        self.assertEqual(notification['rows'][0].get('count'), 1)
-        self.assertNotIn('value', notification['rows'][0])
-        self.assertEqual(notification['footer'],
-                         'Notifications go out from admin@fallback.test for now.')
+        self.assertEqual(level.level_count(), 0)
+        mailboxes_row = next(r for r in self.settings().with_user(self.admin)._setup_rows()
+                             if r['key'] == 'mailboxes')
+        self.assertEqual(mailboxes_row.get('count'), 1)
         self.assertEqual(self.env['pan.mail.setup'].step_dots()['notification'], 'warn')
         # A ticked mailbox is the whole switch: nothing waits on the fallback.
         self.dedicated.is_notification_mailbox = True

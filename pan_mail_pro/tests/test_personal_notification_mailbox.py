@@ -69,20 +69,14 @@ class TestPersonalNotificationMailbox(MailProTestCase):
         every provider, whatever carries the system email."""
         self.assertFalse(hasattr(self.env['pan.mail.mailbox'], 'shared_mailbox_hint'))
 
-    def test_the_notification_row_names_the_ticked_mailbox(self):
-        """#508: a ticked mailbox, personal or not, is the row's value, and
-        the footer is for the administrator's fallback only (none ticked)."""
+    def test_the_level_holds_no_notification_row(self):
+        """The notification mailbox is a switch on the mailbox itself now;
+        the Email Provider level is the company's sign-in, nothing more."""
         row = self.env['pan.mail.provider'].create({'provider': 'outlook'})
-        notification = row.with_user(self.salesperson).sudo()._signed_in_groups()[1]
-        self.assertEqual(notification['rows'][0]['value'], 'sales@company.test')
-        self.assertNotIn('tone', notification['rows'][0])
-        self.assertNotIn('footer', notification)
-        action = row.action_open_row('notification')
-        picker = self.env.ref('pan_mail_pro.view_pan_mail_provider_notification_form')
-        self.assertEqual((action['res_id'], action['views'][0][0]), (row.id, picker.id))
-        picked = [r for g in json.loads(row.notification_rows)['groups'] for r in g['rows']
-                  if r.get('check')]
-        self.assertEqual([r['key'] for r in picked], ['notify:%s' % self.personal_mailbox.id])
+        keys = [r['key'] for g in row.with_user(self.salesperson).sudo()._signed_in_groups()
+                for r in g['rows']]
+        self.assertNotIn('notification', keys)
+        self.assertTrue(self.personal_mailbox.is_notification_mailbox)
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestMailboxFormOnePage(MailProTestCase):
@@ -104,7 +98,6 @@ class TestMailboxFormOnePage(MailProTestCase):
         """The owner is Odoo's own picker in its row (the rows widget's
         `control`), read only on a saved mailbox whose owner is its address,
         required on the one that carries the system email."""
-        import json
 
         def owner_row(mailbox, field):
             rows = [row for group in json.loads(mailbox[field])['groups']
