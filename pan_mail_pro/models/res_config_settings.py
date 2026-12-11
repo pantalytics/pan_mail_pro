@@ -42,6 +42,13 @@ def _counted(count, one, many):
     return one if count == 1 else many % count
 
 
+def _own_key_live(link):
+    """A key Mail Pro paired itself, which the platform has not refused: the
+    running path for a database paired that way, until pan_apps connects."""
+    return bool(link) and bool(link.sudo().key_encrypted) and not link.pairing_expired() \
+        and link.status not in ('not_connected', 'pending', 'invalid', 'revoked')
+
+
 class ResConfigSettings(models.TransientModel):
     _inherit = 'res.config.settings'
 
@@ -203,18 +210,17 @@ class ResConfigSettings(models.TransientModel):
     @api.depends('company_id')
     def _compute_license(self):
         link = self.env['pan.mail.license'].current()
+        apps = self.env['pan.apps.link'].current()
         expired = bool(link) and link.pairing_expired()
-        if not link or link.status == 'not_connected' or expired:
-            state = 'not_connected'
-        elif link.status == 'pending':
-            state = 'pending'
-        elif not link.key_encrypted:
-            # No key: nothing can be asked of the platform, a sign-in
-            # through the app included. Connected is
-            # `pan.mail.provider._pantalytics_connected`, one definition.
-            state = 'not_connected'
-        else:
+        if apps.status == 'active' or _own_key_live(link):
+            # pan_apps is the connection (decision 2026-12-10); a database
+            # paired through Mail Pro's own Connect keeps its key running
+            # until pan_apps connects.
             state = 'connected'
+        elif apps.status == 'pending' or (link.status == 'pending' and not expired):
+            state = 'pending'
+        else:
+            state = 'not_connected'
         blocked = not self.env['pan.mail.license'].sync_allowed()
         paused = state == 'connected' and not blocked and link.incoming_paused()
         paused_msg = link.incoming_paused_message() if paused else False
@@ -241,9 +247,8 @@ class ResConfigSettings(models.TransientModel):
             record.x_improve_refused = not record.x_improve
 
     def action_license_connect(self):
-        # The approval page in this tab, and back to Settings after Approve
-        # (the Referer of this call is what `_remember_back` keeps).
-        return self.env['pan.mail.license'].action_connect_open()
+        # pan_apps' Connect: the one connection to Pantalytics.
+        return self.env['pan.mail.license'].action_open_pan_apps()
 
     def action_license_open(self):
         """The arrow on step 1: the account page."""
@@ -478,18 +483,26 @@ class ResConfigSettings(models.TransientModel):
         return False
 
     def _open_account_row(self):
-        """Not connected: the pairing starts, the same call the Inbox's gate
-        makes. Waiting for approval: the key is collected if it was
-        approved, otherwise the approval page opens again. A key that died:
-        a new pairing. Otherwise the account page, where Disconnect is."""
+        """pan_apps is the connection (decision 2026-12-10). Connected
+        (through pan_apps, or through a key Mail Pro paired before): the
+        account page, Mail Pro's plan and usage, whose Connection row is
+        pan_apps'. pan_apps waiting for approval: the key is collected if it
+        was approved, else its approval page opens again. Otherwise pan_apps'
+        Connect. Mail Pro's own pairing is offered nowhere; one already
+        pending is still collected here."""
         License = self.env['pan.mail.license']
         link = License.current()
-        expired = bool(link) and link.pairing_expired()
-        if not link or expired or link.status in ('not_connected', 'invalid', 'revoked'):
-            return License.action_connect_open()
-        if link.status == 'pending':
+        apps = self.env['pan.apps.link'].current()
+        if apps.status == 'active' or _own_key_live(link):
+            return link.action_open() if link else License.action_open_pan_apps()
+        if apps.status == 'pending':
+            apps.action_check_approval()
+            if apps.status == 'pending' and apps.verify_url:
+                return {'type': 'ir.actions.act_url', 'url': apps.verify_url, 'target': 'self'}
+            return {'type': 'ir.actions.client', 'tag': 'reload'}
+        if link.status == 'pending' and not link.pairing_expired():
             link.collect_on_return()
             if link.status == 'pending' and link.verify_url:
                 return {'type': 'ir.actions.act_url', 'url': link.verify_url, 'target': 'self'}
             return {'type': 'ir.actions.client', 'tag': 'reload'}
-        return link.action_open()
+        return License.action_open_pan_apps()

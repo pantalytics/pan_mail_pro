@@ -314,10 +314,10 @@ class TestPantalyticsAccountPage(MailProTestCase):
         reason = _groups(self.link, 'rows')[0]['rows']
         self.assertEqual(reason[-1]['key'], 'connect_again')
 
-    def test_disconnect_says_what_stops(self):
-        disconnect = _groups(self.link, 'rows')[-1]['rows'][0]
-        self.assertEqual(disconnect['confirm'],
-                         'Mail stops coming into Odoo until you connect again.')
+    def test_the_connection_is_pan_apps_row(self):
+        connection = _groups(self.link, 'rows')[-1]['rows'][0]
+        self.assertEqual(connection['key'], 'connection')
+        self.assertNotIn('confirm', connection, 'nothing is disconnected from here')
         self.assertEqual(self.link.display_name, 'Pantalytics Account')
         self.assertEqual(self.link.action_open()['name'], 'Pantalytics Account')
 

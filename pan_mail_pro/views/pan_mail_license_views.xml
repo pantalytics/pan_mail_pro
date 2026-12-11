@@ -4,8 +4,8 @@
          card's Pantalytics Account row lands here, the same way the other
          rows land on their levels: rows (`mailpro_rows`), what the last
          signed answer said and who connected it, then the way to usage and
-         billing and Check Again in the link colour, and Disconnect red and
-         alone in the last card, behind a confirm. Nothing is typed on this
+         billing and Check Again in the link colour, and last the Connection
+         row, which opens pan_apps' own connection. Nothing is typed on this
          page and nothing sits in a header: the row is written by the
          pairing and the heartbeat. No menu: the row is the way in. -->
     <record id="view_pan_mail_license_form" model="ir.ui.view">

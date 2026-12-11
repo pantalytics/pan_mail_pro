@@ -21,25 +21,29 @@ MODE=${1:-boot}
 # the name Odoo reads; in the repository it is `__manifest__.ci`, so no host
 # offers them in Apps (tools/ci_addons_stage.sh says why).
 CI_ADDONS=${PAN_UI_CI_ADDONS:-${TMPDIR:-/tmp}/pan_ui_ci_addons}
+# pan_apps, which Mail Pro depends on, from its own repository
+# (tools/pan_apps_fetch.sh; PAN_APPS_REF or PAN_APPS_SRC pick which).
+PAN_APPS_DIR=${PAN_UI_PAN_APPS:-${TMPDIR:-/tmp}/pan_ui_pan_apps}
 
 odoo_cli() {
-    docker run --rm --network "$NET" -v "$REPO:/mnt/extra-addons:ro" -v "$CI_ADDONS:/mnt/ci-addons:ro" \
-        --entrypoint odoo "odoo:${SERIES}" -d "$DBNAME" \
+    docker run --rm --network "$NET" -v "$REPO:/mnt/extra-addons:ro" -v "$CI_ADDONS:/mnt/ci-addons:ro" -v "$PAN_APPS_DIR:/mnt/pan-apps:ro" \
+        --entrypoint odoo "${ODOO_IMAGE:-odoo}:${SERIES}" -d "$DBNAME" \
         --db_host="$DB" --db_port=5432 --db_user=odoo --db_password=odoo \
-        --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/ci-addons \
+        --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/ci-addons,/mnt/pan-apps \
         --stop-after-init --max-cron-threads=0 --log-level=warn "$@"
 }
 
 if [ "$MODE" = "--stop" ]; then
     docker rm -f "$ODOO" "$DB" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
-    rm -rf "$CI_ADDONS"
+    rm -rf "$CI_ADDONS" "$PAN_APPS_DIR"
     echo "stopped."
     exit 0
 fi
 
 if [ "$MODE" = "--update" ]; then
     "$REPO/tools/ci_addons_stage.sh" "$CI_ADDONS"
+    "$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR" "$SERIES"
     odoo_cli -u pan_mail_pro
     docker restart "$ODOO" >/dev/null
     echo "updated — reload http://localhost:8069"
@@ -48,6 +52,7 @@ fi
 
 docker rm -f "$ODOO" "$DB" >/dev/null 2>&1 || true
 "$REPO/tools/ci_addons_stage.sh" "$CI_ADDONS"
+"$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR" "$SERIES"
 docker network create "$NET" >/dev/null 2>&1 || true
 docker run -d --name "$DB" --network "$NET" \
     -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD=odoo -e POSTGRES_DB=postgres postgres:16 >/dev/null
@@ -64,9 +69,9 @@ echo " ready."
 # says so; tools/ci_addons/pan_mail_pro_ci_platform/ says why.
 odoo_cli -i pan_mail_pro,pan_mail_pro_ci_dark,pan_mail_pro_ci_platform --without-demo=all
 docker run -d --name "$ODOO" --network "$NET" -p 8069:8069 \
-    -v "$REPO:/mnt/extra-addons:ro" -v "$CI_ADDONS:/mnt/ci-addons:ro" --entrypoint odoo "odoo:${SERIES}" \
+    -v "$REPO:/mnt/extra-addons:ro" -v "$CI_ADDONS:/mnt/ci-addons:ro" -v "$PAN_APPS_DIR:/mnt/pan-apps:ro" --entrypoint odoo "${ODOO_IMAGE:-odoo}:${SERIES}" \
     -d "$DBNAME" --db_host="$DB" --db_port=5432 --db_user=odoo --db_password=odoo \
-    --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/ci-addons \
+    --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/ci-addons,/mnt/pan-apps \
     --max-cron-threads=0 --log-level=warn --dev=xml >/dev/null
 
 echo -n "Waiting for Odoo"

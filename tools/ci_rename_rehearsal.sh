@@ -56,12 +56,17 @@ PY
 )
 
 OLD_ADDONS=""
+# pan_apps, which Mail Pro depends on since 19.0.56.0.0, from its own
+# repository (tools/pan_apps_fetch.sh); the `-u` to HEAD installs it.
+PAN_APPS_DIR=$(mktemp -d)
+"$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR" "$SERIES"
 cleanup() {
     if [ -z "${KEEP_DB:-}" ]; then
         docker rm -f "$DB" >/dev/null 2>&1 || true
         docker network rm "$NET" >/dev/null 2>&1 || true
     fi
     [ -n "$OLD_ADDONS" ] && rm -rf "$OLD_ADDONS"
+    rm -rf "$PAN_APPS_DIR"
     return 0
 }
 trap cleanup EXIT
@@ -89,9 +94,10 @@ odoo_run() {
     shift 2
     docker run --rm --network "$NET" \
         -v "${dir}:/mnt/extra-addons/${name}:ro" \
-        --entrypoint odoo "odoo:${SERIES}" -d "$DBNAME" \
+        -v "${PAN_APPS_DIR}:/mnt/pan-apps:ro" \
+        --entrypoint odoo "${ODOO_IMAGE:-odoo}:${SERIES}" -d "$DBNAME" \
         --db_host="$DB" --db_port=5432 --db_user=odoo --db_password=odoo \
-        --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons \
+        --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/pan-apps \
         --stop-after-init --max-cron-threads=0 "$@"
 }
 
