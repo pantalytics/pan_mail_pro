@@ -203,6 +203,30 @@ class TestPanAppsCarried(TransactionCase):
             self.License._cron_heartbeat()
         own.assert_called_once()
 
+    def test_mail_pro_installed_after_the_connect_reports_within_the_minute(self):
+        """pan_apps connected first, Mail Pro installed later (Apps, then
+        Activate): pan_apps' connect heartbeat carried no `mail_pro`, and
+        its next one is a day away. The fetch cron asks pan_apps for one at
+        once, so the account row and the gate do not wait a day."""
+        License = type(self.License)
+        with patch.object(License, '_carried_section', return_value=None):
+            self.connect_pan_apps()
+        self.assertNotIn('apps', self.platform.heartbeats()[-1])
+        self.assertFalse(self.License.sync_allowed())
+        self.carry()
+        import logging as _l; _d = _l.getLogger('DBG')
+        _d.warning('DBG owes=%s key=%s behind=%s ent=%s beats=%s', self.License._pan_apps_owes_a_section(), bool(self.License._pan_apps_key()), __import__('odoo.addons.pan_mail_pro.models.pan_mail_license', fromlist=['x'])._tables_behind(self.env), self.env['pan.apps.entitlement'].sudo().search_read([], ['code']), len(self.platform.heartbeats()))
+        self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
+        _d.warning('DBG after beats=%s last=%s', len(self.platform.heartbeats()), self.platform.heartbeats()[-1])
+        self.assertIn('mail_pro', self.platform.heartbeats()[-1]['apps'])
+        self.assertTrue(self.License.carried())
+        self.assertTrue(self.License.sync_allowed())
+        self.assertEqual(self.own_calls, [])
+        # Answered: the next run asks nothing more of pan_apps.
+        beats = len(self.platform.heartbeats())
+        self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
+        self.assertEqual(len(self.platform.heartbeats()), beats)
+
     def test_a_refusal_shows_only_without_a_key_of_its_own(self):
         self.platform.apps = {'mail_pro': {'status': 'owned_elsewhere'}}
         self.connect_pan_apps()

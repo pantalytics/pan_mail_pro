@@ -1066,6 +1066,23 @@ class PanMailLicense(models.Model):
             self.env['pan.apps.link'].app_status(CARRIED_CODE) in CARRIED_NOT_REFUSED
 
     @api.model
+    def _pan_apps_owes_a_section(self):
+        """pan_apps is connected and has never carried Mail Pro: no
+        `pan.apps.entitlement` row for it, the row its first section makes
+        whatever the answer. A database with a key of Mail Pro's own keeps
+        its own heartbeat, as before."""
+        if not self._pan_apps_key():
+            return False
+        # No section can go out while a table it reads is behind the code.
+        if _tables_behind(self.env).intersection(HEARTBEAT_TABLES):
+            return False
+        link = self.current()
+        if link and link.sudo().key_encrypted:
+            return False
+        return not self.env['pan.apps.entitlement'].sudo().search_count(
+            [('code', '=', CARRIED_CODE)], limit=1)
+
+    @api.model
     def _pan_apps_status(self):
         """pan_apps' connection in the words the account page shows."""
         link = self.env['pan.apps.link'].current()
@@ -1219,7 +1236,17 @@ class PanMailLicense(models.Model):
 
         Incoming paused over the month's mails asks again on the same clock:
         a card added at Pantalytics, or the 1st of the month, lifts it on the
-        platform, and only an answer brings that here."""
+        platform, and only an answer brings that here.
+
+        pan_apps connected before Mail Pro was installed (Apps, then
+        Activate) has never sent a `mail_pro` section: its connect heartbeat
+        carried none and its next one is a day away. Until it has, this asks
+        pan_apps for one on the next run, with no clock of its own: the
+        `pan.apps.entitlement` row the first section makes ends it, and the
+        platform's floor between two heartbeats bounds it meanwhile."""
+        if self._pan_apps_owes_a_section():
+            self.env['pan.apps.link'].current()._heartbeat_guarded()
+            return
         link = self.current()
         if (not link or not link._reports_in()
                 or link.status not in ENTITLED_STATUSES
