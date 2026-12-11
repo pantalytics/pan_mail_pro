@@ -60,6 +60,12 @@ lasts for good when pan_apps is not on the addons path at all, because
 `-u pan_mail_pro` then refuses ("depends on pan_apps, but this module is not
 available"). So pan_apps is attached before the pull, never after, and a
 Mail Pro that did not upgrade is checked for a missing pan_apps first.
+Measured by `tools/ci_pan_apps_migration.sh` (19.0.54.0.0 to 19.0.57.0.0):
+`-u` exits 255 with "You try to upgrade the module pan_mail_pro that depends
+on the module: pan_apps. But this module is not available in your system."
+and leaves `latest_version` at the old one; a plain start then loads without
+Mail Pro, the forms still render, and every mail goes to the `[Mail Pro]
+SMTP Disabled` server and ends in `exception`, not sent.
 
 A database paired through Mail Pro's own key keeps working through all of
 this: nothing is migrated, and its own heartbeat stays until pan_apps is
