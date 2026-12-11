@@ -26,7 +26,7 @@ SERIES=${2:-$(python3 -c "import ast;print('.'.join(ast.literal_eval(open('$REPO
 # odoo-pantalytics-app-store.
 case "$SERIES" in
     18.0) DEFAULT_REF=claude/pan-apps-18 ;;
-    19.0) DEFAULT_REF=claude/pan-apps-carried ;;
+    19.0) DEFAULT_REF=claude/pan-apps-carried-on-main ;;
     20.0) DEFAULT_REF=claude/pan-apps-20 ;;
     *) echo "pan_apps: no branch known for Odoo $SERIES; set PAN_APPS_REF" >&2; DEFAULT_REF= ;;
 esac
