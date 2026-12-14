@@ -67,6 +67,18 @@ and leaves `latest_version` at the old one; a plain start then loads without
 Mail Pro, the forms still render, and every mail goes to the `[Mail Pro]
 SMTP Disabled` server and ends in `exception`, not sent.
 
+**How the 19.0.57.0.1 release went (2026-12-14).** pan_apps attached on all
+fourteen instances first, backups, then the merge into `19.0`. The webhook
+pulled on eight of them within a minute; six never got it and needed
+`update_module_branch`. On three, the `-u` started while Cloudpepper was
+restarting Odoo after its pull, and deadlocked on `ir_module_module` (`ALTER
+TABLE ... ADD COLUMN pan_rating_count`): the database stayed on the old
+version with the new code on disk, so Mail Pro was out of the registry until
+the second run. `tools/cloudpepper_upgrade.sh` is that release written down:
+it waits for the code, then for the restart, then stops the service before
+`-u`. Do not run it before the merge has pulled, and never next to a
+Cloudpepper `-u` on the same database.
+
 A database paired through Mail Pro's own key keeps working through all of
 this: nothing is migrated, and its own heartbeat stays until pan_apps is
 connected and answers for Mail Pro (ARCHITECTURE.md §9.17).
