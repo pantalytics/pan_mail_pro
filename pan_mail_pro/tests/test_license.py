@@ -130,14 +130,22 @@ class TestLicense(TransactionCase):
         self.assertNotIn('device-secret', link.device_token_encrypted)
         self.assertEqual(self.calls[0]['json']['db_uuid'], self.db_uuid)
 
-    def test_the_settings_button_opens_the_page_with_the_code_in_it(self):
-        """In the same tab: a new one opened after the call answers is a popup
-        the browser blocks, and the approval page comes back here anyway."""
-        with patch(POST, side_effect=self.server()):
+    def test_the_settings_button_opens_pan_apps_connect(self):
+        """pan_apps is the one connection (decision 2026-12-10): Settings'
+        Connect is its pairing, in the same tab, and Mail Pro's own pairing
+        is not started."""
+        def apps_start(path, body, key=None, method='POST'):
+            self.assertEqual(path, '/api/v1/apps/link/start')
+            return 200, {'status': 'started', 'user_code': 'WXYZ-1234', 'device_token': 'd',
+                         'verify_url': 'https://apps.test/link',
+                         'verify_url_complete': 'https://apps.test/link?code=WXYZ-1234'}
+        with patch(POST, side_effect=AssertionError('Mail Pro paired itself')), \
+                patch('odoo.addons.pan_apps.models.platform.call', side_effect=apps_start):
             action = self.env['res.config.settings'].create({}).action_license_connect()
         self.assertEqual(action['type'], 'ir.actions.act_url')
         self.assertEqual(action['target'], 'self')
-        self.assertEqual(action['url'], 'https://mailpro.test/link?code=ABCD-EFGH')
+        self.assertEqual(action['url'], 'https://apps.test/link?code=WXYZ-1234')
+        self.assertEqual(self.env['pan.apps.link'].current().status, 'pending')
 
     def test_an_older_server_without_the_complete_link_still_works(self):
         def old_server(url, json=None, headers=None, timeout=None):
@@ -173,10 +181,10 @@ class TestLicense(TransactionCase):
         self.assertEqual(settings.x_license_state, 'not_connected')
         self.assertTrue(settings.x_license_pairing_expired)
         self.assertIn('expired', self.License.not_allowed_error())
-        with patch(POST, side_effect=self.server()):
-            action = settings.action_license_connect()
-        self.assertEqual(action['url'], 'https://mailpro.test/link?code=ABCD-EFGH')
-        self.assertFalse(link.pairing_expired())
+        Apps = type(self.env['pan.apps.link'])
+        with patch.object(Apps, 'action_connect', return_value={'pan_apps': 'connect'}):
+            self.assertEqual(settings.action_license_connect(), {'pan_apps': 'connect'},
+                             'a new pairing is pan_apps\' now')
 
     def test_a_code_still_valid_keeps_waiting(self):
         with patch(POST, side_effect=self.server()):

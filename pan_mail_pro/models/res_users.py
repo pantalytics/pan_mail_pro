@@ -165,6 +165,15 @@ class ResUsers(models.Model):
                                      'action': True, 'chevron': False})
                     groups.append({'rows': stop})
             rows = []
+            if not user.x_pan_mail_connected and user == self.env.user \
+                    and self.env['pan.mail.provider']._sign_in_outcome() == 'approval':
+                # The reader's own sign-in waits for an administrator (#519).
+                groups.append({'rows': [
+                    {'key': 'approval', 'label': _('Admin Approval Needed'), 'count': 1,
+                     'chevron': False},
+                    {'key': 'copy_approval', 'label': _('Copy Approval Link'),
+                     'action': True, 'chevron': False},
+                ]})
             if user.x_pan_mail_connected:
                 rows.append({'key': 'signed_in', 'label': _('Signed In As'),
                              'value': user.x_pan_mail_connected_as or ''})
@@ -534,6 +543,8 @@ class ResUsers(models.Model):
             return self.action_disconnect_mailbox()
         if key == 'sign_in':
             return self.action_connect_mailbox()
+        if key == 'copy_approval':
+            return self.env['pan.mail.provider']._copy_approval_link()
         return False
 
     def action_pan_mail_open_sync_level(self):

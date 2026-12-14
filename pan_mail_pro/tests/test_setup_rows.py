@@ -456,7 +456,7 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
                          'pan.mail.domain')
         self.assertEqual(Settings.action_open_row('mailboxes')['res_model'], 'pan.mail.mailbox')
         self.assertEqual(Settings.action_open_row('account')['res_model'], 'pan.mail.license',
-                         'connected: the account page, where Disconnect is')
+                         'connected: the account page, Mail Pro\'s plan and usage')
 
     def test_only_an_administrator_opens_a_row(self):
         with self.assertRaises(AccessError):
@@ -502,8 +502,9 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestAccountPagesAreRows(TransactionCase):
     """The Pantalytics account page and the IMAP account form: rows, no
-    buttons. Actions in the link colour, Disconnect red and alone at the
-    end behind a confirm, each row calling the method its button did."""
+    buttons. Actions in the link colour, each row calling the method its
+    button did; the IMAP form ends in Disconnect, red and alone behind a
+    confirm, the Pantalytics page in the Connection row, which is pan_apps'."""
 
     def test_the_pantalytics_account_page_is_rows(self):
         arch = self.env.ref('pan_mail_pro.view_pan_mail_license_form').arch
@@ -522,10 +523,12 @@ class TestAccountPagesAreRows(TransactionCase):
         dashboard = groups[-2]['rows'][0]
         self.assertEqual((dashboard['key'], dashboard['label'], dashboard['action']),
                          ('dashboard', 'Usage and Billing', True))
-        disconnect, = groups[-1]['rows']
-        self.assertEqual(disconnect['key'], 'disconnect')
-        self.assertTrue(disconnect['destructive'])
-        self.assertTrue(disconnect['confirm'])
+        # The connection is pan_apps': a row out to it, no Disconnect here.
+        connection, = groups[-1]['rows']
+        self.assertEqual((connection['key'], connection['label'], connection['value']),
+                         ('connection', 'Connection', 'Not Connected'))
+        self.assertNotIn('destructive', connection)
+        self.assertNotIn('chevron', connection, 'a row that opens: the chevron')
         link.status = 'canceled'
         link.invalidate_recordset(['rows'])
         reason = json.loads(link.rows)['groups'][0]['rows']
@@ -537,8 +540,12 @@ class TestAccountPagesAreRows(TransactionCase):
         with patch.object(License, 'action_check_approval', return_value=False) as check:
             link.action_open_row('check_again')
         check.assert_called_once()
-        self.assertEqual(link.action_open_row('disconnect')['res_model'], 'res.config.settings')
-        self.assertEqual(link.status, 'not_connected')
+        Apps = type(self.env['pan.apps.link'])
+        with patch.object(Apps, 'action_connect', return_value={'pan_apps': 'connect'}) as connect:
+            self.assertEqual(link.action_open_row('connection'), {'pan_apps': 'connect'})
+        connect.assert_called_once()
+        self.assertFalse(link.action_open_row('disconnect'), 'Mail Pro disconnects nothing')
+        self.assertEqual(link.status, 'canceled')
 
     def test_the_imap_account_form_tests_from_a_row(self):
         arch = self.env.ref('pan_mail_pro.view_pan_mail_account_form').arch

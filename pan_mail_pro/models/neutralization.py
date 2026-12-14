@@ -109,6 +109,23 @@ def entitlement_says_staging(env):
     return isinstance(payload, dict) and payload.get('staging') is True
 
 
+def pan_apps_says_staging(env):
+    """True when pan_apps, connected, holds a signed answer that says this
+    Odoo is staging (its `pan.apps.link.staging`, docs/plans/
+    pan-apps-as-base.md). The Mail Pro answer pan_apps carries says so as
+    well and lands in `entitlement_json`, but pan_apps' own answer arrives
+    first and stands without it. SQL and a table check first, for the
+    reasons `entitlement_says_staging` gives."""
+    env.cr.execute("SELECT to_regclass('pan_apps_link') IS NOT NULL")
+    if not env.cr.fetchone()[0]:
+        return False
+    env['pan.apps.link'].flush_model(['staging', 'status'])
+    env.cr.execute(
+        "SELECT staging FROM pan_apps_link WHERE status = 'active' ORDER BY id LIMIT 1")
+    row = env.cr.fetchone()
+    return bool(row and row[0])
+
+
 def database_is_copy(env):
     """True when Mail Pro behaves as on a copy: outgoing mail goes to Odoo's
     own mail server, nothing is read, no credential is decrypted.
@@ -117,5 +134,8 @@ def database_is_copy(env):
     platform's signed answer says it is staging. The last two matter where
     the first is missing: a copy the platform bills nothing, or an Odoo.sh
     branch that is not production, must not send as production does,
-    whatever its host left set."""
-    return database_sees_a_copy(env) or entitlement_says_staging(env)
+    whatever its host left set. pan_apps' own answer counts the same
+    (`pan_apps_says_staging`): one signed say-so from Pantalytics is enough.
+    """
+    return (database_sees_a_copy(env) or entitlement_says_staging(env)
+            or pan_apps_says_staging(env))

@@ -9,6 +9,7 @@ ends the run. On a copy the test mail goes to the test inbox and the run
 carries on.
 """
 import json
+import time
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -18,7 +19,8 @@ from odoo.tests import TransactionCase, tagged
 
 from .common import fake_request, groups_field, push_request
 
-from odoo.addons.pan_mail_pro.models.pan_mail_provider import SIGN_IN_OUTCOME_KEY
+from odoo.addons.pan_mail_pro.models.pan_mail_provider import (
+    MS_APP_SESSION_KEY, SIGN_IN_OUTCOME_KEY, SIGN_IN_UNANSWERED_AFTER)
 from odoo.addons.pan_mail_pro.models.pan_mail_setup import (
     FIRST_RUN_DONE_PARAM, REPLY_WAIT, TEST_INBOX_URL_PARAM)
 
@@ -269,6 +271,34 @@ class TestFirstRunProviderLevel(_FirstRun):
             action = provider.action_open_row('copy_approval')
         self.assertEqual(action['tag'], 'pan_mail_pro.copy_text')
         self.assertTrue(action['params']['text'].endswith('/mail_pro/connect?admin_consent=1'))
+
+    def _level_after_start(self, seconds_ago, admin_consent=False):
+        """The level's rows while this session has a sign-in through the
+        Pantalytics app out since `seconds_ago` with no answer (#519)."""
+        self.connect_pantalytics()
+        provider = self.env['pan.mail.provider'].create({'provider': 'outlook'})
+        session = {MS_APP_SESSION_KEY: {
+            'state': 'platform-state-1', 'code_verifier': 'v', 'redirect_uri': 'r',
+            'admin_consent': admin_consent, 'started': time.time() - seconds_ago}}
+        with push_request(fake_request(session, self.env)):
+            provider.invalidate_recordset()
+            return _rows(provider.level_rows)
+
+    def test_a_sign_in_that_never_came_back_needs_approval(self):
+        rows = self._level_after_start(SIGN_IN_UNANSWERED_AFTER + 60)
+        self.assertEqual(rows['approval']['label'], 'Admin Approval Needed')
+        self.assertEqual(rows['approval']['count'], 1)
+        self.assertIn('copy_approval', rows)
+        self.assertIn('sign_in', rows, 'trying again stays possible')
+
+    def test_a_sign_in_just_started_is_not_yet_a_problem(self):
+        rows = self._level_after_start(30)
+        self.assertNotIn('approval', rows)
+        self.assertNotIn('copy_approval', rows)
+
+    def test_an_unanswered_approval_round_is_not_a_sign_in(self):
+        rows = self._level_after_start(SIGN_IN_UNANSWERED_AFTER + 60, admin_consent=True)
+        self.assertNotIn('approval', rows)
 
     def test_another_account_is_red_until_taken_or_signed_in_again(self):
         self.connect_pantalytics()
