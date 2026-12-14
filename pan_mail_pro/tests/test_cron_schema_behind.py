@@ -81,6 +81,40 @@ class TestCronSchemaBehind(TransactionCase):
         self.assertIn('run -u pan_mail_pro', logs.output[0])
 
 
+    def test_housekeeping_waits_for_the_upgrade(self):
+        """#477: Juffermans staging, 27-11, code pulled before `-u`: Odoo's
+        autovacuum ran `_gc_runs` on a table the upgrade had not made yet.
+        Every gc of this module asks the schema first and does nothing."""
+        self.env.flush_all()
+        self.env.cr.execute('ALTER TABLE pan_mail_sync_run RENAME TO pan_mail_sync_run_before_u')
+        self.env.invalidate_all()
+        housekeeping = (
+            self.env['pan.mail.sync.run']._gc_runs,
+            self.env['pan.mail.error']._gc_errors,
+            self.env['pan.mail.error']._gc_settle_issues,
+            self.env['pan.mail.routing.log']._gc_routing_logs,
+        )
+        with self.assertLogs('odoo.addons.pan_mail_pro', 'WARNING') as logs:
+            for gc in housekeeping:
+                gc()
+        self.assertEqual(len(logs.output), len(housekeeping), logs.output)
+        for line in logs.output:
+            self.assertIn('run -u pan_mail_pro', line)
+            self.assertIn('pan_mail_sync_run.', line)
+
+    def test_every_autovacuum_of_the_module_is_in_that_test(self):
+        """A new `@api.autovacuum` needs the same guard, and a line above."""
+        found = set()
+        for model in self.env.registry.values():
+            for name in dir(model):
+                method = getattr(model, name, None)
+                if getattr(method, '_autovacuum', False) and \
+                        'pan_mail_pro' in getattr(method, '__module__', ''):
+                    found.add(f'{model._name}.{name}')
+        self.assertEqual(found, {
+            'pan.mail.sync.run._gc_runs', 'pan.mail.error._gc_errors',
+            'pan.mail.error._gc_settle_issues'})
+
     def test_outgoing_mail_stays_queued(self):
         """#247: the chatter's Send and the mail queue read the mailbox. Behind
         the code, the mail waits in the queue instead of a 500 at the sender,

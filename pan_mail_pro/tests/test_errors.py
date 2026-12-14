@@ -22,6 +22,8 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from psycopg2 import errors
+
 from odoo import fields
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
@@ -122,22 +124,75 @@ class TestErrorLedger(TransactionCase):
         self.assertTrue(row)
         self.assertEqual(row.message, 'The provider said no')
 
-    def test_a_request_that_failed_inside_the_module_is_recorded(self):
+    def _request(self, path='/web/dataset/call_kw/pan.mail.conversation.conversations',
+                 model='pan.mail.conversation'):
         request = MagicMock()
         request.env = self.env
-        with patch.object(ir_http_module, 'request', request):
-            self.env['ir.http']._pan_mail_record_failure(self._caught())
-        self.assertTrue(self.Error.search([('code', '=', 'inbox.rpc_failed')]))
+        request.httprequest.path = path
+        request.params = {'model': model, 'method': 'conversations'} if model else {}
+        return request
+
+    def _record_failure(self, exception, request=None):
+        """The door, with the schema check's own cursor a savepoint here."""
+        with registry_test_mode(self), \
+                patch.object(ir_http_module, 'request', request or self._request()):
+            self.env['ir.http']._pan_mail_record_failure(exception)
+
+    def _rpc_rows(self):
+        return self.Error.search([('code', '=', 'inbox.rpc_failed')])
+
+    def test_a_request_that_failed_inside_the_module_is_recorded(self):
+        self._record_failure(self._caught())
+        self.assertTrue(self._rpc_rows())
+
+    def test_the_composer_the_inbox_sends_with_is_recorded(self):
+        self._record_failure(self._caught(), self._request(
+            '/web/dataset/call_button/mail.compose.message.action_send_mail',
+            'mail.compose.message'))
+        self.assertTrue(self._rpc_rows())
+
+    def test_a_website_page_is_not_the_inbox(self):
+        """15-12-2026: 23 rows of `Dot segments are not allowed`, a scanner's
+        `..` failing inside Odoo's website error page. The only frame of ours
+        was the error handler itself."""
+        self._record_failure(self._caught(), self._request('/web/../etc/passwd', None))
+        self.assertFalse(self._rpc_rows())
+
+    def test_another_models_rpc_is_not_the_inbox(self):
+        self._record_failure(self._caught(), self._request(
+            '/web/dataset/call_kw/res.partner.web_read', 'res.partner'))
+        self.assertFalse(self._rpc_rows())
+
+    def test_the_error_handler_is_not_a_frame_of_the_module(self):
+        self.assertFalse(ir_http_module._ours(ir_http_module.__file__))
+        self.assertTrue(ir_http_module._ours(__file__))
+
+    def test_a_database_behind_the_code_records_the_upgrade_once(self):
+        """Pulled, `-u` not run: every Inbox call fails on the missing column.
+        That is one `schema.behind` a day, not an `inbox.rpc_failed` per call."""
+        self.env.flush_all()
+        self.env.cr.execute(
+            'ALTER TABLE pan_mail_mailbox RENAME COLUMN sync_enabled TO sync_enabled_before_u')
+        self.env.invalidate_all()
+        with self.assertLogs('odoo.addons.pan_mail_pro.models.ir_http', 'WARNING'):
+            for _call in range(3):
+                self._record_failure(errors.UndefinedColumn(
+                    'column pan_mail_mailbox.sync_enabled does not exist'))
+                self._record_failure(self._caught())
+        self.assertFalse(self._rpc_rows())
+        self.assertEqual(len(self.Error.search([('code', '=', 'schema.behind')])), 1)
+
+    def test_a_missing_column_error_is_not_an_rpc_failure(self):
+        """Raised by a column the check does not know about: still the schema."""
+        self._record_failure(errors.UndefinedColumn('column x does not exist'))
+        self.assertFalse(self._rpc_rows())
 
     def test_an_expected_refusal_is_not_an_error(self):
-        request = MagicMock()
-        request.env = self.env
         try:
             raise UserError('Connect to Pantalytics first')
         except UserError as refusal:
-            with patch.object(ir_http_module, 'request', request):
-                self.env['ir.http']._pan_mail_record_failure(refusal)
-        self.assertFalse(self.Error.search([('code', '=', 'inbox.rpc_failed')]))
+            self._record_failure(refusal)
+        self.assertFalse(self._rpc_rows())
 
     def test_old_rows_are_vacuumed(self):
         self.Error._record('license.heartbeat_failed', detail='old')
