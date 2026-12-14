@@ -21,15 +21,15 @@ user. Grant the rights to that one.
 
 ### "… cannot read …", "There is no mailbox at …", "… is a user account"
 
-Since 19.0.28 Mail Pro asks the provider what a configured address is and
-whether the sign-in that serves it may read it, once an hour and at every
-sign-in. What it found is the sentence on the mailbox form and on steps 4
-and 5 of Settings → Mail Pro; the table behind it is **Settings → Technical → Email →
-Mail Pro → Mailbox access**, one line per sign-in and mailbox.
+Mail Pro asks the provider what a configured address is and whether the
+sign-in that serves it may read it, once an hour and at every sign-in. What
+it found is on the mailbox's **Access** row; the table behind it is
+**Settings > Technical > Email > Mail Pro > Mailbox Access**, one line per
+sign-in and mailbox.
 
 | The sentence says | What it means | What to do |
 |---|---|---|
-| *X cannot read Y* | the sign-in X has no Full Access on mailbox Y | grant Full Access on Y to X in the Exchange admin center. The hourly check, or Try again on the mailbox, asks again |
+| *X cannot read Y* | the sign-in X has no Full Access on mailbox Y | grant Full Access on Y to X in the Exchange admin center. The hourly check, or **Check Now** on the mailbox's Access level, asks again |
 | *There is no mailbox at Y* | Y is a group, a distribution list, a typo, or deleted | use a mailbox's own address, or create the mailbox |
 | *Y is a user account. Connect it as its own sign-in, or grant X Full Access and Send As on it* | Y is a person's mailbox, owned in Odoo by somebody signed in as X | the simple way: have somebody sign in to Odoo as Y and make them the owner. The other: both rights on Y for X |
 | *Y is an alias on another mailbox* | Y is an extra address on some mailbox, not one of its own | configure that mailbox's primary address |
@@ -45,12 +45,12 @@ nobody has sent from yet is fine and turns green with its first email.
 **Cause:** The user has not connected their account yet.
 
 **Solution:**
-1. Go to **My Preferences → Mail Pro** tab
-2. Click **Connect mailbox** and complete the sign-in
+1. Go to **My Preferences > Mail Pro**
+2. Click **Connect Mailbox** and complete the sign-in
 
 On IMAP/SMTP there is nothing for the user to press: an administrator enters
 the server, login and password on the account. The banner is not shown at all
-on an IMAP/SMTP database.
+on an IMAP/SMTP Odoo instance.
 
 ### "Connect this Odoo instance to Pantalytics"
 
@@ -58,7 +58,7 @@ on an IMAP/SMTP database.
 connection lapsed. Incoming sync and new mailbox connections need one; sending
 does not.
 
-**Solution:** An administrator connects it under **Settings → Mail Pro**, see
+**Solution:** An administrator connects it under **Settings > Mail Pro**, see
 [Connect to Pantalytics](getting-started/connect-pantalytics.md). The message
 names the state it is in (waiting for approval, key refused, replaced) and
 what to press. Existing accounts can still reconnect meanwhile.
@@ -72,7 +72,7 @@ what to press. Existing accounts can still reconnect meanwhile.
 - IMAP/SMTP: open the account, re-enter the password, press **Test Connection**
 
 If the mail failed rather than waited, it carries its own reason. Open it under
-**Settings → Technical → Email → Emails** and read **Failure Reason**.
+**Settings > Technical > Email > Emails** and read **Failure Reason**.
 
 ### Gmail: "Request had insufficient authentication scopes"
 
@@ -95,12 +95,22 @@ this only affects the copy in your own mail client.
 ### Emails not syncing
 
 **Checklist:**
-1. If the missing mail is not a reply, the mailbox's **Sync level** includes new email (the third or fourth option)
-2. Mailbox **Owner** is set
-3. On Microsoft 365: the owner has connected; on Gmail and IMAP/SMTP: the address has its own account with **Test Connection** green
-4. **Notification mailbox** exists (required for incoming sync)
-5. **Internal domains** are configured — nothing syncs until that list has an entry
-6. The sender is not on the **block list**, and the mail is not between your own domains
+1. The mailbox's **Sync** switch is on
+2. If the missing mail is not a reply, the mailbox's **Sync Level** includes new email (the third or fourth option)
+3. On Microsoft 365: the **Owner** has connected; on Gmail and IMAP/SMTP: the address has its own account with **Test Connection** green
+4. **Internal Domains** are set: nothing syncs until that list has an entry
+5. The Odoo instance is connected to Pantalytics, and has not used its free mails without a card on the workspace
+6. The sender is not blocked (**Block Email Sync** on the contact), and the mail is not between your own domains
+
+### A mailbox keeps failing
+
+When a run fails, for example because Microsoft or Google is down for a
+while, the sync stays on and tries again: after 1 minute, then 2, 4, 8, and
+from then on at most once an hour. After 5 failures in a row the mailbox
+shows **Error**, and its owner and the mailbox managers get a message with
+what the provider said. When a run gets through, they hear that too, and the
+mail it missed comes in. **Run Now** on the mailbox's Sync level tries at
+once.
 
 ### "This mailbox is not being read"
 
@@ -109,13 +119,10 @@ credentials are fine and nothing failed; the sync is simply not happening. The
 usual reason is that Odoo has deactivated the scheduled action, which it does
 when a job keeps running out of time.
 
-**Solution:** Press **Try again** on the mailbox. If that works, the mailbox
-itself is healthy and the schedule is the problem: re-enable **Mail Pro: Fetch
-Incoming Email** under Settings → Technical → Scheduled Actions.
-
-The mailbox form shows **Last checked** under the address, which is the run
-rather than the newest mail read. A mailbox nobody writes to has an old
-**Newest Mail Read** and a fresh **Last checked**, and that is healthy.
+**Solution:** Click **Run Now** on the mailbox's Sync level. If that works, the
+mailbox itself is healthy and the schedule is the problem: turn **Mail Pro:
+Fetch Incoming Mail** back on under **Settings > Technical > Scheduled
+Actions**.
 
 ### "0 mailbox(es)" in logs
 
@@ -133,16 +140,16 @@ thread onto.
 Mail Pro tries four rules, strongest first, and stops at the first confident
 answer:
 
-1. **Odoo's own headers** — mail we sent carries the record it came from
-2. **The `References` chain** — the standard email threading headers
-3. **The provider's thread id** — `conversationId` on Microsoft, `threadId` on
+1. **Odoo's own headers**: mail we sent carries the record it came from
+2. **The `References` chain**: the standard email threading headers
+3. **The provider's thread id**: `conversationId` on Microsoft, `threadId` on
    Gmail, the root of the References chain on IMAP; all scoped to one mailbox
-4. **Subject and participants** — only ever a suggestion, never acted on alone
+4. **Subject and participants**: only ever a suggestion, never acted on alone
 
-**Solution:** Open the mail's row under **Settings → Technical → Email → Mail
-Pro → Mail Log**. It records which rule placed it and every candidate it
-rejected. To thread onto older conversations, set a **Import from** date on the
-mailbox that predates them.
+**Solution:** Open the mail's row under **Settings > Technical > Email > Mail
+Pro > Mail Log**. It records which rule placed it and every candidate it
+rejected. To thread onto older conversations, set an **Import From** date on
+the mailbox that predates them.
 
 ### Duplicate emails created
 
@@ -152,39 +159,34 @@ mailbox that predates them.
 
 ## Authentication Issues
 
-### OAuth callback error
+### Sign-in fails
 
-**Possible causes:**
-1. Redirect URI mismatch in the app registration or OAuth client
-2. Client secret expired
-3. Permissions or scopes not granted
-
-**Solution:**
-1. Verify the redirect URI matches character for character. Microsoft 365 uses
-   `https://your-domain.com/microsoft_oauth/callback`, Google
-   `https://your-domain.com/google_oauth/callback`. The provider form in Odoo
-   shows the exact URL to paste
-2. Check the client secret's expiry in the Azure Portal or Google Cloud Console
-3. Microsoft 365: grant admin consent for the API permissions. Google: check
-   the Gmail API is enabled and the client's Audience is Internal
+- **Microsoft 365 shows an approval screen, or Odoo shows Admin Approval
+  Needed:** your organization lets only an administrator approve apps. See
+  [Microsoft 365 Setup](getting-started/azure-setup.md#when-microsoft-asks-for-an-administrator).
+- **Google says the redirect URI does not match:** copy the **Redirect URI**
+  from the Google Workspace page in Odoo into the OAuth client in Google
+  Cloud, character for character.
+- **Google sign-in works but every mail fails:** the Gmail API is not enabled
+  in the Google Cloud project, or the client secret expired.
 
 ### Token refresh failing
 
 **Cause:** The refresh token expired (Microsoft: 90 days of inactivity) or the
 user revoked access.
 
-**Solution:** The user reconnects their account under **My Preferences → Mail Pro**.
+**Solution:** The user reconnects their account under **My Preferences > Mail Pro**.
 
 Google only issues a refresh token on the first consent. If an account stops
-working an hour after connecting, it was authorized without one — disconnect and
+working an hour after connecting, it was authorized without one: disconnect and
 connect again so the consent screen is shown afresh.
 
 ## Getting Help
 
 If issues persist:
 
-1. Check Odoo logs for `[Outgoing Mail]` and `[Incoming Mail]` entries, and
+1. Open **Settings > Technical > Email > Mail Pro > Issues**: every failure
+   Mail Pro caught, with its reason
+2. Check Odoo logs for `[Outgoing Mail]` and `[Incoming Mail]` entries, and
    `[Graph API]`, `[Gmail API]`, `[IMAP]` or `[SMTP]` for the provider's own errors
-2. Verify the app registration: Azure permissions and admin consent, Google
-   scopes and the enabled Gmail API, or the IMAP/SMTP servers and password
 3. Contact support at support@pantalytics.com
