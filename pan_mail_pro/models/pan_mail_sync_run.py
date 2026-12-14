@@ -290,6 +290,11 @@ class PanMailSyncRun(models.Model):
     @api.autovacuum
     def _gc_runs(self):
         """A day for a run that read nothing, thirty for every other one."""
+        # Here, not at the top: `ir_http` imports `res_users`, which imports
+        # this file.
+        from .ir_http import warn_if_schema_behind  # noqa: PLC0415
+        if warn_if_schema_behind(self.env, _logger, 'Housekeeping'):
+            return
         now = fields.Datetime.now()
         empty = fields.Datetime.subtract(now, days=EMPTY_RUN_RETENTION_DAYS)
         old = fields.Datetime.subtract(now, days=RUN_RETENTION_DAYS)

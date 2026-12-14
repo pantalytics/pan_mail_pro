@@ -60,6 +60,7 @@ from odoo import SUPERUSER_ID, _, api, fields, models
 
 from .mail_provider_client import PROVIDER_SELECTION
 from .pan_mail_sync_run import RUN_CTX, failure_kind, short_stamp
+from .ir_http import warn_if_schema_behind
 
 _logger = logging.getLogger(__name__)
 
@@ -320,6 +321,8 @@ class PanMailError(models.Model):
 
     @api.autovacuum
     def _gc_errors(self):
+        if warn_if_schema_behind(self.env, _logger, 'Housekeeping'):
+            return
         cutoff = fields.Datetime.subtract(fields.Datetime.now(), days=RETENTION_DAYS)
         stale = self.sudo().search([('create_date', '<', cutoff)])
         if stale:
@@ -330,6 +333,8 @@ class PanMailError(models.Model):
     @api.autovacuum
     def _gc_settle_issues(self):
         """An issue nothing resolved in a week is history, not a task."""
+        if warn_if_schema_behind(self.env, _logger, 'Housekeeping'):
+            return
         cutoff = fields.Datetime.subtract(fields.Datetime.now(), days=OPEN_DAYS)
         settled = self.sudo().search([('state', '=', 'open'), ('create_date', '<', cutoff)])
         if settled:
