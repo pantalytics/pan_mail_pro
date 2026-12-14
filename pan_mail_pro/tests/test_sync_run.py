@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """The mailbox page and its Sync page (the Mail Pro canvas, 04 to 09).
 
-A run per pass, its counts, the stop after SYNC_FAILURE_LIMIT failed runs and
-the way back, the one status word, and the Sync page as a second form of the
+A run per pass, its counts, the backoff after a failed run and the one
+message at SYNC_FAILURE_LIMIT, the way back, the one status word, and the Sync page as a second form of the
 same record.
 """
 import json
@@ -15,7 +15,8 @@ from odoo import fields
 from odoo.tests import TransactionCase, tagged
 from odoo.tools import mute_logger
 
-from odoo.addons.pan_mail_pro.models.pan_mail_mailbox import SYNC_FAILURE_LIMIT
+from odoo.addons.pan_mail_pro.models.pan_mail_mailbox import (
+    SYNC_FAILURE_LIMIT, SYNC_RETRY_MAX_MINUTES, sync_retry_delay)
 from odoo.addons.pan_mail_pro.models.pan_mail_sync_run import RUN_CTX
 
 
@@ -33,8 +34,12 @@ class TestSyncRun(TransactionCase):
             'state': 'active',
         })
 
-    def _cron(self, process):
+    def _cron(self, process, waited=True):
+        """One cron pass. `waited`: the backoff a failed run set has run
+        out, as it would have by the cron's next turn at it."""
         Mailbox = type(self.mailbox)
+        if waited and self.mailbox.sync_retry_at:
+            self.mailbox.sync_retry_at = fields.Datetime.now() - timedelta(seconds=1)
         with patch.object(type(self.processor), '_process_mailbox', process), \
              patch.object(Mailbox, '_has_working_credentials',
                           return_value=True, autospec=True), \
@@ -80,34 +85,67 @@ class TestSyncRun(TransactionCase):
         self.assertEqual(run.state, 'failed')
         self.assertIn('503', run.message)
 
-    def test_the_limit_stops_the_sync_and_says_so_once(self):
+    def _said(self, words):
+        return self.mailbox.message_ids.filtered(lambda m: words in (m.body or ''))
+
+    def test_the_limit_says_so_once_and_the_sync_stays_on(self):
+        """14 Dec 2026: an hour of 503s from Microsoft switched four
+        mailboxes off until somebody pressed a button. A failing sync now
+        stays on, keeps trying, and says so twice: once when it is failing,
+        once when it works again."""
         def process(self_, mailbox):
             raise ValueError('503 Service Unavailable')
 
         with mute_logger('odoo.addons.pan_mail_pro.models.pan_mail_fetcher'):
-            for _ in range(SYNC_FAILURE_LIMIT):
+            for _ in range(SYNC_FAILURE_LIMIT + 2):
                 self._cron(process)
-        self.assertFalse(self.mailbox.sync_enabled)
-        self.assertEqual(self.mailbox.sync_status, 'stopped')
-        stops = self.mailbox.message_ids.filtered(lambda m: 'Sync stopped' in (m.body or ''))
-        self.assertEqual(len(stops), 1)
+        self.assertTrue(self.mailbox.sync_enabled)
+        self.assertEqual(self.mailbox.sync_status, 'failing')
+        self.assertEqual(self.mailbox.state, 'error')
+        self.assertEqual(len(self._said('Sync is failing')), 1)
+        self.assertEqual(len(self._runs()), SYNC_FAILURE_LIMIT + 2,
+                         'every pass after the limit is still a try')
 
-        # Stopped is not read any more.
+        self._cron(lambda self_, mailbox: None)
+        self.assertEqual(self.mailbox.sync_status, 'syncing')
+        self.assertEqual(self.mailbox.state, 'active')
+        self.assertFalse(self.mailbox.sync_retry_at)
+        self.assertEqual(len(self._said('Sync works again')), 1)
+
+    def test_a_failed_run_waits_longer_each_time_up_to_an_hour(self):
+        self.assertEqual([sync_retry_delay(n) for n in range(1, 10)],
+                         [1, 2, 4, 8, 16, 32, 60, 60, 60])
+        self.assertEqual(sync_retry_delay(50), SYNC_RETRY_MAX_MINUTES)
+
+        def process(self_, mailbox):
+            raise ValueError('503 Service Unavailable')
+
         with mute_logger('odoo.addons.pan_mail_pro.models.pan_mail_fetcher'):
             self._cron(process)
-        self.assertEqual(len(self._runs()), SYNC_FAILURE_LIMIT)
+            self._cron(process)
+        wait = self.mailbox.sync_retry_at - fields.Datetime.now()
+        self.assertGreater(wait, timedelta(minutes=1))
+        self.assertLessEqual(wait, timedelta(minutes=2))
+        # Inside the wait the cron leaves it alone.
+        with mute_logger('odoo.addons.pan_mail_pro.models.pan_mail_fetcher'):
+            self._cron(process, waited=False)
+        self.assertEqual(len(self._runs()), 2)
 
-        # A run that goes through (Run Now) resumes it.
-        self.mailbox._record_sync_success()
-        self.assertTrue(self.mailbox.sync_enabled)
-        self.assertEqual(self.mailbox.sync_status, 'syncing')
+    def test_a_good_run_after_a_bad_one_says_nothing(self):
+        with mute_logger('odoo.addons.pan_mail_pro.models.pan_mail_fetcher'):
+            self._cron(lambda self_, mailbox: (_ for _ in ()).throw(ValueError('503')))
+        self._cron(lambda self_, mailbox: None)
+        self.assertFalse(self._said('Sync works again'))
+        self.assertFalse(self.mailbox.sync_retry_at)
 
     def test_turning_it_on_starts_the_count_afresh(self):
         self.mailbox.write({'sync_enabled': False,
                             'sync_failure_count': SYNC_FAILURE_LIMIT})
         self.assertEqual(self.mailbox.sync_status, 'stopped')
+        self.mailbox.sync_retry_at = fields.Datetime.now() + timedelta(hours=1)
         self.mailbox.sync_enabled = True
         self.assertEqual(self.mailbox.sync_failure_count, 0)
+        self.assertFalse(self.mailbox.sync_retry_at)
 
     def test_off_is_a_persons_and_says_off(self):
         self.mailbox.sync_enabled = False

@@ -43,7 +43,7 @@ class _Pairing(test_pan_apps_carried._Platform):
         super().__init__(uuid)
         self.poll = (200, {'status': 'linked', 'key': test_pan_apps_carried.KEY})
 
-    def __call__(self, path, body, key=None, method='POST'):
+    def __call__(self, path, body, key=None, method='POST', **kwargs):
         if path == START:
             self.calls.append((path, body))
             return 200, {'status': 'started', 'user_code': 'ABCD-EFGH',

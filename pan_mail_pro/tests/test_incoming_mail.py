@@ -722,6 +722,9 @@ class TestTransientSyncFailures(TransactionCase):
     def _run(self, failing=True):
         Mailbox = type(self.mailbox)
         IncomingProcessor = type(self.processor)
+        # The backoff a failed run set has run out, as it would have by the
+        # cron's next turn at this mailbox.
+        self.mailbox.sync_retry_at = False
 
         def fake_process_mailbox(self_, mailbox):
             if failing:
@@ -746,13 +749,14 @@ class TestTransientSyncFailures(TransactionCase):
         self.assertEqual(self.mailbox.sync_failure_count, 1)
         self.assertIn('503', self.mailbox.error_message)
 
-    def test_it_gives_up_once_the_failures_stop_looking_temporary(self):
+    def test_it_calls_it_broken_once_the_failures_stop_looking_temporary(self):
         with mute_logger('odoo.addons.pan_mail_pro.models.pan_mail_fetcher'):
             for _ in range(SYNC_FAILURE_LIMIT):
                 self._run()
 
         self.assertEqual(self.mailbox.state, 'error')
         self.assertEqual(self.mailbox.sync_failure_count, SYNC_FAILURE_LIMIT)
+        self.assertTrue(self.mailbox.sync_enabled, 'broken is not off: it keeps trying')
 
     def test_a_mailbox_in_error_is_still_read(self):
         """The half that made it permanent. A mailbox that can still be read

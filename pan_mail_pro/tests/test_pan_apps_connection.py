@@ -56,7 +56,7 @@ class TestPanAppsConnection(TransactionCase):
             self.own_calls.append((url, headers or {}))
             return own or _response(200, STARTED)
 
-        def apps_call(path, body, key=None, method='POST'):
+        def apps_call(path, body, key=None, method='POST', **kwargs):
             self.apps_calls.append((path, key, body))
             return apps or (200, STARTED)
         return patch(MAIL_PRO_POST, side_effect=own_post), patch(APPS_CALL, side_effect=apps_call)
