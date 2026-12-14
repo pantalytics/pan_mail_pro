@@ -2431,8 +2431,8 @@ class PanMailMailbox(models.Model):
         if leaving and not self.search_count(others, limit=1):
             return
         raise UserError(_(
-            '%s sends Odoo\'s notifications. Pick the mailbox that takes over under '
-            'Settings, Mail Pro, Email Provider, Notification Mailbox first.',
+            '%s sends Odoo\'s notifications. Open the mailbox that takes over, and '
+            'switch on Notification Mailbox under Advanced first.',
             ', '.join(self.filtered('is_notification_mailbox').mapped('email'))))
 
     def _check_notification_kept(self, vals):
