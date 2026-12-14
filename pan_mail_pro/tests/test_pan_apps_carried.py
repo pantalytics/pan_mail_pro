@@ -48,7 +48,7 @@ class _Platform:
         signature = self.private.sign(platform.canonical_json(payload))
         return {'entitlement': payload, 'signature': base64.b64encode(signature).decode()}
 
-    def __call__(self, path, body, key=None, method='POST'):
+    def __call__(self, path, body, key=None, method='POST', **kwargs):
         self.calls.append((path, body))
         if path == platform.HEARTBEAT_PATH:
             answer = self.signed({

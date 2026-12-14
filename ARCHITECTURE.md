@@ -2300,10 +2300,17 @@ Every pass writes a `pan.mail.sync.run` outside the savepoint it runs in, so
 a pass that raised still leaves its row, failed. The counts are written
 through the run on the context (`RUN_CTX`); linked is the routing log rows
 the pass wrote, left out is what was read and neither linked nor failed.
-`SYNC_FAILURE_LIMIT` failed runs in a row turn the switch off (Stopped) and
-post once in the chatter to the owner and every Mailbox Manager, which mails
-them through the notification mailbox; Run Now that goes through, or the
-switch turned on again, resumes it.
+A failed run sets `sync_retry_at`, and the cron leaves the mailbox alone
+until then: 1, 2, 4, 8 ... minutes after each failure in a row, at most
+`SYNC_RETRY_MAX_MINUTES` (an hour). Run Now does not wait. The switch stays
+on: the first run that works clears the wait and catches up from the cursor.
+At `SYNC_FAILURE_LIMIT` failed runs in a row the state goes to Error and the
+chatter says so once to the owner and every Mailbox Manager, which mails them
+through the notification mailbox; the run that works again says so too.
+From 19.0.41 to 19.0.57 that limit turned the switch off instead (Stopped),
+until a person turned it on: on 14 Dec 2026 an hour of 503s from Microsoft
+left four mailboxes at two customers off. 19.0.58.0.0's migration turns those
+back on; Stopped stays a status only a database from then can show.
 
 A mailbox has a life (19.0.44.2.0), which the Sync row's value names.
 **Catching Up** while more mail waits than

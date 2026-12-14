@@ -28,11 +28,26 @@ from .pan_mail_sync_run import short_stamp, error_text, failure_kind, failure_te
 
 _logger = logging.getLogger(__name__)
 
-# How many consecutive failed sync runs before the mailbox is called broken.
-# Below it the mailbox stays in the set the cron reads, so a 503, a timeout or
-# a rate limit costs one run instead of every run after it. The cron runs every
-# minute, so five is minutes of trouble, not months of silence.
+# How many consecutive failed sync runs before the mailbox is called broken:
+# its state goes to Error and its owner and the mailbox managers hear about it
+# once. Below it a 503, a timeout or a rate limit costs one run and nobody's
+# attention. The sync is never switched off for it (see SYNC_RETRY_MAX_MINUTES).
 SYNC_FAILURE_LIMIT = 5
+
+# The longest a failing mailbox waits between two tries. After a failed run
+# the next one waits 1, 2, 4, 8 ... minutes, doubling up to this. It replaced
+# the stop after SYNC_FAILURE_LIMIT runs (19.0.41.0.0 to 19.0.57): Microsoft
+# answered 503 for an hour on 14 Dec 2026 and four mailboxes at two customers
+# sat switched off until somebody pressed a button. Backing off keeps a long
+# outage to a try an hour, and the mailbox catches up by itself once the
+# provider answers, from the cursor where it stopped.
+SYNC_RETRY_MAX_MINUTES = 60
+
+
+def sync_retry_delay(failures):
+    """Minutes to wait after `failures` failed runs in a row: 1, 2, 4, ...
+    capped at SYNC_RETRY_MAX_MINUTES."""
+    return min(2 ** max(failures - 1, 0), SYNC_RETRY_MAX_MINUTES)
 
 # How long a read-state refresh stays good. The Inbox asks for one every time a
 # mailbox is opened, and a reader clicking between folders is not four
@@ -613,9 +628,10 @@ class PanMailMailbox(models.Model):
         ('active', 'Active'),
         ('error', 'Error'),
     ], string='Sync Status', default='draft', readonly=True)
-    # The switch on the Sync page. Off is a person's; a sync that failed
-    # SYNC_FAILURE_LIMIT runs in a row turns it off itself (Stopped), and
-    # Run Now or turning it on again resumes it.
+    # The switch on the Sync page. Off is a person's, and only a person's: a
+    # failing sync backs off (`sync_retry_at`) and stays on. Stopped is what
+    # a database from 19.0.41 to 19.0.57 may still hold, a switch the module
+    # itself turned off; the 19.0.58.0.0 migration turns those back on.
     sync_enabled = fields.Boolean(string='Sync', default=True, tracking=True)
     # The first run's test mail (the Mail Pro canvas, V12 to V17): the outside
     # address it goes to, and the message it is on the contact of that
@@ -641,6 +657,15 @@ class PanMailMailbox(models.Model):
         help='Reset by the first run that succeeds. Once it reaches the '
              'escalation limit the mailbox goes to Error and a person has to '
              'look at it.',
+    )
+    sync_retry_at = fields.Datetime(
+        string='Next Try',
+        readonly=True,
+        copy=False,
+        help='After a failed run the cron waits until this time before it '
+             'reads the mailbox again, longer after every failure, at most an '
+             'hour. Cleared by the first run that succeeds. Run Now does not '
+             'wait.',
     )
 
     read_state_synced = fields.Datetime(
@@ -975,25 +1000,37 @@ class PanMailMailbox(models.Model):
         happened. The state only follows once the failures stop looking
         temporary -- and `error` now means "we tried SYNC_FAILURE_LIMIT times,
         somebody has to look", which is the thing worth a person's attention.
+
+        The sync stays on. The next try waits `sync_retry_delay` minutes,
+        doubling up to SYNC_RETRY_MAX_MINUTES, so an outage of a day is a
+        try an hour and the first one that works resumes on its own.
         """
         self.ensure_one()
         count = (self.sync_failure_count or 0) + 1
-        vals = {'sync_failure_count': count, 'error_message': reason}
-        stops = count >= SYNC_FAILURE_LIMIT and self.sync_enabled
+        vals = {
+            'sync_failure_count': count,
+            'error_message': reason,
+            'sync_retry_at': fields.Datetime.now()
+            + datetime.timedelta(minutes=sync_retry_delay(count)),
+        }
         if count >= SYNC_FAILURE_LIMIT:
             vals['state'] = 'error'
-            # Stopped: the cron leaves it alone until a person turns it on
-            # again or presses Run Now, and the chatter says so once.
-            vals['sync_enabled'] = False
         self.write(vals)
-        if stops:
-            self.sudo().message_post(
-                body=_('Sync stopped after %(count)s failed runs in a row: %(reason)s',
-                       count=count, reason=reason),
-                partner_ids=(self.owner_user_id.partner_id
-                             | self._mailbox_managers().partner_id).ids,
-                subtype_xmlid='mail.mt_comment',
-            )
+        if count == SYNC_FAILURE_LIMIT:
+            self._tell_owner_and_managers(_(
+                'Mail Pro could not read this mailbox %(count)s times in a row. '
+                'It keeps trying, at most once an hour, and picks up the mail it '
+                'missed as soon as it gets through. The provider said: %(reason)s',
+                count=count, reason=reason))
+
+    def _tell_owner_and_managers(self, body):
+        """One chatter post to the mailbox's owner and its managers."""
+        self.sudo().message_post(
+            body=body,
+            partner_ids=(self.owner_user_id.partner_id
+                         | self._mailbox_managers().partner_id).ids,
+            subtype_xmlid='mail.mt_comment',
+        )
 
     def _mailbox_managers(self):
         """The people who can fix a stopped mailbox: every internal user in
@@ -1013,6 +1050,7 @@ class PanMailMailbox(models.Model):
         """
         self.ensure_one()
         vals = {}
+        recovered = self.sync_failure_count >= SYNC_FAILURE_LIMIT
         if self.sync_status == 'stopped':
             # A run that went through (Run Now) resumes a stopped sync.
             vals['sync_enabled'] = True
@@ -1022,6 +1060,8 @@ class PanMailMailbox(models.Model):
             vals['error_message'] = False
         if self.sync_failure_count:
             vals['sync_failure_count'] = 0
+        if self.sync_retry_at:
+            vals['sync_retry_at'] = False
         # The heartbeat moves with any other change, and on its own only once
         # it is IDLE_WRITE_EVERY_MINUTES old (#471): an idle mailbox is
         # written once in five minutes rather than every minute.
@@ -1029,6 +1069,9 @@ class PanMailMailbox(models.Model):
             self._write_sync_state({'last_check_date': fields.Datetime.now()})
         if vals:
             self.write(vals)
+        if recovered:
+            # The people told it was failing hear that it is not.
+            self._tell_owner_and_managers(_('Mail Pro can read this mailbox again and is picking up the mail it missed.'))
 
     # -------------------------------------------------------------------------
     # The mailbox page and its levels (the Mail Pro canvas, 04 to 09)
@@ -2481,9 +2524,8 @@ class PanMailMailbox(models.Model):
         self._check_ownership_is_mine(vals)
         self._check_sync_level_is_mine(vals)
         if vals.get('sync_enabled') and 'sync_failure_count' not in vals:
-            # Turning a stopped sync on again starts its count afresh, or the
-            # next bad minute would stop it at once.
-            vals = dict(vals, sync_failure_count=0)
+            # Turning a sync on again starts its count and its wait afresh.
+            vals = dict(vals, sync_failure_count=0, sync_retry_at=False)
         if 'alias_id' in vals and 'route_to_team' not in vals:
             # Routing is one field on screen: a team, or nothing (the
             # sender's contact). `route_to_team` follows it.

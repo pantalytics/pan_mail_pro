@@ -101,7 +101,7 @@ class TestStopMessage(MailProTestCase):
 
     def _stop_messages(self, mailbox):
         return mailbox.message_ids.filtered(
-            lambda m: 'Sync stopped' in (m.body or ''))
+            lambda m: 'could not read this mailbox' in (m.body or ''))
 
     def test_the_owner_hears_once_per_stop(self):
         mailbox = self.personal_mailbox.sudo()
