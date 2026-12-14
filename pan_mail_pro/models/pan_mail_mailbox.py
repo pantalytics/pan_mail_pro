@@ -1018,9 +1018,9 @@ class PanMailMailbox(models.Model):
         self.write(vals)
         if count == SYNC_FAILURE_LIMIT:
             self._tell_owner_and_managers(_(
-                'Sync is failing: %(count)s runs in a row. Mail Pro keeps trying, '
-                'at most an hour apart, and catches up by itself once it works '
-                'again. Last error: %(reason)s',
+                'Mail Pro could not read this mailbox %(count)s times in a row. '
+                'It keeps trying, at most once an hour, and picks up the mail it '
+                'missed as soon as it gets through. The provider said: %(reason)s',
                 count=count, reason=reason))
 
     def _tell_owner_and_managers(self, body):
@@ -1071,7 +1071,7 @@ class PanMailMailbox(models.Model):
             self.write(vals)
         if recovered:
             # The people told it was failing hear that it is not.
-            self._tell_owner_and_managers(_('Sync works again.'))
+            self._tell_owner_and_managers(_('Mail Pro can read this mailbox again and is picking up the mail it missed.'))
 
     # -------------------------------------------------------------------------
     # The mailbox page and its levels (the Mail Pro canvas, 04 to 09)

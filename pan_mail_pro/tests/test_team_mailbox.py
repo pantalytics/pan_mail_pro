@@ -191,7 +191,7 @@ class TestTeamMailbox(MailProTestCase):
         mailbox.sync_enabled = True
         for _i in range(SYNC_FAILURE_LIMIT):
             mailbox._record_sync_failure('Microsoft refused the sign-in')
-        post = mailbox.message_ids.filtered(lambda m: 'Sync is failing' in (m.body or ''))[:1]
+        post = mailbox.message_ids.filtered(lambda m: 'could not read this mailbox' in (m.body or ''))[:1]
         self.assertTrue(post)
         self.assertIn(manager.partner_id, post.partner_ids)
         self.assertEqual(mailbox.sync_status, 'failing')
