@@ -397,3 +397,41 @@ class TestMailboxRouting(MailProTestCase):
                    autospec=True, side_effect=odoo_send):
             mail.send()
         self.assertEqual(flags, [True])
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestInvalidRecipient(MailProTestCase):
+    """A recipient whose email field holds no email address is refused here,
+    before any provider sees the mail, in words that name the contact."""
+
+    def test_a_contact_with_no_email_address_is_named_and_nothing_is_sent(self):
+        # The Juffermans case: a subject line pasted into the email field.
+        partner = self.env['res.partner'].create({
+            'name': 'Laurens Example',
+            'email': 'levering plaatwerk in RAL9016 fijnstructuur',
+        })
+        mail = self.env['mail.mail'].sudo().create({
+            'subject': 'Offerte',
+            'body_html': '<p>hi</p>',
+            'author_id': self.salesperson.partner_id.id,
+            'recipient_ids': [(6, 0, [partner.id])],
+        })
+        with self.mock_graph() as calls:
+            mail.send()
+        self.assertEqual(mail.state, 'exception')
+        self.assertIn('Laurens Example', mail.failure_reason)
+        self.assertIn('levering plaatwerk in ral9016 fijnstructuur', mail.failure_reason)
+        self.assertIn('Correct it on the contact', mail.failure_reason)
+        self.assertIsNone(calls['draft'], 'no draft for a mail that cannot go out')
+
+    def test_an_address_with_an_at_sign_is_left_to_the_provider(self):
+        mail = self.env['mail.mail'].sudo().create({
+            'subject': 'Offerte',
+            'body_html': '<p>hi</p>',
+            'author_id': self.salesperson.partner_id.id,
+            'email_to': 'Jan <jan@client.example>',
+        })
+        with self.mock_graph() as calls:
+            mail.send()
+        self.assertEqual(mail.state, 'sent', mail.failure_reason)
+        self.assertTrue(calls['draft'])
