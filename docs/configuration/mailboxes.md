@@ -4,7 +4,7 @@ Mailboxes define which email addresses can be used to send and receive emails in
 
 ## Accessing Mailbox Configuration
 
-Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the **Mailboxes** row of Settings, Mail Pro)
+Click the **Mailboxes** row of **Settings > Mail Pro**.
 
 ## Mailbox Types
 
@@ -13,8 +13,8 @@ Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the **Mai
 - **Purpose:** Individual user's email
 - **Visibility:** Only the owner
 - **Credentials:** the owner's own sign-in, or on IMAP/SMTP the account's login and password
-- **Creation:** Auto-created when the user connects their account
-  (IMAP/SMTP: created by an administrator, alongside the account)
+- **Creation:** made when the user connects their account (IMAP/SMTP: added
+  by an administrator, alongside the account)
 
 ### Shared Mailbox
 
@@ -32,19 +32,18 @@ Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the **Mai
 
 ### The notification mailbox
 
-Not a third type: a tick box, **Notification Mailbox**, on the one mailbox
-that sends the system email (user invitations, password resets, activity
-reminders). It sends with its owner's credentials.
+Not a third type: a switch, **Notification Mailbox**, under **Advanced** on
+the one mailbox that sends Odoo's system email (user invitations, password
+resets, activity reminders). It sends with its owner's sign-in.
 
-You do not need one to finish setup. While no mailbox is ticked, the system
-email goes out from the administrator's own connected mailbox. On Settings,
-Mail Pro, open **Email Provider**: the **Notification Mailbox** row reads
-**Set Up**, and the line under it says "Notifications go out from
-<address> for now." Replies to that email land in the administrator's inbox.
+The first administrator to sign in gets their own mailbox switched on as the
+notification mailbox. While no mailbox has the switch on, the administrator's
+own mailbox sends system email to colleagues only; mail to customers waits
+until one is switched on.
 
-To switch later, create the mailbox (for example `notifications@`, which has
-to exist at Microsoft or Google first) and tick **Notification Mailbox** on
-it. Nothing else changes: from then on the system email goes out from there.
+To move it, for example to `notifications@` (which has to exist at Microsoft
+or Google first), add that mailbox and switch on **Notification Mailbox**
+there. Only one mailbox has it at a time.
 
 ## Providers
 
@@ -56,24 +55,8 @@ Every mailbox names the provider that services it:
 | Gmail | OAuth 2.0, connected by the user (a shared address is authorized once, on its own) |
 | IMAP / SMTP | Server, login and password, entered by an admin |
 
-### IMAP / SMTP mailboxes
-
-There is no consent screen, so the credentials are entered once per address:
-
-1. Go to **Settings → Technical → Email → Mail Pro → Email Accounts** and create an account.
-2. Set **Provider** to *IMAP / SMTP* and fill in the email address. Known
-   hosters (Soverin) fill in their own servers automatically.
-3. Enter the IMAP server, the SMTP server, the login (defaults to the address)
-   and the password.
-4. Press **Test Connection**. Both halves are checked - a mailbox that can read
-   but not send is not usable.
-5. Leave **Odoo User** empty for a shared address such as `info@`; set it for a
-   person's own mailbox.
-6. Create the mailbox itself with the same address and provider *IMAP / SMTP*.
-
-Mail sent from Odoo is filed in the Sent folder, which is detected from the
-server. If your server names it something unusual, set **Sent Folder** on the
-account.
+An IMAP/SMTP address needs its account first, with server, login and
+password: see [IMAP/SMTP Setup](../getting-started/imap-setup.md).
 
 ## Creating a Mailbox
 
@@ -105,7 +88,7 @@ with the fix as a row under it.
 |-----|---------------|
 | Owner | The user whose credentials are used, and Signed In As. A sign-in that does not work shows its reason in red with **Sign In** under it |
 | Sync | On or off. Its level holds the Sync switch, the Sync Level (how much of the mailbox is read; replies to Odoo's own mail always are), Import From, Last Run, Runs and **Run Now** |
-| Routing | Alias for routing incoming emails |
+| Routing | Where a new conversation goes: a team's alias, or the sender's contact when empty |
 | Mail Log | Where each incoming mail landed and why; the value counts today's |
 | Advanced | Notification Mailbox (the one mailbox that sends the system email), Access (who can read and send, with **Check Now**) and Errors |
 | Archive | A red row at the end. Mail Pro stops reading and sending with the address |
