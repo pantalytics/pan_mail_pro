@@ -279,7 +279,7 @@ class TestNotificationPicker(MailProTestCase):
         self.assertTrue(self.notification_mailbox.is_notification_mailbox)
 
     def test_unticking_the_last_one_says_where_to_pick(self):
-        with self.assertRaisesRegex(UserError, 'Email Provider, Notification Mailbox'):
+        with self.assertRaisesRegex(UserError, 'switch on Notification Mailbox under Advanced'):
             self.notification_mailbox.write({'is_notification_mailbox': False})
 
     def test_a_broken_ticked_one_is_red_on_the_mailboxes_row(self):
