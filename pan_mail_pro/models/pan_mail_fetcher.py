@@ -187,12 +187,14 @@ class PanMailFetcher(models.AbstractModel):
         # broken mailbox from being retried every minute is the credentials
         # filter below, not the state: revoked consent and a deleted account
         # both fail `_has_working_credentials()`.
-        # A mailbox whose sync is off -- turned off by a person, or stopped
-        # after SYNC_FAILURE_LIMIT failed runs -- is not read until somebody
-        # turns it on again or presses Run Now.
+        # A mailbox whose sync a person turned off is not read until somebody
+        # turns it on again or presses Run Now. One that failed waits out its
+        # backoff (`sync_retry_at`, at most an hour) and is then tried again.
         mailboxes = self.env['pan.mail.mailbox'].search([
             ('state', 'in', ['active', 'draft', 'error']),
             ('sync_enabled', '=', True),
+            '|', ('sync_retry_at', '=', False),
+            ('sync_retry_at', '<=', fields.Datetime.now()),
         ]).filtered(lambda m: m._has_working_credentials())
 
         # Setup is not a warning, it is a phase: nothing is carried until all

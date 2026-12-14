@@ -165,8 +165,12 @@ def after_upgrade(env):
     check(phase, 'pan_apps installed', apps.state == 'installed',
           f'{apps.state} {apps.latest_version}')
     print(f'REHEARSAL {phase} INFO pan_apps {apps.latest_version}, pan_mail_pro {mp.latest_version}')
-    check(phase, 'pan_mail_pro installed at 19.0.57.0.0',
-          mp.state == 'installed' and mp.latest_version == '19.0.57.0.0',
+    # The version on disk, not a number written here: a bump must not turn
+    # the rehearsal red (19.0.57.0.1 did).
+    from odoo.modules.module import get_manifest
+    want = get_manifest('pan_mail_pro')['version']
+    check(phase, f'pan_mail_pro installed at {want}',
+          mp.state == 'installed' and mp.latest_version == want,
           f'{mp.state} {mp.latest_version}')
     License = env['pan.mail.license']
     link = License.current()

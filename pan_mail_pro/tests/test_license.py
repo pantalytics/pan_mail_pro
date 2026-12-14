@@ -134,7 +134,7 @@ class TestLicense(TransactionCase):
         """pan_apps is the one connection (decision 2026-12-10): Settings'
         Connect is its pairing, in the same tab, and Mail Pro's own pairing
         is not started."""
-        def apps_start(path, body, key=None, method='POST'):
+        def apps_start(path, body, key=None, method='POST', **kwargs):
             self.assertEqual(path, '/api/v1/apps/link/start')
             return 200, {'status': 'started', 'user_code': 'WXYZ-1234', 'device_token': 'd',
                          'verify_url': 'https://apps.test/link',
