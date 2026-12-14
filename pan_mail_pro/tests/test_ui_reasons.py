@@ -39,6 +39,11 @@ class TestFailureKinds(MailProTestCase):
                 (UNREACHABLE, 'Provider Unreachable', 'run_now'),
                 ('503 Service Unavailable', 'Provider Busy', 'run_now'),
                 ('ErrorAccessDenied: Access is denied.', 'Access Denied', 'check_access'),
+                ('ErrorItemNotFound: The specified object was not found in the store., '
+                 'Default folder Inbox not found.', 'No Mailbox at This Address',
+                 'check_access'),
+                ('ErrorItemNotFound: The specified object was not found in the store.',
+                 'Access Denied', 'check_access'),
                 ('invalid_grant: AADSTS70043 token expired', 'Sign-In Expired', 'sign_in'),
                 ('Owner "X" has no connected Microsoft 365 account.',
                  'No Sign-In for This Address', 'sign_in'),

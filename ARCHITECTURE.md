@@ -2087,6 +2087,17 @@ message that did, and the next run continues from there. Rolling the batch
 back instead was simpler and wrong -- a backlog that meets the same wait at
 the same point every run would never get past it.
 
+**A concurrent update is not a failure either.** PostgreSQL's
+`could not serialize access due to concurrent update` (and a deadlock or a
+lock timeout, `CONCURRENCY_ERRORS`) means another transaction wrote a row this
+run writes too. The transaction's snapshot stays stale, so stepping over the
+message would only meet the same row on the next write, and stalling on it
+would put a healthy mailbox in `error`. The mailbox's savepoint takes the pass
+back whole, cursor included, and nothing is counted or recorded: the next run
+reads the same mail on a fresh snapshot. This one is rolled back where a
+throttle is kept, because a conflict does not come back at the same message
+the way a provider's wait does. Run Now raises it, so Odoo retries the click.
+
 ### Cursor
 
 Ascending sort plus an incremental cursor, the pattern Odoo fetchmail and
