@@ -1992,7 +1992,9 @@ mail.mail._resolve_route()
     2. system notification → notifications@ (the admin's own
        mailbox while none is ticked)
        (account mail: a password reset, an invitation, a portal
-        access grant — or mail to one of our own employees)
+        access grant — or mail to one of our own employees: a
+        recipient partner who is one, or, with no partner, an email_to
+        and email_cc that are all theirs, as Odoo's account alerts are)
     3. no author at all → notifications@ (same)
     4. the author's default mailbox
   Anything unanswerable raises RoutingError and the mail FAILS.

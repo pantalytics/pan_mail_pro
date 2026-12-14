@@ -100,6 +100,7 @@ CODES = {
     'incoming.sync_stale': 'A mailbox has not finished a sync run in 15 minutes; its cron is not getting through',
     'outgoing.no_route': 'No mailbox could send this mail',
     'outgoing.send_failed': 'The provider refused the send or the send raised',
+    'outgoing.invalid_recipient': 'A recipient address is not an email address; nothing was sent',
     'outgoing.throttled': 'The provider asked the send to wait',
     'outgoing.provider_unavailable': 'The provider was down before it accepted the mail; the send is tried again later',
     'outgoing.sent_copy_failed': 'The mail went out but its copy could not be filed in the Sent folder',
@@ -386,6 +387,8 @@ def code_problem(env, code, address):
                                         'mail_log'),
         'incoming.sync_stale': (_t('The sync of %s is not running', address), 'run_now'),
         'outgoing.no_route': (_t('No mailbox could send a mail'), 'notification'),
+        'outgoing.invalid_recipient': (_t('A mail was addressed to something that is not '
+                                          'an email address'), 'outgoing'),
         'outgoing.throttled': (_t('The provider asked a send to wait'), 'outgoing'),
         'outgoing.provider_unavailable': (_t('The provider was down for a send'), 'outgoing'),
         'outgoing.sent_copy_failed': (_t('A sent mail is missing from Sent'), 'check_access'),
