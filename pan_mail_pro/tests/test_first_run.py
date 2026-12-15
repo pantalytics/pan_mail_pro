@@ -354,6 +354,61 @@ class TestFirstRunTestMail(_FirstRun):
         action = self.mailbox.action_open_row('send_test')
         self.assertEqual(action['target'], 'new')
 
+    def test_every_step_shows_from_the_start_and_grey_until_its_turn(self):
+        rows = self.rows()
+        self.assertEqual(list(rows), [
+            'address', 'sync_level', 'send_test', 'reply', 'start_sync'])
+        self.assertEqual([key for key, row in rows.items() if row.get('disabled')],
+                         ['reply', 'start_sync'])
+        self.assertFalse([row for row in rows.values() if row.get('reason') or row.get('count')],
+                         'grey without a word, and nothing is broken')
+        self.send()
+        rows = self.rows()
+        self.assertEqual(list(rows), ['address', 'sync_level', 'test_mail', 'reply_waiting',
+                                      'open_webmail', 'check_now', 'start_sync'])
+        self.assertEqual(rows['test_mail']['value'], 'rene.klercq@gmail.com')
+        self.assertTrue(rows['start_sync']['disabled'])
+        sent = self.mailbox.test_mail_message_id
+        self.reply(self.env['res.partner'].browse(sent.res_id), sent)
+        rows = self.rows()
+        self.assertEqual(list(rows), ['address', 'sync_level', 'test_mail', 'reply',
+                                      'open_record', 'start_sync'])
+        self.assertFalse([row for row in rows.values() if row.get('disabled')])
+
+    def second(self, **vals):
+        return self.env['pan.mail.mailbox'].create(dict({
+            'email': 'info@jmbbv.test', 'provider': 'outlook',
+            'owner_user_id': self.admin.id, 'sync_enabled': False,
+            'sync_starts_on_send': True}, **vals))
+
+    def test_a_second_mailbox_shows_the_steps_until_it_syncs(self):
+        self.mailbox.action_start_sync()
+        second = self.second()
+        self.assertIn('send_test', _rows(second.rows_main))
+        self.assertIn('owner', self.rows(), 'the first has its ordinary page')
+        second.action_start_sync()
+        second.invalidate_recordset()
+        self.assertNotIn('send_test', _rows(second.rows_main))
+        self.assertIn('owner', _rows(second.rows_main))
+
+    def test_a_mailbox_that_cannot_take_the_steps_keeps_its_page(self):
+        self.mailbox.action_start_sync()
+        old = self.second(sync_starts_on_send=False)
+        self.assertIn('owner', _rows(old.rows_main), 'from before: no mark')
+        old.unlink()
+        second = self.second()
+        with patch.object(type(second), '_has_working_credentials', lambda self: False):
+            second.invalidate_recordset()
+            self.assertIn('owner', _rows(second.rows_main), 'no sign-in')
+        second.unlink()
+        ownerless = self.second(owner_user_id=False)
+        self.assertIn('owner', _rows(ownerless.rows_main), 'no owner')
+        _colleague, theirs = self.colleague_mailbox()
+        theirs.sync_enabled = False
+        theirs.sync_starts_on_send = True
+        self.assertIn('owner', _rows(theirs.with_user(self.admin).rows_main),
+                      'only its owner may send from it')
+
     def test_the_test_mail_is_on_the_contact_and_goes_from_this_mailbox(self):
         self.send()
         sent = self.mailbox.test_mail_message_id
@@ -448,6 +503,86 @@ class TestFirstRunTestMail(_FirstRun):
             TEST_INBOX_URL_PARAM, 'https://mailhog.example.test')
         self.assertEqual(self.mailbox.action_open_row('open_test_inbox')['url'],
                          'https://mailhog.example.test')
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestNewMailboxSteps(_FirstRun):
+    """New, after the first run: the sync is on from Save, and the page
+    offers the test mail under its ordinary rows until mail came in."""
+
+    ORDINARY = ['owner', 'sync', 'routing', 'mail_log', 'notification', 'access', 'archive']
+
+    def setUp(self):
+        super().setUp()
+        self.connect_pantalytics()
+        self.sign_in()
+        self.save_domains()
+        self.setup_model.first_run_mailbox().action_start_sync()
+        with patch.object(type(self.env['pan.mail.mailbox']), '_verify_access'):
+            self.mailbox = self.env['pan.mail.mailbox'].with_context(
+                pan_mail_verify_on_save=True).create({
+                    'email': 'info@jmbbv.test', 'provider': 'outlook',
+                    'owner_user_id': self.admin.id}).with_context(
+                        pan_mail_verify_on_save=False)
+
+    def rows(self, mailbox=None):
+        mailbox = mailbox or self.mailbox
+        mailbox.invalidate_recordset()
+        return _rows(mailbox.rows_main)
+
+    def steps(self):
+        # Errors: the test mail that cannot leave a test database is one.
+        return [key for key in self.rows() if key not in self.ORDINARY + ['errors']]
+
+    def incoming(self, **vals):
+        return self.env['mail.message'].sudo().create(dict({
+            'model': 'res.partner', 'message_type': 'email', 'body': 'x',
+            'x_mailbox_id': self.mailbox.id, 'x_direction': 'incoming'}, **vals))
+
+    def send(self):
+        self.mailbox.test_mail_to = 'rene.klercq@gmail.com'
+        self.mailbox.action_send_test_mail()
+        return self.mailbox.test_mail_message_id
+
+    def test_it_syncs_and_offers_the_test_mail(self):
+        self.assertTrue(self.mailbox.sync_enabled)
+        rows = self.rows()
+        self.assertEqual(list(rows), self.ORDINARY[:4] + ['send_test', 'reply']
+                         + self.ORDINARY[4:], 'the ordinary rows stay where they are')
+        self.assertTrue(rows['reply']['disabled'])
+        self.assertNotIn('start_sync', rows)
+
+    def test_the_reply_opened_ends_the_steps(self):
+        sent = self.send()
+        self.assertEqual(self.steps(), ['test_mail', 'reply_waiting', 'open_webmail', 'check_now'])
+        self.incoming(res_id=sent.res_id, author_id=sent.res_id, parent_id=sent.id)
+        self.assertEqual(self.steps(), ['test_mail', 'reply', 'open_record'])
+        action = self.mailbox.action_open_row('open_record')
+        self.assertEqual((action['res_model'], action['res_id']), ('res.partner', sent.res_id))
+        self.assertEqual(self.steps(), [])
+
+    def test_no_reply_yet_offers_send_again(self):
+        self.send().sudo().date = fields.Datetime.now() - REPLY_WAIT - timedelta(minutes=1)
+        self.assertEqual(self.steps(), ['test_mail', 'no_reply', 'send_test'])
+        self.assertEqual(self.rows()['mail_log']['value'], '0 Today', 'the ordinary one')
+
+    def test_any_other_mail_that_came_in_ends_the_steps(self):
+        self.incoming(res_id=self.admin.partner_id.id, x_direction='outgoing')
+        self.assertIn('send_test', self.steps(), 'mail that went out proves nothing')
+        self.incoming(res_id=self.admin.partner_id.id)
+        self.assertEqual(list(self.rows()), self.ORDINARY)
+
+    def test_who_keeps_the_ordinary_page(self):
+        other = self.env['pan.mail.mailbox'].create({
+            'email': 'old@jmbbv.test', 'provider': 'outlook', 'owner_user_id': self.admin.id})
+        self.assertEqual(list(self.rows(other)), self.ORDINARY, 'from before: no mark')
+        with patch.object(type(other), '_has_working_credentials', lambda self: False):
+            self.assertEqual(self.steps(), [], 'no sign-in')
+        self.mailbox.sync_enabled = False
+        self.assertEqual(self.steps(), [], 'switched off')
+        self.mailbox.sync_enabled = True
+        self.env['ir.config_parameter'].sudo().set_param('database.is_neutralized', 'True')
+        self.assertEqual(self.steps(), [], 'a copy')
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

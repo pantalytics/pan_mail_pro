@@ -302,6 +302,15 @@ logic. The same widget draws the Email Provider level, from
   provider is signed in and the internal domains are answered. A row whose
   step was reached stays when its answer goes: it shows the reason, in red,
   rather than hiding.
+- **A new mailbox's page shows all its steps at once** (#527). Address and
+  Sync, then Send Test Mail, Reply and Start Sync in one card, until its sync
+  starts. The step whose turn it is has the link colour; one that has to wait
+  is grey (`disabled`), without a reason. A step that is done is a fact: Test
+  Mail and the address it went to. The list is short and the end is worth
+  seeing, which is where it differs from the settings card above. A mailbox
+  made with New syncs from Save, so it keeps its ordinary rows and has Send
+  Test Mail and Reply in a card of their own above Advanced, without Start
+  Sync. The card leaves once mail is seen to come in.
 - **The card is three rows**: Pantalytics Account, Email Provider,
   Mailboxes. Internal Domains is a row of the Email Provider level: which
   addresses are the company's own is a question about where its mail is.

@@ -301,6 +301,29 @@ class TestIncomingGates(MailProTestCase):
             "a blocked contact must leave no trace at all",
         )
 
+    def test_a_block_holds_for_the_address_not_the_card(self):
+        """An unblocked duplicate contact, or an archived blocked one, does
+        not let the address back in, and no new contact is made for it."""
+        Partner = self.env['res.partner']
+        blocked = Partner.create({
+            'name': 'Zoe', 'email': 'zoe@example.com', 'x_email_sync_blocked': True})
+        duplicate = Partner.create({'name': 'Aad', 'email': 'Zoe <zoe@example.com>'})
+        ctx = self._ctx(**{'from': {'email': 'ZOE@example.com', 'name': 'Zoe'}})
+        self.assertEqual(self.processor._refuse(dict(ctx)).reason, 'blocked_contact')
+
+        duplicate.unlink()
+        blocked.active = False
+        self.assertEqual(self.processor._refuse(dict(ctx)).reason, 'blocked_contact')
+        mail = {'message_id': INTERNET_ID, 'provider_message_id': 'X1'}
+        client = type(self.mailbox._get_client())
+        with patch.object(client, 'get_message', return_value=ctx['full_message']):
+            self.assertFalse(self.processor._process_message(self.mailbox, mail, FOLDER_INBOX))
+        self.assertEqual(Partner.with_context(active_test=False).search_count(
+            [('email_normalized', '=', 'zoe@example.com')]), 1)
+
+        blocked.x_email_sync_blocked = False
+        self.assertIsNone(self.processor._refuse(dict(ctx)))
+
     def test_the_ladder_stops_at_the_first_refusal(self):
         """Gate 2 refuses, so gate 3 never resolves a counterpart."""
         ctx = self._ctx(headers={

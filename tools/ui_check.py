@@ -41,6 +41,7 @@ import xml.etree.ElementTree as ET
 import os
 import sys
 import threading
+import time
 import urllib.parse
 import xmlrpc.client
 
@@ -1722,8 +1723,8 @@ class Checks:
             self.fail('the header details are open before anybody asked')
         else:
             meta.click()
-            page.wait_for_timeout(300)
-            full = page.query_selector('.o_mailpro_message_open .o_mailpro_meta_full')
+            full = self.until(lambda: page.query_selector(
+                '.o_mailpro_message_open .o_mailpro_meta_full'))
             if full is None:
                 self.fail('clicking the To/Cc line did not open the header')
             else:
@@ -1977,9 +1978,7 @@ class Checks:
         # A wide monitor is where the complaint arrives from, and a narrow one
         # is where the fourth pane is meant to step aside rather than squeeze.
         page.set_viewport_size({'width': 1280, 'height': 900})
-        page.wait_for_timeout(600)
-        record = page.query_selector('.o_mailpro_odoo_record')
-        if record and record.is_visible():
+        if not self.until(lambda: not self.visible('.o_mailpro_odoo_record')):
             self.fail('the record pane still takes space at 1280px')
         # The pane stepped aside; the record did not. The way back rides the
         # divider it left behind, at the edge the record went behind rather
@@ -2035,7 +2034,7 @@ class Checks:
                 self.fail('the mailbox list is open but its button does not read pressed')
             fold.click()
             page.wait_for_timeout(400)
-            if self.visible('.o_mailpro_mailbox_list'):
+            if not self.until(lambda: not self.visible('.o_mailpro_mailbox_list')):
                 self.fail('the button did not fold the mailbox list at 1280px')
             fold = page.query_selector('.o_mailpro_pane_toggle_mailbox_list')
             if not fold or not fold.is_visible():
@@ -2846,6 +2845,20 @@ class Checks:
                       f'creating a lead for the last one')
         self.unlinking()
 
+    def until(self, read, timeout=10):
+        """`read()` again until it answers something, or the last answer.
+
+        For what the screen does after a click. A fixed wait and one look
+        failed on a busy machine, each time on another check: the pane was
+        still folding, or Odoo's list still drew its rows out of the disk
+        cache (19 shows those first, then the server's)."""
+        end = time.monotonic() + timeout
+        while True:
+            answer = read()
+            if answer or time.monotonic() > end:
+                return answer
+            self.page.wait_for_timeout(100)
+
     def visible(self, selector):
         el = self.page.query_selector(selector)
         return bool(el and el.is_visible())
@@ -2898,7 +2911,7 @@ class Checks:
         if back:
             back.click()
             page.wait_for_timeout(400)
-        if not self.visible('.o_mailpro_conversation_list'):
+        if not self.until(lambda: self.visible('.o_mailpro_conversation_list')):
             self.fail('a phone does not open on the conversation list')
             return
         if self.visible('.o_mailpro_conversation'):
@@ -3698,7 +3711,7 @@ class Checks:
             return
         fold.click()
         page.wait_for_timeout(400)
-        if self.visible('.o_mailpro_conversation_list'):
+        if not self.until(lambda: not self.visible('.o_mailpro_conversation_list')):
             self.fail('the conversation list did not fold away')
         record_after = page.query_selector('.o_mailpro_odoo_record').bounding_box()['width']
         thread_after = page.query_selector('.o_mailpro_conversation').bounding_box()['width']
@@ -4757,10 +4770,15 @@ class Checks:
                 self.fail('the Mailboxes list does not count the mailbox that stopped')
             cell = self.page.query_selector(
                 '.o_list_view .o_data_row td[name=sync_onoff]')
-            words = self.page.eval_on_selector_all(
-                '.o_list_view .o_data_row td[name=sync_onoff]',
-                'els => els.map(e => e.innerText.trim())')
-            if cell and 'Not Running' not in words:
+            words = []
+
+            def not_running():
+                words[:] = self.page.eval_on_selector_all(
+                    '.o_list_view .o_data_row td[name=sync_onoff]',
+                    'els => els.map(e => e.innerText.trim())')
+                return 'Not Running' in words
+
+            if cell and not self.until(not_running):
                 self.fail(f'the Sync column of the Mailboxes list reads {words}; the '
                           'mailbox that stopped says no state word')
 
@@ -5127,8 +5145,8 @@ class Checks:
             self.fail('the follower list does not open before unlinking')
             return
         page.click('.o_mailpro_relink_toggle')
-        page.wait_for_timeout(800)
-        unlink = page.query_selector('.o_mailpro_link_dialog .o_mailpro_link_row_unlink')
+        unlink = self.until(lambda: page.query_selector(
+            '.o_mailpro_link_dialog .o_mailpro_link_row_unlink'))
         if not unlink:
             self.fail('a conversation on a lead offers no way back to the contact')
             page.keyboard.press('Escape')
@@ -5187,9 +5205,9 @@ class Checks:
         """
         # 19 and 20 draw an AttachmentContainer; 18 a card, or an image
         # straight on the list when the file is one.
-        card = page.query_selector(
+        card = self.until(lambda: page.query_selector(
             '.o_mailpro_files :is(.o-mail-AttachmentContainer, .o-mail-AttachmentCard, '
-            '.o-mail-AttachmentImage)')
+            '.o-mail-AttachmentImage)'))
         if not card:
             self.fail("the Files tab draws no attachment card")
             return
@@ -6241,8 +6259,14 @@ class FirstRun:
         # V12: the admin's own mailbox.
         c.click_row(c.open_card()[-1])
         mailbox = self.read(self.rows())
-        if list(mailbox) != ['address', 'sync_level', 'send_test']:
+        if list(mailbox) != ['address', 'sync_level', 'send_test', 'reply', 'start_sync']:
             c.fail(f'the first-run mailbox reads {list(mailbox)}')
+        elif [k for k, row in self.rows().items()
+              if row.evaluate("el => el.tagName") == 'DIV'] != ['address', 'reply', 'start_sync']:
+            c.fail('a first-run step that has to wait can be clicked, or one whose turn it is cannot')
+        elif mailbox['reply']['value'] or mailbox['start_sync']['value'] \
+                or any(row['count'] for row in mailbox.values()):
+            c.fail(f'a step that waits says more than its name: {mailbox}')
         elif mailbox['address']['value'] != self.ADDRESS or mailbox['sync_level']['value'] != 'Replies':
             c.fail(f'the first-run mailbox reads {mailbox}')
         url = page.url
@@ -6263,7 +6287,7 @@ class FirstRun:
         page.goto(url, wait_until='domcontentloaded')
         waiting = self.read(self.rows())
         if [k for k in waiting if k not in ('address', 'sync_level')] \
-                != ['reply_waiting', 'open_webmail', 'check_now']:
+                != ['test_mail', 'reply_waiting', 'open_webmail', 'check_now', 'start_sync']:
             c.fail(f'with the test mail sent the mailbox reads {list(waiting)}')
         elif waiting['reply_waiting']['value'] != 'Waiting':
             c.fail(f'the reply row reads {waiting["reply_waiting"]}')
@@ -6331,7 +6355,54 @@ class FirstRun:
         if not call('pan.mail.mailbox', 'search_count', [('sync_enabled', '=', True)]):
             c.fail('Start Sync did not switch the sync on')
         self.shot(14, 'done')
+
+        # A mailbox made with New syncs from Save: its ordinary page, and the
+        # test mail in a card above Advanced until mail came in.
+        self.new_mailbox(url)
         c.error_free('the first run')
+
+
+    def new_mailbox(self, first_url):
+        c, page, call = self.c, self.page, self.call
+        ordinary = ['owner', 'sync', 'routing', 'mail_log']
+        made = call('pan.mail.mailbox', 'create', {
+            'email': 'info@machinebouw.test', 'provider': 'outlook',
+            'owner_user_id': 2, 'first_steps': True})
+        url = first_url.rsplit('/', 1)[0] + f'/{made}'
+
+        def steps(where, name, expected):
+            page.goto(url, wait_until='domcontentloaded')
+            rows = self.read(self.rows())
+            keys = [k for k in rows if k not in ('notification', 'access', 'errors', 'archive')]
+            if keys != ordinary + expected:
+                c.fail(f'a New mailbox {where} reads {keys}')
+            c.shot(name)
+            return rows
+
+        if not call('pan.mail.mailbox', 'read', [made], fields=['sync_enabled'])[0]['sync_enabled']:
+            c.fail('a New mailbox does not sync from Save')
+        steps('before the test mail', 'new-mailbox-1-before.png', ['send_test', 'reply'])
+        call('pan.mail.mailbox', 'write', [made], {'test_mail_to': self.OUTSIDE})
+        call('pan.mail.mailbox', 'action_send_test_mail', [made])
+        steps('waiting for the reply', 'new-mailbox-2-waiting.png',
+              ['test_mail', 'reply_waiting', 'open_webmail', 'check_now'])
+        sent = call('pan.mail.mailbox', 'read', [made],
+                    fields=['test_mail_message_id'])[0]['test_mail_message_id'][0]
+        partner = call('mail.message', 'read', [sent], fields=['res_id'])[0]['res_id']
+        call('mail.message', 'create', {
+            'model': 'res.partner', 'res_id': partner, 'message_type': 'email',
+            'author_id': partner, 'email_from': self.OUTSIDE, 'x_mailbox_id': made,
+            'x_direction': 'incoming', 'subject': 'Re: Mail Pro Test Mail',
+            'body': '<p>It works.</p>', 'parent_id': sent})
+        steps('with the reply in', 'new-mailbox-3-reply.png',
+              ['test_mail', 'reply', 'open_record'])
+        c.click_row(self.rows()['open_record'])
+        try:
+            page.wait_for_selector('.o-mail-Chatter .o-mail-Message:has-text("It works.")',
+                                   timeout=30000)
+        except Exception:
+            c.fail('Open Record on a New mailbox does not open the contact')
+        steps('once the reply was opened', 'new-mailbox-4-after.png', [])
 
 
 def login(page, url):

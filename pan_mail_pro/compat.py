@@ -104,9 +104,12 @@ def config_bool(env, key):
 def tracking_values(message):
     """The tracked field changes a message carries. 18 and 19 keep them on
     mail.message.tracking_value_ids; 20 moved mail.tracking.value into an
-    addon of its own, so a message there carries none unless it is installed."""
+    addon of its own, so a message there carries none unless it is installed.
+
+    The field is an administrator's, so it is read as sudo and filtered on the
+    fields this reader may see: what Odoo's own chatter does."""
     if "tracking_value_ids" in message._fields:
-        return message.tracking_value_ids
+        return message.sudo().tracking_value_ids._filter_has_field_access(message.env)
     return []
 
 

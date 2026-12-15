@@ -13,7 +13,7 @@ from unittest.mock import patch
 from odoo.tests import tagged
 
 from odoo.addons.pan_mail_pro.models.pan_mail_domain import (
-    address_key, ascii_host, display_host, normalize_address,
+    address_domain, address_key, ascii_host, display_host, normalize_address,
 )
 
 from .common import MailProTestCase, groups_field
@@ -91,6 +91,36 @@ class TestOneAddressAcrossModels(MailProTestCase):
     def test_address_key(self):
         self.assertEqual(address_key('JAN@Bücher.de'), address_key('jan@xn--bcher-kva.de'))
         self.assertEqual(address_key(None), '')
+
+    def test_an_underscore_is_an_underscore(self):
+        """`=ilike` reads `_` as any character, so jan_smit@ matched
+        jan.smit@: his mail landed on somebody else's contact."""
+        Partner, fetcher = self.env['res.partner'], self.env['pan.mail.fetcher']
+        other = Partner.create({'name': 'Aad', 'email': 'jan.smit@client.test'})
+        self.assertFalse(fetcher._find_partner('jan_smit@client.test'))
+        self.assertFalse(fetcher._find_partner('%@client.test'))
+        jan = Partner.create({'name': 'Jan', 'email': 'Jan Smit <jan_smit@client.test>'})
+        self.assertEqual(fetcher._find_partner('JAN_SMIT@client.test'), jan)
+        self.assertEqual(fetcher._find_partner('jan.smit@client.test'), other)
+
+        for email in ('a.b@company.test', 'a_b@company.test'):
+            self.env['pan.mail.account'].sudo().create(
+                dict(self.IMAP, email=email, user_id=False))
+        found = self.env['pan.mail.account'].sudo().search(
+            address_domain('email', 'A_B@company.test'))
+        self.assertEqual(found.mapped('email'), ['a_b@company.test'])
+
+    def test_a_candidate_is_written_by_exactly_this_address(self):
+        """The picker's head start on a model that has only `email_from`."""
+        Message = self.env['mail.message']
+        mine, theirs = [Message.create({
+            'message_type': 'email', 'email_from': sender}) for sender in (
+                '"Jan" <jan_smit@client.test>', 'marjan.smit@client.test')]
+        bare = Message.create({'message_type': 'email', 'email_from': 'jan_smit@client.test'})
+        jan = self.env['res.partner'].create({'name': 'Jan', 'email': 'jan_smit@client.test'})
+        domain = self.env['pan.mail.conversation']._candidate_domain(Message, jan)
+        self.assertEqual(Message.search(domain + [('id', 'in', (mine | theirs | bare).ids)]),
+                         mine | bare)
 
     def test_a_personal_imap_mailbox_on_a_unicode_login_stays_personal(self):
         jan = self.jan()

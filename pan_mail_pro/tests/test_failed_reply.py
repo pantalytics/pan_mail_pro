@@ -62,7 +62,7 @@ class TestFailedReply(TransactionCase):
         return message, mail, notification
 
     REASON = ('The mail provider could not be reached from this server. The mail '
-              'can be retried from the chatter once the connection is back.')
+              'was not sent.')
 
     # ------------------------------------------------------------- the Mail tab
 
