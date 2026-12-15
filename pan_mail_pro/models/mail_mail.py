@@ -17,7 +17,7 @@ from ..compat import notification_status, postprocess_sent_message
 from .ir_http import warn_if_schema_behind
 from .neutralization import COPY_FROM_HEADER, database_is_copy
 from .pan_mail_error import SEND_FLOWS
-from .providers.mime_utils import odoo_headers
+from .providers.mime_utils import collect_recipient_pairs, odoo_headers
 
 # Set by the composer around its send: this batch is the thing the person did.
 INTERACTIVE_SEND = 'pan_mail_interactive_send'
@@ -728,6 +728,10 @@ class MailMail(models.Model):
         mailbox = None
         try:
             mailbox, account = self._resolve_route()
+            invalid = self._invalid_recipients()
+            if invalid:
+                return self._fail(self._invalid_recipients_reason(invalid),
+                                  code='outgoing.invalid_recipient', mailbox=mailbox)
             reply_context = self._reply_context_for(mailbox, batch)
             result = mailbox._get_client().send_message(
                 mail_record=self,
@@ -813,6 +817,34 @@ class MailMail(models.Model):
         # text: the same sentence-making applies as to one that escaped.
         return self._fail(self._readable_reason(result.get('error') or _('Failed to send email.')),
                           mailbox=mailbox)
+
+    def _invalid_recipients(self):
+        """`(name, address)` of every recipient that is not an email address.
+
+        The same list every sender builds (`collect_recipient_pairs`), so what
+        is checked is what would have gone on the wire. At Juffermans a
+        subject line was pasted into a contact's email field; Graph took the
+        draft and the attachment and refused the send with "Recipient ... is
+        not resolved", four times, in words nobody could act on. Odoo's own
+        SMTP path refuses such an address before it connects
+        (`mail_email_invalid`), and so does this one now, for every provider.
+        Deliberately lenient: anything with an @ passes, and the provider
+        stays the judge of the rest.
+        """
+        self.ensure_one()
+        pairs = (collect_recipient_pairs(self.email_to, self.recipient_ids)
+                 + collect_recipient_pairs(self.email_cc))
+        return [(name, address) for name, address in pairs
+                if not tools.email_normalize(address)]
+
+    def _invalid_recipients_reason(self, invalid):
+        """The sentence on the mail: who, what is in their email field, and
+        where to put it right."""
+        who = ', '.join('%s ("%s")' % (name, address) if name else '"%s"' % address
+                        for name, address in invalid)
+        return _('Not sent: the email address of %(who)s is not an email address. '
+                 'Correct it on the contact, then resend the mail from the chatter.',
+                 who=who)
 
     def _sync_notifications(self):
         """Bring the `mail.notification` rows in line with the mail's state.
@@ -1218,7 +1250,8 @@ class MailMail(models.Model):
         - **Account mail.** A password reset, a user invitation, a portal
           access grant. Odoo marks these `user_notification`, addresses them
           with `email_to` alone and gives them no recipient partner at all, so
-          the employee test below cannot see them. They carry an author anyway:
+          the employee test below sees them only when the address is an
+          employee's, and a customer's portal invitation never. They carry an author anyway:
           nobody chose one, so `mail.message` resolves it from `email_from`,
           which on these templates is the *company* address. Whichever partner
           happens to own that address is not an author, and refusing to send
@@ -1253,7 +1286,38 @@ class MailMail(models.Model):
             if partner.user_ids.filtered(lambda u: not u.share):
                 _logger.info(f"[Outgoing Mail] Email {self.id} IS internal user notification to {partner.name}")
                 return True
+        # Mail Odoo addresses by email alone. Its account alerts (a new device
+        # signed in, two-factor switched on, the login changed) are
+        # `mail.mail` rows created by code: `email_outgoing`, no recipient
+        # partner, the employee in `email_to`, and as author whoever was
+        # logged in -- the employee themselves, or the admin who edited them.
+        # Asked about partners only, they went down the author's route and
+        # failed "has not connected" for every employee without a mailbox:
+        # 22 of 23 such failures at Juffermans in thirty days. Every address
+        # has to be an employee's, so mail to a customer typed into `email_to`
+        # is never moved off its author.
+        if not self.recipient_ids:
+            addresses = self._email_addresses()
+            if addresses and self._all_internal(addresses):
+                _logger.info("[Outgoing Mail] Email %s IS internal user notification "
+                             "by address", self.id)
+                return True
         return False
+
+    def _email_addresses(self):
+        """The addresses in `email_to` and `email_cc`, normalized."""
+        self.ensure_one()
+        return {address.lower() for address in tools.email_normalize_all(
+            ','.join(filter(None, (self.email_to, self.email_cc))))}
+
+    def _all_internal(self, addresses):
+        """Does every one of `addresses` belong to an internal user?"""
+        internal = self.env['res.users'].sudo().search([
+            ('share', '=', False),
+            ('partner_id.email_normalized', 'in', list(addresses)),
+        ])
+        return not addresses - {email.lower() for email in
+                                internal.mapped('partner_id.email_normalized')}
 
     # -------------------------------------------------------------------------
     # Routing
@@ -1408,16 +1472,9 @@ class MailMail(models.Model):
         if any(not partner.sudo().user_ids.filtered(lambda user: not user.share)
                for partner in self.recipient_ids):
             return False
-        addresses = {address.lower() for address in tools.email_normalize_all(
-            ','.join(filter(None, (self.email_to, self.email_cc))))}
-        if addresses:
-            internal = self.env['res.users'].sudo().search([
-                ('share', '=', False),
-                ('partner_id.email_normalized', 'in', list(addresses)),
-            ])
-            if addresses - {email.lower() for email in
-                            internal.mapped('partner_id.email_normalized')}:
-                return False
+        addresses = self._email_addresses()
+        if addresses and not self._all_internal(addresses):
+            return False
         return bool(self.recipient_ids or addresses)
 
     @api.model

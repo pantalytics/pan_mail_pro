@@ -69,6 +69,7 @@ could not place, which is what keeps it cheap enough for a one-minute cron.
 import logging
 import re
 from datetime import timedelta
+from email.header import decode_header, make_header
 
 from odoo import models, api, fields
 
@@ -142,6 +143,27 @@ _REPLY_PREFIX_RE = re.compile(
 
 # RFC 5322 msg-id, as it appears inside In-Reply-To / References.
 _MESSAGE_ID_RE = re.compile(r'<[^<>@\s]+@[^<>\s]+>')
+
+
+
+def _decoded(value):
+    """A header value with its RFC 2047 encoded-words decoded.
+
+    In-Reply-To and References carry msg-ids, which RFC 2047 forbids encoding;
+    some clients encode them anyway (`=?utf-8?q?=3Cid=40host=3E?=`), and read
+    as written such a header names no Message-ID at all, so a real reply looks
+    like no reply. Decoding before the msg-id regex is harmless on a header
+    that was written correctly: it has no encoded-word, so it comes back as is.
+    A header that does not decode is read as written.
+    """
+    value = str(value or '')
+    if '=?' not in value:
+        return value
+    try:
+        return str(make_header(decode_header(value)))
+    except (LookupError, UnicodeError, ValueError, TypeError):
+        return value
+
 
 # Walking an unbounded References chain on a one-minute cron is not free.
 # Twenty hops is far beyond any real thread.
@@ -684,10 +706,13 @@ class PanMailMatcher(models.AbstractModel):
         In-Reply-To names the direct parent, so it leads. References is ordered
         root-first, so it is reversed and appended. Duplicates are dropped while
         keeping the first (nearest) occurrence.
+
+        Both headers are decoded first (`_decoded`), here and nowhere else, so
+        every provider and every caller reads the same Message-IDs.
         """
         ordered = []
-        ordered.extend(_MESSAGE_ID_RE.findall(headers.get('in-reply-to') or ''))
-        ordered.extend(reversed(_MESSAGE_ID_RE.findall(headers.get('references') or '')))
+        ordered.extend(_MESSAGE_ID_RE.findall(_decoded(headers.get('in-reply-to'))))
+        ordered.extend(reversed(_MESSAGE_ID_RE.findall(_decoded(headers.get('references')))))
 
         seen = set()
         unique = []

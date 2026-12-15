@@ -1992,7 +1992,9 @@ mail.mail._resolve_route()
     2. system notification → notifications@ (the admin's own
        mailbox while none is ticked)
        (account mail: a password reset, an invitation, a portal
-        access grant — or mail to one of our own employees)
+        access grant — or mail to one of our own employees: a
+        recipient partner who is one, or, with no partner, an email_to
+        and email_cc that are all theirs, as Odoo's account alerts are)
     3. no author at all → notifications@ (same)
     4. the author's default mailbox
   Anything unanswerable raises RoutingError and the mail FAILS.
@@ -2086,6 +2088,17 @@ batch stops there: what landed before it is kept, the cursor sits on the last
 message that did, and the next run continues from there. Rolling the batch
 back instead was simpler and wrong -- a backlog that meets the same wait at
 the same point every run would never get past it.
+
+**A concurrent update is not a failure either.** PostgreSQL's
+`could not serialize access due to concurrent update` (and a deadlock or a
+lock timeout, `CONCURRENCY_ERRORS`) means another transaction wrote a row this
+run writes too. The transaction's snapshot stays stale, so stepping over the
+message would only meet the same row on the next write, and stalling on it
+would put a healthy mailbox in `error`. The mailbox's savepoint takes the pass
+back whole, cursor included, and nothing is counted or recorded: the next run
+reads the same mail on a fresh snapshot. This one is rolled back where a
+throttle is kept, because a conflict does not come back at the same message
+the way a provider's wait does. Run Now raises it, so Odoo retries the click.
 
 ### Cursor
 
@@ -2558,11 +2571,16 @@ Three decisions:
   (`_report_errors_if_new`), because during a beta a new kind of failure is
   the thing to hear about today, not tomorrow; a code ageing out changes the
   set too, so the bound is a handful of heartbeats a day, never one per failure.
-- **Requests are caught at the door.** `ir.http._handle_error` records every
-  exception whose traceback passes through this module as `inbox.rpc_failed`,
-  except the ones a request may end in on purpose (`UserError` and its family,
-  `AccessDenied`, HTTP redirects and 404s). That is how a broken Inbox method
-  is seen without a `try` in every RPC method.
+- **Requests are caught at the door.** `ir.http._handle_error` records an
+  RPC call to one of this module's models (`pan.mail.*`, and the composer the
+  Inbox sends with) whose traceback passes through this module's code as
+  `inbox.rpc_failed`, except the ones a request may end in on purpose
+  (`UserError` and its family, `AccessDenied`, HTTP redirects and 404s). That
+  is how a broken Inbox method is seen without a `try` in every RPC method.
+  Any other request is not ours: a scanner's `..` failing in Odoo's website
+  error page put 23 rows in the ledger whose only frame of ours was the
+  handler itself. A failure while the database is behind the code is the
+  upgrade, so it is `schema.behind` once a day, never a row per request.
 
 **Not OpenTelemetry.** Traces and metrics need a collector and a backend the
 customer's Odoo would have to reach, a Python dependency the module cannot
@@ -3930,8 +3948,9 @@ Two consequences, and what the module does about each:
   read of a model with a new stored field raises `UndefinedColumn`. Where the
   module reads first, it asks first and waits: `ir_http.missing_columns()`
   compares this module's stored fields with the database in one query, and
-  the fetch cron, the heartbeat cron (#280) and `mail.mail.send` (#247) log
-  one warning naming `-u pan_mail_pro` and do nothing else; mail stays queued.
+  the fetch cron, the heartbeat cron (#280), `mail.mail.send` (#247) and
+  every autovacuum and gc cron of this module (#477) log one warning naming
+  `-u pan_mail_pro` and do nothing else; mail stays queued.
   The session flags catch the error in a savepoint instead (#256).
 - *Nobody sees the wait.* A warning is not in a host's error scan, and the
   heartbeat's `module_version` is the manifest on disk, so on 30-11 a release

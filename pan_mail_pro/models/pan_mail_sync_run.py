@@ -19,11 +19,21 @@ import logging
 import re
 
 from babel.dates import format_skeleton, format_time
+from psycopg2 import errors as pg_errors
 
 from odoo import api, fields, models, _
 from odoo.tools.misc import babel_locale_parse
 
 _logger = logging.getLogger(__name__)
+
+# Another transaction wrote a row this run writes too, after this one's
+# snapshot was taken: Odoo's own `PG_CONCURRENCY_EXCEPTIONS_TO_RETRY`, spelled
+# out because that name is not the same on every series. Nothing about the
+# mail or the mailbox is wrong, and the same transaction cannot get past it
+# (its snapshot stays stale), so a run that meets one stops without a trace
+# and the next one, on a fresh snapshot, reads the mail again.
+CONCURRENCY_ERRORS = (pg_errors.SerializationFailure, pg_errors.DeadlockDetected,
+                      pg_errors.LockNotAvailable)
 
 
 def short_stamp(record, value):
@@ -120,8 +130,13 @@ _NO_SIGN_IN = ('no usable credentials', 'has no connected', 'no connected',
                'nobody is connected', 'has no owner', 'has no credentials', 'sign in to ')
 _LOGIN_REFUSED = ('authentication failed', 'authenticationfailed', 'login failed',
                   'invalid credentials', '535', 'auth failed')
+# `default folder inbox not found` is Exchange's ErrorItemNotFound on an
+# address with no mailbox store behind it (yet): seen 7 times in a row on our
+# own instance on 2026-11-25 while a new shared mailbox was provisioned. It
+# has to come before `erroritemnotfound` in _ACCESS_DENIED, whose fix (grant
+# Full Access) is the wrong one here.
 _NO_MAILBOX = ('mailboxnotenabled', 'resourcenotfound', 'no mailbox at',
-               'mailbox not found', 'mailboxnotfound')
+               'mailbox not found', 'mailboxnotfound', 'default folder inbox not found')
 _ACCESS_DENIED = ('erroraccessdenied', 'access denied', 'accessdenied', 'forbidden',
                   'erroritemnotfound', '403', 'may not', 'not allowed', 'insufficient')
 _BUSY = ('503', '502', '504', '429', 'service unavailable', 'too many requests',
@@ -290,6 +305,11 @@ class PanMailSyncRun(models.Model):
     @api.autovacuum
     def _gc_runs(self):
         """A day for a run that read nothing, thirty for every other one."""
+        # Here, not at the top: `ir_http` imports `res_users`, which imports
+        # this file.
+        from .ir_http import warn_if_schema_behind  # noqa: PLC0415
+        if warn_if_schema_behind(self.env, _logger, 'Housekeeping'):
+            return
         now = fields.Datetime.now()
         empty = fields.Datetime.subtract(now, days=EMPTY_RUN_RETENTION_DAYS)
         old = fields.Datetime.subtract(now, days=RUN_RETENTION_DAYS)

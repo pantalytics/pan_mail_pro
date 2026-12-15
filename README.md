@@ -50,30 +50,13 @@ https://github.com/user-attachments/assets/91bb494e-696d-4ede-85b5-4ac5cc826e5c
 
 ## Installation
 
-Create a Pantalytics account at
-[mcp.pantalytics.com/admin/mail-pro](https://mcp.pantalytics.com/admin/mail-pro)
-(free up to 100 mails a day per Odoo instance), then add the module to your
-Odoo from the branch of your Odoo series: `18.0`, `19.0` or `20.0`, Community
-or Enterprise. The examples below say `19.0`; use yours. The full guide per host is
+Mail Pro is made for Odoo 19.0, Community or Enterprise. Add two
+repositories on branch `19.0`: this one and
+[odoo-pantalytics-app-store](https://github.com/pantalytics/odoo-pantalytics-app-store)
+(module `pan_apps`, which connects your Odoo to Pantalytics), install Mail
+Pro, and connect it under **Settings > Mail Pro**. Every connected Odoo
+instance gets 500 mails a month free. The full guide per host is
 [docs/getting-started/installation.md](docs/getting-started/installation.md).
-
-**Odoo.sh**: open a branch → **Submodule** → **Run on Odoo.sh** → `git@github.com:pantalytics/pan_mail_pro.git`,
-branch `19.0`, keep the suggested path. Or from your repository:
-
-```bash
-git submodule add -b 19.0 https://github.com/pantalytics/pan_mail_pro pantalytics/pan_mail_pro
-git commit -m "Add pan_mail_pro" && git push
-```
-
-**Cloudpepper**: your instance → **Addons** → **Add Git repository** →
-`https://github.com/pantalytics/pan_mail_pro`, branch `19.0`, **All addons
-(recommended)** → **Add module**. Then **Settings** on that row: switch on
-**Install Python requirements on update** and **Auto upgrade module(s) on
-update**. Step by step in the [guide](docs/getting-started/installation.md#cloudpepper).
-
-**Your own server or Docker**: `git clone -b 19.0
-https://github.com/pantalytics/pan_mail_pro` into a folder on `addons_path`,
-`pip install cryptography`, restart Odoo.
 
 Then **Apps → Update Apps List → Mail Pro → Install** on every host.
 

@@ -11,6 +11,8 @@ from odoo.tests import TransactionCase, tagged
 from odoo.tools import mute_logger
 import unittest
 
+from psycopg2 import errors as pg_errors
+
 from odoo.addons.pan_mail_pro.models.mail_provider_client import (
     FOLDER_INBOX,
     FOLDER_SENT,
@@ -696,6 +698,79 @@ class TestThrottleInsideABatch(TransactionCase):
         self.assertIn('Retry after 120s', self.mailbox.error_message)
         self.assertTrue(self.mailbox.last_check_date, 'a throttled read is still a read')
         self.assertEqual(self.mailbox.last_sync_date, datetime(2026, 5, 12, 10, 1, 0))
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestConcurrentUpdate(TransactionCase):
+    """`could not serialize access due to concurrent update`, seen in the
+    ledgers of two instances as `incoming.message_failed`.
+
+    Another transaction wrote a row this run writes too. The message is
+    fine and so is the mailbox, and the same transaction cannot get past it.
+    So the run is taken back whole, cursor included, and nothing is counted
+    or recorded: the next run reads the same mail again.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env['pan.mail.domain'].set_domains(['gate-fixture.test'])
+        cls.processor = cls.env['pan.mail.fetcher']
+        cls.mailbox = cls.env['pan.mail.mailbox'].create({
+            'email': 'inbox@company.test',
+            'state': 'active',
+        })
+        cls.mailbox.last_sync_date = datetime(2026, 5, 12, 9, 0, 0)
+
+    def _run(self, action):
+        messages = [{
+            'provider_message_id': f'g{n}',
+            'message_id': f'<msg-{n}@test>',
+            'subject': f'Message {n}',
+            'date': datetime(2026, 5, 12, 10, n, 0),
+        } for n in (1, 2)]
+        env = self.env
+
+        def fake_process_message(self_, mailbox, message, folder):
+            if message['provider_message_id'] == 'g2':
+                raise pg_errors.SerializationFailure(
+                    'could not serialize access due to concurrent update')
+            env['res.partner'].create({'name': 'landed-before-the-conflict'})
+            return True
+
+        with patch.object(type(self.env['microsoft.graph.client']), 'fetch_messages',
+                          return_value=messages, autospec=True), \
+             patch.object(type(self.processor), '_process_message', fake_process_message), \
+             patch.object(type(self.mailbox), '_has_working_credentials',
+                          return_value=True, autospec=True), \
+             patch.object(type(self.env['pan.mail.setup']), 'is_ready',
+                          return_value=True, autospec=True):
+            return action()
+
+    def test_the_cron_takes_the_run_back_and_counts_nothing(self):
+        before = self.mailbox.last_sync_date
+        self._run(self.processor._cron_fetch_incoming_mail)
+
+        self.assertEqual(self.mailbox.last_sync_date, before,
+                         'the cursor did not move past the message that met the conflict')
+        self.assertFalse(self.env['res.partner'].search(
+            [('name', '=', 'landed-before-the-conflict')]),
+            'the pass is taken back whole, so the next run reads it all again')
+        self.assertEqual(self.mailbox.state, 'active')
+        self.assertFalse(self.mailbox.sync_failure_count)
+        self.assertFalse(self.mailbox.sync_retry_at)
+        self.assertFalse(self.mailbox.error_message)
+        self.assertFalse(self.env['pan.mail.error'].search(
+            [('mailbox_id', '=', self.mailbox.id)]))
+
+    def test_sync_now_lets_odoo_retry_the_click(self):
+        """A request that meets one is retried by Odoo itself, from the
+        top; turning it into a failure sentence would stop that."""
+        with self.assertRaises(pg_errors.SerializationFailure):
+            self._run(self.mailbox.action_sync_now)
+        self.assertFalse(self.mailbox.sync_failure_count)
+        self.assertFalse(self.env['pan.mail.error'].search(
+            [('mailbox_id', '=', self.mailbox.id)]))
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

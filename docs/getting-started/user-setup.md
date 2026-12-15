@@ -18,15 +18,15 @@ Until you connect, a banner sits above every screen: *"Your mailbox is not
 connected yet."* Its **Connect my mailbox** button drops you straight on the
 consent screen. **Hide** dismisses it until your next sign-in.
 
-The banner only appears where the button would work: an internal user who is
-not connected, on a database whose provider is set up and uses OAuth, and never
-on a staging copy.
+The banner only appears where the button would work: for an internal user who
+is not connected, once the provider is set up and signs in with Microsoft or
+Google, and never on a staging copy.
 
 ## Connect your mailbox
 
 1. Click your **profile picture** (top right) → **My Preferences**
 2. Go to the **Mail Pro** tab
-3. Click **Connect mailbox**
+3. Click **Connect Mailbox**
 4. Sign in with your Microsoft 365 or Google Workspace account
 5. Grant the requested permissions
 
@@ -35,17 +35,17 @@ your **Default mailbox**. The tab shows which address you are connected as;
 that is the identity your mail provider knows, which is not always the one on
 your Odoo user.
 
-An administrator can invite everybody at once with **Send Mail Pro Invite** on
-the Users list (Settings → Users & Companies → Users).
+An administrator can invite everybody at once: select them on the Users list
+(**Settings > Users & Companies > Users**) and click **Send Mail Pro invite**.
 
 ## Check it works
 
-Send an email from any record in Odoo. If it does not go out, the email in
-the queue says why and what to do about it.
+Send an email from any record in Odoo. If it does not go out, the email
+itself says why and what to do about it.
 
 ## Set your default mailbox
 
-1. Go to **My Preferences → Mail Pro**
+1. Go to **My Preferences > Mail Pro**
 2. Pick a mailbox in **Default mailbox**
 3. Save
 
@@ -54,7 +54,7 @@ That mailbox is pre-selected in the composer. You can still change it per email.
 ## Choose how much of your mailbox Odoo reads
 
 Replies in a conversation that is already in Odoo always come in, whatever you pick. The
-**Sync level** slider on **My Preferences → Mail Pro** decides what is read on top of
+**Sync Level** slider on **My Preferences > Mail Pro** decides what is read on top of
 that, for your own address:
 
 | Sync level | What comes into Odoo |
@@ -66,7 +66,7 @@ that, for your own address:
 
 It is your setting, not an administrator's: nobody else can change it, and you
 can move up or down at any time. Shared mailboxes are configured by an
-administrator under Settings.
+administrator, on the mailbox.
 
 ## Reading your whole mailbox
 
@@ -96,7 +96,7 @@ shared mailbox also needs SendAs permission on the address.
 
 ## Disconnecting
 
-1. Go to **My Preferences → Mail Pro**
+1. Go to **My Preferences > Mail Pro**
 2. Click **Disconnect** and confirm
 
 This removes your stored credentials. Odoo stops sending and receiving for that

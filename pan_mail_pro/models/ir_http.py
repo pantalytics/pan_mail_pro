@@ -155,6 +155,31 @@ def warn_if_schema_behind(env, logger, flow):
 # that are under every "not connected" the Inbox answers.
 EXPECTED = (UserError, AccessDenied, HTTPException)
 
+# The models whose RPC methods are this module's screens: every `pan.mail.*`
+# (the Inbox's `pan.mail.conversation`, drafts, the settings and mailbox
+# forms) and the composer the Inbox sends with.
+INBOX_MODEL_PREFIX = 'pan.mail.'
+INBOX_MODELS = ('mail.compose.message',)
+RPC_PATHS = ('/web/dataset/call_kw', '/web/dataset/call_button')
+THIS_FILE = __file__
+
+
+def _is_inbox_rpc(req):
+    """Is this request a call to one of this module's RPC methods?"""
+    httprequest = getattr(req, 'httprequest', None)
+    path = getattr(httprequest, 'path', '') or ''
+    if not isinstance(path, str) or not path.startswith(RPC_PATHS):
+        return False
+    params = getattr(req, 'params', None)
+    model = params.get('model') if isinstance(params, dict) else None
+    return isinstance(model, str) and (
+        model.startswith(INBOX_MODEL_PREFIX) or model in INBOX_MODELS)
+
+
+def _ours(filename):
+    """A frame of this module's code, other than the error handler itself."""
+    return 'pan_mail_pro' in filename and filename != THIS_FILE
+
 
 class IrHttp(models.AbstractModel):
     _inherit = 'ir.http'
@@ -192,14 +217,18 @@ class IrHttp(models.AbstractModel):
 
     @classmethod
     def _handle_error(cls, exception):
-        """A request that failed inside this module leaves a row in
-        `pan.mail.error` (code `inbox.rpc_failed`) before Odoo answers it.
+        """A call to one of this module's RPC methods that failed leaves a
+        row in `pan.mail.error` (code `inbox.rpc_failed`) before Odoo answers
+        it.
 
         The Inbox is RPC methods on `pan.mail.conversation` and the composer;
         an exception there used to reach the reader as a dialog and us never,
         because the request's transaction rolls back and the server log is
-        the customer's. Only exceptions whose traceback passes through this
-        module, and never the expected ones (`EXPECTED`).
+        the customer's. Only a call to one of `INBOX_MODELS` whose traceback
+        passes through this module, and never the expected ones
+        (`EXPECTED`). Any other request is not ours to record: a scanner's
+        `..` in a website URL failed inside Odoo's error page, and the only
+        frame of ours in it was this handler (23 rows on 15-12-2026).
         """
         cls._pan_mail_record_failure(exception)
         return super()._handle_error(exception)
@@ -209,12 +238,30 @@ class IrHttp(models.AbstractModel):
         try:
             if isinstance(exception, EXPECTED) or not request:
                 return
+            if not _is_inbox_rpc(request):
+                return
             frames = traceback.extract_tb(exception.__traceback__)
-            if not any('pan_mail_pro' in frame.filename for frame in frames):
+            if not any(_ours(frame.filename) for frame in frames):
+                return
+            if cls._pan_mail_schema_behind(exception):
                 return
             request.env['pan.mail.error']._record('inbox.rpc_failed', exception)
         except Exception:  # noqa: BLE001 - never a second failure on top of the first
             _logger.exception('[Mail Pro] Could not record the failed request')
+
+    @classmethod
+    def _pan_mail_schema_behind(cls, exception):
+        """True when the database is behind the code: the failure is the
+        upgrade nobody ran, which `schema.behind` already says once a day.
+        A row per request on top of it would bury every other code.
+
+        On a cursor of its own: the request's is in the failed transaction.
+        """
+        with request.env.registry.cursor() as cr:
+            env = request.env(cr=cr, su=True)
+            missing = warn_if_schema_behind(env, _logger, 'Inbox')
+            return (missing or isinstance(exception, SCHEMA_BEHIND)
+                    or bool(version_behind(env)))
 
     def _pan_mail_session_flags(self):
         result = {}

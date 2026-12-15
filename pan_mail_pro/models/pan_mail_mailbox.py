@@ -23,7 +23,8 @@ from .pan_mail_mailbox_cursor import SYNC_STATE_FIELDS
 from .pan_mail_domain import (
     HOST_RE, MAX_DOMAIN_LENGTH, address_key, ascii_host, normalize_address,
 )
-from .pan_mail_sync_run import short_stamp, error_text, failure_kind, failure_text, unreachable
+from .pan_mail_sync_run import (
+    CONCURRENCY_ERRORS, short_stamp, error_text, failure_kind, failure_text, unreachable)
 
 
 _logger = logging.getLogger(__name__)
@@ -2193,6 +2194,11 @@ class PanMailMailbox(models.Model):
         try:
             with self.env.cr.savepoint():
                 stall = processor.with_context(pan_mail_sync_run_id=run.id)._process_mailbox(self)
+        except CONCURRENCY_ERRORS:
+            # Another transaction wrote a row this run wrote too: not a
+            # failure of the mailbox. Raised, so Odoo retries the whole click
+            # on a fresh snapshot the way it retries any request that meets one.
+            raise
         except Exception as error:  # noqa: BLE001 - every failure is said the same way
             # Recorded the way the cron records it: the run failed, the
             # mailbox counts a failure, the ledger keeps what the provider
@@ -2425,8 +2431,8 @@ class PanMailMailbox(models.Model):
         if leaving and not self.search_count(others, limit=1):
             return
         raise UserError(_(
-            '%s sends Odoo\'s notifications. Pick the mailbox that takes over under '
-            'Settings, Mail Pro, Email Provider, Notification Mailbox first.',
+            '%s sends Odoo\'s notifications. Open the mailbox that takes over, and '
+            'switch on Notification Mailbox under Advanced first.',
             ', '.join(self.filtered('is_notification_mailbox').mapped('email'))))
 
     def _check_notification_kept(self, vals):
