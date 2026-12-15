@@ -98,8 +98,10 @@
                             <group>
                                 <group>
                                     <field name="username" placeholder="Defaults to the email address"/>
+                                    <!-- Write-only, so it opens empty: asked for only
+                                         while the account has no working login yet. -->
                                     <field name="password" password="True"
-                                           required="provider == 'imap'"/>
+                                           required="provider == 'imap' and not connected"/>
                                 </group>
                                 <group>
                                     <div class="text-muted">
