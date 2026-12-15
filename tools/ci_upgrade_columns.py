@@ -116,18 +116,23 @@ def manifest_version(ref=None):
 
 
 def _key(version):
-    return tuple(int(part) for part in version.split('.'))
+    """The module's own three numbers: a folder is named with them alone
+    (`58.0.0`, runs on every series) or, up to 19.0.32.0.0, after a series."""
+    return tuple(int(part) for part in version.split('.'))[-3:]
 
 
 def crossed_folders(base_version, version):
     """The migration folders `-u` runs going from `base_version` to `version`."""
     folders = []
+    series = version.split('.')[:2]
     for path in glob.glob(f'{MODULE}/migrations/*/'):
         name = os.path.basename(os.path.normpath(path))
         try:
             key = _key(name)
         except ValueError:
             continue
+        if name.count('.') > 2 and name.split('.')[:2] != series:
+            continue  # another series' script: Odoo never runs it here
         if _key(base_version) < key <= _key(version):
             folders.append(name)
     return sorted(folders, key=_key)
@@ -140,9 +145,10 @@ def main(merge_base):
     added = {key: spec for key, spec in after.items()
              if key not in before and key[0] in known_models}
     version = manifest_version()
+    folder = '.'.join(version.split('.')[2:])
     pre_text = ''
-    for folder in crossed_folders(manifest_version(merge_base), version):
-        for path in glob.glob(f'{MODULE}/migrations/{folder}/pre-*.py'):
+    for crossed in crossed_folders(manifest_version(merge_base), version):
+        for path in glob.glob(f'{MODULE}/migrations/{crossed}/pre-*.py'):
             pre_text += open(path, encoding='utf-8').read()
 
     failures = []
@@ -160,7 +166,7 @@ def main(merge_base):
 
     if failures:
         for name in failures:
-            print(f"::error file={MODULE}/migrations/{version}::New stored field {name} has a "
+            print(f"::error file={MODULE}/migrations/{folder}::New stored field {name} has a "
                   f"default, and no pre-migrate in migrations/{version}/ makes its column. "
                   f"Add one that calls upgrade.add_column, so -u does not rewrite every row "
                   f"while the crons run.")

@@ -340,12 +340,16 @@ delta and are still moving on the `20.0` branch.
 - **Odoo 17 and below.** Nobody asked, and the Inbox is built on 18+'s
   `@mail` store.
 - **Enterprise in CI.** No source on the runner. Hand-walked per release.
-- **A `migrations/` folder per series.** The 19.0 scripts stay on every
-  branch: Odoo never runs a folder of another series (above the target on
-  18, below the installed version on 20), the lint check only looks at the
-  manifest's own series, and the tests that drive those scripts carry
-  `@on_series('19.0')` and skip elsewhere. A fresh series has no customer
-  database to migrate, so it starts without folders of its own.
+- **A `migrations/` folder per series.** Odoo never runs a folder named after
+  another series: `19.0.43.0.0` is above the target on 18 and below the
+  installed version on 20. Since 18 and 20 have databases of their own
+  (first release 34.0.0), every script newer than that is in a folder named
+  with the module's three numbers (`migrations/43.0.0/`). Odoo reads those
+  on every series and compares the module part only, so the same bytes run
+  on all three and do not run again when a database moves from 19 to 20.
+  `tools/ci_lint.sh` refuses a new series-prefixed folder. The ones up to
+  `19.0.32.0.0` stay as they are, and the tests that drive them carry
+  `@on_series('19.0')`.
 - **Follow and Unfollow in the Inbox on 18.** 18's follower list holds the
   followers and Add Followers; the toggle is a button of the chatter's
   own, and the Inbox has no chatter. On 18 the Followers button opens the

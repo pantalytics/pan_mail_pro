@@ -61,7 +61,7 @@ REPLY_CHAIN_WALK_LIMIT = 100
 # notification's `failure_type`, so `_fail()` picks the closest of Odoo's own
 # per code rather than `unknown`, which Odoo draws as "(Exception)" (#189).
 # The sentence that says what to do is `failure_reason`, which the envelope
-# shows after it (`MailNotification._to_store_defaults`).
+# shows after it (`MailNotification._to_store_defaults`, 20: `_store_notification_fields`).
 #
 # Never `mail_email_invalid` or `mail_email_missing`: Odoo's
 # `_postprocess_sent_message` deletes an `auto_delete` mail on those two, and
@@ -1748,6 +1748,15 @@ class MailNotification(models.Model):
         `static/src/js/failure_reason.js` draws it after the headline.
         """
         return super()._to_store_defaults(target) + [
-            Store.Attr('failure_reason', predicate=lambda notification:
-                       notification.notification_status in ('bounce', 'exception')),
+            Store.Attr('failure_reason', predicate=self._is_failed_row),
         ]
+
+    def _store_notification_fields(self, res):
+        """The same line on Odoo 20, which fills a field list by this name
+        and never calls `_to_store_defaults`."""
+        super()._store_notification_fields(res)
+        res.attr('failure_reason', predicate=self._is_failed_row)
+
+    @staticmethod
+    def _is_failed_row(notification):
+        return notification.notification_status in ('bounce', 'exception')

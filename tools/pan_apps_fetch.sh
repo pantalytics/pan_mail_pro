@@ -22,13 +22,9 @@ SERIES=${2:-$(python3 -c "import ast;print('.'.join(ast.literal_eval(open('$REPO
 # pan_apps carries one Odoo series per branch, like Mail Pro. The loader
 # refuses a module whose version names another series, so the ref follows
 # the series being run. PAN_APPS_REF overrides it for every series.
-# 19.0 is the released pan_apps, the one every customer runs. 18.0 and 20.0
-# still lack the carried apps on their release branches, so the port
-# branches stay until those land there.
+# Each is the released pan_apps of that series, the one every customer runs.
 case "$SERIES" in
-    18.0) DEFAULT_REF=claude/pan-apps-18 ;;
-    19.0) DEFAULT_REF=19.0 ;;
-    20.0) DEFAULT_REF=claude/pan-apps-20 ;;
+    18.0|19.0|20.0) DEFAULT_REF=$SERIES ;;
     *) echo "pan_apps: no branch known for Odoo $SERIES; set PAN_APPS_REF" >&2; DEFAULT_REF= ;;
 esac
 PAN_APPS_REF=${PAN_APPS_REF:-$DEFAULT_REF}
