@@ -2092,7 +2092,10 @@ class PanMailMailbox(models.Model):
             action['context'] = {
                 'default_email': self.email,
                 'default_provider': self.provider,
-                'default_user_id': self.owner_user_id.id,
+                # A shared address is an account of its own: the owner may
+                # already have one, and a user holds one per provider.
+                'default_user_id': self.owner_user_id.id
+                if self._owner_rule_type() == 'personal' else False,
             }
         return action
 

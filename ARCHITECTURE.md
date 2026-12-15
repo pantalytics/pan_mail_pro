@@ -1265,6 +1265,10 @@ decide where everybody's password resets come from.
 Which credentials a mailbox runs on is asked of the provider
 (`resolve_sending_account` / `resolve_receiving_account`), never assumed by the
 caller: only Microsoft 365 lets one person send as another with their own token.
+On Gmail and IMAP/SMTP a sign-in opens its own mailbox and no other, so the
+owner's serves only an address it is signed in as. Any other mailbox is not
+signed in until its own account exists, for reading, sending, the live folder
+and every health mark alike.
 
 **The table above is the sending policy, not what the screen calls Type**
 (#371). `mailbox_type` (string "Sending policy", stored, never on screen) is

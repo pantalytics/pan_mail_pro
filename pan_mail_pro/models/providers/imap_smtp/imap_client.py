@@ -206,9 +206,12 @@ class ImapSmtpClient(models.AbstractModel):
 
         An IMAP mailbox has exactly one login, and it is the login *for that
         address*. Whether an Odoo user is attached to it (a personal mailbox) or
-        not (a shared one) changes nothing about which credentials apply, so the
-        address is looked up first and the owner is only a fallback for the case
-        where an admin filed the credentials under the user instead.
+        not (a shared one) changes nothing about which credentials apply.
+
+        The owner's account serves another address only when it logs in *as*
+        that address (an admin filed the login under the user). Any other
+        login opens the owner's own inbox, so the mailbox is not signed in,
+        the rule Gmail has (`GoogleGmailClient.resolve_receiving_account`).
         """
         if mailbox.email:
             key = address_key(mailbox.email)
@@ -219,7 +222,10 @@ class ImapSmtpClient(models.AbstractModel):
                     lambda a: address_key(a.email) == key)[:1]
             if account:
                 return account
-        return self.account_for_user(mailbox.owner_user_id)
+            own = self.account_for_user(mailbox.owner_user_id)
+            if own and address_key(own._imap_login()) == key:
+                return own
+        return self.env['pan.mail.account'].browse()
 
     # -------------------------------------------------------------------------
     # Authentication

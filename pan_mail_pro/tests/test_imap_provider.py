@@ -137,6 +137,15 @@ def imap_fetch_item(raw, uid=b'7', flags='\\Seen',
     return [(meta, raw), b')']
 
 
+def run_fetch_cron(env):
+    """The fetch cron past the setup and license gates, which are not what
+    these tests are about."""
+    with patch.object(type(env['pan.mail.setup']), 'is_ready', return_value=True), \
+            patch.object(type(env['pan.mail.license']), 'sync_allowed', return_value=True), \
+            patch.object(type(env['pan.mail.license']), 'incoming_paused', return_value=False):
+        env['pan.mail.fetcher']._cron_fetch_incoming_mail()
+
+
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestImapProvider(TransactionCase):
 
@@ -231,10 +240,34 @@ class TestImapProvider(TransactionCase):
             mailbox._get_client().resolve_sending_account(mailbox, author_user=self.user),
             account)
 
-    def test_personal_mailbox_falls_back_to_the_owners_account(self):
-        account = self._imap_account(email='imap_user@test.local', user_id=self.user.id)
-        mailbox = self._mailbox(
-            email='alias@company.test', owner_user_id=self.user.id)
+    def test_the_owners_login_serves_no_other_address(self):
+        """A login opens its own inbox. The owner of info@ signed in as
+        themselves is not signed in as info@: not to read, not to send, and
+        every screen says so."""
+        self._imap_account(email='imap_user@test.local', user_id=self.user.id)
+        mailbox = self._mailbox(owner_user_id=self.user.id)
+        client = mailbox._get_client()
+        self.assertFalse(client.resolve_receiving_account(mailbox))
+        self.assertFalse(client.resolve_sending_account(mailbox, author_user=self.user))
+        self.assertFalse(mailbox._has_working_credentials())
+        self.assertEqual(mailbox.sign_in_problem, 'Not Signed In')
+        self.assertEqual(mailbox.health_status, 'error')
+        self.assertFalse(mailbox._verify_access(), 'nothing to ask with')
+        with patch(f'{IMAP_MODULE}.imaplib.IMAP4_SSL') as dialled:
+            run_fetch_cron(self.env)
+        dialled.assert_not_called()
+
+        # Entering the address's own login signs it in. The new account is
+        # not filed under the owner, who already has one.
+        action = mailbox.action_open_account()
+        self.assertFalse(action['context']['default_user_id'])
+        account = self._imap_account()
+        self.assertEqual(client.resolve_receiving_account(mailbox), account)
+
+    def test_a_login_filed_under_the_owner_serves_the_address_it_logs_in_as(self):
+        account = self._imap_account(
+            email='imap_user@test.local', user_id=self.user.id, username='info@company.test')
+        mailbox = self._mailbox(owner_user_id=self.user.id)
         self.assertEqual(mailbox._get_client().resolve_receiving_account(mailbox), account)
 
     def test_a_connected_imap_account_makes_a_selectable_owner(self):
