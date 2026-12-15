@@ -2415,6 +2415,15 @@ key and ciphertext share the dump. `PAN_MAIL_ENCRYPTION_KEY` in the
 environment is the way out for hosts that offer one. `docs/security.md` says
 the same to customers; all encryption goes through `models/encryption_utils.py`.
 
+A decrypted token never leaves the server (#352). `pan.mail.account`'s
+`access_token`, `refresh_token` and the IMAP/SMTP `password` are
+write-only: a write encrypts through the inverse, a read returns nothing, for
+an administrator over RPC as for anyone. The provider clients read them
+through `_get_access_token()`, `_get_refresh_token()` and `_get_password()`,
+which RPC cannot call. A field is what `read`,
+`search_read`, an export and every MCP server with an admin key can ask for,
+and a refresh token is a long-lived key to somebody's mailbox.
+
 ### 9.2 Polling over webhooks
 
 Works out of the box on Odoo.sh with no public endpoint, reuses the existing

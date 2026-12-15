@@ -148,10 +148,10 @@ class TestMicrosoftTokenLifecycle(TransactionCase):
 
         self.assertEqual(token, 'fresh')
         account.invalidate_recordset()
-        self.assertEqual(account.access_token, 'fresh')
+        self.assertEqual(account._get_access_token(), 'fresh')
         # Microsoft rotates the refresh token on every refresh; the new one must
         # be stored or the next refresh replays a spent token.
-        self.assertEqual(account.refresh_token, 'rotated')
+        self.assertEqual(account._get_refresh_token(), 'rotated')
         self.assertGreater(account.token_expiry, fields.Datetime.now())
 
     def test_refresh_without_a_new_refresh_token_keeps_the_old_one(self):
@@ -166,7 +166,7 @@ class TestMicrosoftTokenLifecycle(TransactionCase):
             self.client.get_valid_token(account)
 
         account.invalidate_recordset()
-        self.assertEqual(account.refresh_token, 'still-mine')
+        self.assertEqual(account._get_refresh_token(), 'still-mine')
 
     def test_no_expiry_and_no_access_token_raises(self):
         """An account that was never authorized must say so, not return None
@@ -282,7 +282,7 @@ class TestMicrosoftTokenLifecycle(TransactionCase):
         self.assertIn('Client Secret', str(ctx.exception))
         self.assertNotIn('reconnect', str(ctx.exception).lower())
         account.invalidate_recordset()
-        self.assertEqual(account.refresh_token, 'r')
+        self.assertEqual(account._get_refresh_token(), 'r')
 
     def test_a_long_retry_after_is_not_slept_inside_the_cron(self):
         """Graph asks for two minutes: the mailbox records it and the next
@@ -346,7 +346,7 @@ class TestMicrosoftTokenLifecycle(TransactionCase):
 
         self.assertNotIn('reconnect', str(ctx.exception).lower())
         account.invalidate_recordset()
-        self.assertEqual(account.refresh_token, 'still-valid')
+        self.assertEqual(account._get_refresh_token(), 'still-valid')
 
     def test_error_body_that_is_not_json_still_raises_cleanly(self):
         """Graph fronted by a proxy can return HTML. Parsing it must not turn a
