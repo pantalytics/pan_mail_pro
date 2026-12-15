@@ -97,6 +97,7 @@ class TestSmtpOutage(TransactionCase):
             with self.subTest(error=error):
                 result = self._result(return_value=LosingSmtp(error))
                 self.assertFalse(result['success'])
+                self.assertIs(result['not_sent'], False)
                 self.assertNotEqual(result['error_code'], ERROR_UNAVAILABLE)
 
     def test_the_servers_own_answer_decides(self):
@@ -112,8 +113,10 @@ class TestSmtpOutage(TransactionCase):
                 (smtplib.SMTPDataError(452, b'insufficient storage'), ERROR_UNAVAILABLE),
                 (smtplib.SMTPDataError(554, b'spam'), None)):
             with self.subTest(error=error):
-                self.assertEqual(self._result(return_value=LosingSmtp(error))['error_code'],
-                                 expected)
+                result = self._result(return_value=LosingSmtp(error))
+                self.assertEqual(result['error_code'], expected)
+                if expected is None:
+                    self.assertTrue(result['not_sent'], 'refused in so many words')
 
     def test_reaching_the_server_is_short_while_a_person_waits(self):
         with self._smtp(side_effect=TimeoutError('timed out')) as smtp, mute_logger(*LOGGERS):

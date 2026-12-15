@@ -387,3 +387,61 @@ class MailMessage(models.Model):
             'views': [(False, 'form')],
             'target': 'current',
         }
+
+    # -------------------------------------------------------------------------
+    # Retry, behind the red envelope (static/src/js/failure_reason.js)
+    # -------------------------------------------------------------------------
+
+    def _pan_mail_may_retry(self):
+        """Whose answer a failed mail of this message is: its author's, or an
+        administrator's. Reading the message is not enough, a colleague who
+        follows the record does that too."""
+        self.ensure_one()
+        user = self.env.user
+        return bool(user._is_internal() and (
+            user.has_group('base.group_system')
+            or (self.author_id and self.author_id == user.partner_id)))
+
+    def _pan_mail_retryable(self):
+        """The mails of this message that failed, certainly did not leave, and
+        whose failure nobody dismissed. Never one that is queued, being sent,
+        sent or cancelled (its state), nor one a provider took without
+        answering (`x_retry_safe`)."""
+        self.ensure_one()
+        if 'mail.resend.message' in self.env:
+            # Odoo 18 has its own Resend behind the envelope.
+            return self.env['mail.mail'].sudo().browse()
+        failed = self.env['mail.notification'].sudo().search([
+            ('mail_message_id', '=', self.id), ('notification_type', '=', 'email'),
+            ('notification_status', '=', 'exception')]).mail_mail_id
+        return failed.filtered(lambda mail: mail.state == 'exception' and mail.x_retry_safe)
+
+    def pan_mail_can_retry(self):
+        """Does the popover draw Retry for the reader?"""
+        self.ensure_one()
+        self.check_access('read')
+        return self._pan_mail_may_retry() and bool(self._pan_mail_retryable())
+
+    def pan_mail_retry(self):
+        """Put this message's failed mails back on the queue, and run it.
+
+        The same rows Odoo's own Retry takes, so the sender and the
+        recipients are the first send's, and the route asks again whether the
+        author may use that mailbox (`mail.mail._resolve_route`), whoever
+        pressed. The rows are locked: of two clicks at once the second finds
+        nothing left to do. Returns whether anything was queued.
+        """
+        self.ensure_one()
+        self.check_access('read')
+        if not self._pan_mail_may_retry():
+            raise AccessError(_('Only the author or an administrator can send this mail again.'))
+        mails = self._pan_mail_retryable()
+        if not mails:
+            return False
+        self.env.flush_all()
+        self.env.cr.execute(
+            "SELECT id FROM mail_mail WHERE id IN %s AND state = 'exception' "
+            "FOR UPDATE SKIP LOCKED", [tuple(mails.ids)])
+        mails = mails.browse([row[0] for row in self.env.cr.fetchall()])
+        mails.mark_outgoing()
+        return bool(mails)

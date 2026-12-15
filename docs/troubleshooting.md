@@ -76,9 +76,12 @@ tried again after 5 minutes, then less often, for four hours.
 
 ### A mail was not sent
 
-The message has a red envelope; click it for the reason. An administrator
-sends the mail again with **Retry** under **Settings > Technical > Email >
-Emails**. It stays under **Issues** until it is sent or cancelled.
+The message has a red envelope; click it for the reason. The person who wrote
+it, or an administrator, presses **Retry** there to send it again (on Odoo 18:
+**Resend**). Without a button the mail may have arrived: look in Sent in your
+mail app first. An administrator can still send it again with **Retry** under
+**Settings > Technical > Email > Emails**. A failed mail stays under **Issues**
+until it is sent or cancelled.
 
 ### Gmail: "Request had insufficient authentication scopes"
 
@@ -122,10 +125,11 @@ what the provider said. When a run gets through, they hear that too, and the
 mail it missed comes in. **Run Now** on the mailbox's Sync level tries at
 once.
 
-### "Notification Mailbox Signed Out"
+### Odoo's own email fails, other mailboxes are fine
 
-**Cause:** The mailbox that sends Odoo's own email lost its sign-in. Nothing
-is synced until that works again, also for mailboxes that are fine.
+**Cause:** The mailbox that sends Odoo's own email lost its sign-in. It is
+red under **Settings > Mail Pro > Mailboxes**. The other mailboxes keep
+syncing.
 
 **Solution:** Sign that mailbox in again, or pick another one under
 **Settings > Mail Pro > Email Provider > Notification Mailbox**.

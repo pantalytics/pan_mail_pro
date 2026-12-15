@@ -13,7 +13,8 @@ from unittest.mock import patch
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.pan_mail_pro.models.mail_mail import NOTIFICATION_PENDING_REASON, RoutingError
-from odoo.addons.pan_mail_pro.models.pan_mail_sync_run import failure_kind, failure_text
+from odoo.addons.pan_mail_pro.models.pan_mail_setup import FIRST_RUN_DONE_PARAM
+from odoo.addons.pan_mail_pro.models.pan_mail_sync_run import failure_kind
 
 from .common import groups_field
 
@@ -106,29 +107,99 @@ class TestAdminNotificationMailbox(TransactionCase):
         self.assertEqual(mailbox, self.admin_mailbox)
         self.assertIsNone(account)
 
-    def test_the_admin_signed_out_is_what_a_healthy_mailbox_says(self):
-        """The admin's revoked sign-in stopped everyone's sync under "still
-        being set up (Step 5 of 5)", and anna@ read "Provider Refused" with
-        Check Access, which changes nothing (explored 15 Dec)."""
-        healthy = self.colleague_mailbox
-        healthy.write({'state': 'active', 'sync_enabled': True})
+    # -- its sign-in expires -------------------------------------------------
+
+    def _sign_out_admin(self):
+        """A provider set up, both mailboxes syncing, the admin signed out."""
         Provider = self.env['pan.mail.provider']
         if not Provider.current():
             Provider.create({'provider': 'outlook'})
+        (self.admin_mailbox | self.colleague_mailbox).write(
+            {'state': 'active', 'sync_enabled': True})
         self.env['pan.mail.account'].sudo().search(
             [('user_id', '=', self.admin.id)]).write(
             {'refresh_token': False, 'access_token': False})
-        with patch.object(type(self.env['pan.mail.setup']), 'credentials_set', return_value=True):
+
+    def _cron(self):
+        """The mailboxes one run of the fetch cron read."""
+        read = self.env['pan.mail.mailbox']
+
+        def process(fetcher, mailbox):
+            nonlocal read
+            read |= mailbox
+        with patch.object(type(self.env['pan.mail.setup']), 'credentials_set',
+                          return_value=True), \
+                patch.object(type(self.env['pan.mail.fetcher']), '_process_mailbox', process), \
+                patch.object(type(self.env['pan.mail.mailbox']), '_verify_access'):
             self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
-        self.assertEqual(healthy.state, 'error')
-        self.assertIn('admin@fallback.test', healthy.error_message)
-        self.assertNotIn('set up', healthy.error_message)
-        kind = failure_kind(healthy.error_message)
-        self.assertEqual(kind, 'system_signed_out')
-        words, sentence, fix = failure_text(kind)
-        self.assertEqual(words, 'Notification Mailbox Signed Out')
-        self.assertEqual(healthy.status_message, sentence)
-        self.assertEqual(fix, 'provider')
+        return read
+
+    def test_an_expired_sender_does_not_stop_a_healthy_mailbox(self):
+        self._sign_out_admin()
+        # What the stop left on it before this version goes with the next run.
+        self.colleague_mailbox.write({'state': 'error', 'error_message': 'stopped'})
+        read = self._cron()
+        self.assertIn(self.colleague_mailbox, read)
+        self.assertNotIn(self.admin_mailbox, read, 'its own sign-in is gone')
+        self.assertEqual(self.colleague_mailbox.state, 'active')
+        self.assertFalse(self.colleague_mailbox.error_message)
+
+    def test_the_expired_sender_stays_red_and_its_mail_fails(self):
+        self._sign_out_admin()
+        self._cron()
+        self.assertFalse(self.env['pan.mail.setup'].answers()['mailboxes'],
+                         'the heartbeat still hears it')
+        self.assertTrue(self.admin_mailbox.sign_in_problem)
+        self.assertTrue(self.settings().x_mailboxes_broken)
+        with self.assertRaises(RoutingError) as raised:
+            self.invitation()._resolve_route()
+        self.assertIn('Admin', str(raised.exception))
+
+    def test_a_ticked_sender_is_the_same(self):
+        self.admin_mailbox.is_notification_mailbox = True
+        self._sign_out_admin()
+        self.assertTrue(self.settings().x_mailboxes_broken)
+        self.assertIn(self.colleague_mailbox, self._cron())
+
+    def test_run_now_and_the_way_back_follow_the_same_gate(self):
+        self._sign_out_admin()
+        Setup = self.env['pan.mail.setup']
+        with patch.object(type(Setup), 'credentials_set', return_value=True):
+            self.assertTrue(Setup.is_ready())
+            self.assertEqual(Setup.phase(), 'syncing')
+
+    def test_the_other_gates_have_no_exception(self):
+        self._sign_out_admin()
+        self.assertFalse(self.env['pan.mail.setup'].answers(provider='gmail')['provider'])
+        with patch.object(type(self.env['pan.mail.setup']), 'credentials_set',
+                          return_value=False):
+            self.assertFalse(self.env['pan.mail.setup'].is_ready())
+        self.env['pan.mail.domain'].set_domains([])
+        self.assertFalse(self._cron())
+        self.assertIn('still being set up', self.colleague_mailbox.error_message)
+
+    def test_no_sender_at_all_still_stops(self):
+        self._sign_out_admin()
+        (self.admin_mailbox | self.dedicated).active = False
+        self.assertFalse(self._cron())
+        self.assertEqual(self.colleague_mailbox.state, 'error')
+
+    def test_before_the_first_run_is_done_it_still_stops(self):
+        self._sign_out_admin()
+        (self.admin_mailbox | self.colleague_mailbox | self.dedicated).write(
+            {'sync_enabled': False})
+        params = self.env['ir.config_parameter'].sudo()
+        params.set_param(FIRST_RUN_DONE_PARAM, False)
+        Setup = self.env['pan.mail.setup']
+        with patch.object(type(Setup), 'credentials_set', return_value=True):
+            self.assertFalse(Setup.is_ready())
+            self.assertIn('admin@fallback.test', Setup.not_ready_error())
+            # A database from before the mark: a mailbox that syncs is past it.
+            self.env.cr.execute('UPDATE pan_mail_mailbox SET sync_enabled = true WHERE id = %s',
+                                (self.colleague_mailbox.id,))
+            self.colleague_mailbox.invalidate_recordset()
+            self.assertFalse(params.get_param(FIRST_RUN_DONE_PARAM))
+            self.assertTrue(Setup.is_ready())
 
     def test_setup_that_is_open_says_so(self):
         self.env['pan.mail.domain'].set_domains([])
