@@ -1126,9 +1126,13 @@ phase (#415), so sync starts on the same answers as before. There is no partial 
 the incoming cron returns without fetching, "Try again" refuses with the step
 that is missing, and internal notifications queue with a readable reason instead
 of being cancelled. Nothing here has an opinion once the phase is `syncing`.
-That holds after setup too: while the mailbox that sends the system email is
-signed out, every mailbox stops, and each says which one it waits for
-(`not_ready_error`, the red row "Notification Mailbox Signed Out").
+One answer may come undone without taking the phase back: the sign-in of the
+mailbox that sends the system email expiring after the first run
+(`_sender_signed_out_since`, read by `blocking_step`). The other mailboxes keep
+syncing, that one does not and is red with its fix, and the mail it should send
+fails with its own reason. An empty domain list, a provider without its
+registration, or no mailbox for system email at all still stop everything.
+`answers()` is unchanged, so the heartbeat's `setup` still says it is down.
 
 Three properties are worth naming, because each was a bug first:
 

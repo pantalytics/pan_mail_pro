@@ -223,8 +223,24 @@ class PanMailSetup(models.AbstractModel):
             answers = self.answers()
         for code, label in STEPS:
             if not answers.get(code):
+                if code == 'mailboxes' and self._sender_signed_out_since():
+                    continue
                 return PAGE_NUMBER[code], code, label
         return None
+
+    @api.model
+    def _sender_signed_out_since(self):
+        """Is the last step open only because a sign-in expired after set-up?
+
+        The step holds the sync back until the internal domains are answered
+        and system email has a way out. A sign-in that expires later undoes
+        neither: that mailbox is red with its fix and the mail it should send
+        fails with its own reason, while stopping everybody else's sync said
+        nothing more and lost them a day. Only where there *is* a mailbox for
+        system email: with none at all the step was never answered, or was
+        taken back. The provider and the domains have no such exception.
+        """
+        return self.first_run_done() and bool(self.env['mail.mail']._notification_mailbox())
 
     @api.model
     def phase(self, answers=None):
@@ -232,8 +248,10 @@ class PanMailSetup(models.AbstractModel):
 
     @api.model
     def is_ready(self, answers=None):
-        """True once all three are answered. Everything that carries mail
-        asks this rather than checking a field of its own."""
+        """True once all three are answered, and it stays true when the sign-in
+        of the notification mailbox expires after the first run
+        (`_sender_signed_out_since`). Everything that carries mail asks this
+        rather than checking a field of its own."""
         return self.phase(answers) == PHASE_SYNCING
 
     @api.model
@@ -631,11 +649,9 @@ class PanMailSetup(models.AbstractModel):
     def not_ready_error(self):
         """The message shown to whoever tried to sync too early.
 
-        Setup that was finished and came undone says what came undone: the
-        mailbox that sends the system email lost its sign-in, and a healthy
-        mailbox that reads "still being set up" for it sends its owner
-        looking at their own. `pan_mail_sync_run` reads the kind off these
-        words for the red row."""
+        During the first run the mailbox that sends the system email can be
+        there and signed out: that is said, with its address, because "still
+        being set up" sends the owner of another mailbox looking at their own."""
         blocking = self.blocking_step()
         mailbox = self.env['mail.mail']._notification_mailbox()
         if blocking and blocking[1] == 'mailboxes' and mailbox:
