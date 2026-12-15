@@ -219,7 +219,8 @@ class TestImapProvider(TransactionCase):
         self.assertTrue(account.password_encrypted)
         self.assertNotIn('hunter2', account.password_encrypted)
         account.invalidate_recordset()
-        self.assertEqual(account.password, 'hunter2')
+        self.assertEqual(account._get_password(), 'hunter2')
+        self.assertFalse(account.password)
 
     def test_account_resolves_by_address_for_send_and_receive(self):
         account = self._imap_account()

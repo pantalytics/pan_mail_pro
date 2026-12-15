@@ -468,7 +468,8 @@ class MicrosoftGraphClient(models.AbstractModel):
     @api.model
     def refresh_access_token(self, account):
         """Refresh access token using refresh token"""
-        if not account.refresh_token:
+        refresh_token = account._get_refresh_token()
+        if not refresh_token:
             raise UserError(_('No refresh token available. Please reconnect your Microsoft account.'))
 
         config = self._account_config(account)
@@ -476,7 +477,7 @@ class MicrosoftGraphClient(models.AbstractModel):
 
         data = {
             'client_id': config['client_id'],
-            'refresh_token': account.refresh_token,
+            'refresh_token': refresh_token,
             'grant_type': 'refresh_token',
         }
         # A public client refreshes with its client id alone (measured
@@ -495,7 +496,7 @@ class MicrosoftGraphClient(models.AbstractModel):
             # sudo(): the token fields have groups='base.group_system'
             account.sudo().write({
                 'access_token': token_data.get('access_token'),
-                'refresh_token': token_data.get('refresh_token') or account.refresh_token,
+                'refresh_token': token_data.get('refresh_token') or refresh_token,
                 'token_expiry': expiry,
             })
 
@@ -564,10 +565,11 @@ class MicrosoftGraphClient(models.AbstractModel):
                 _logger.info(f"Token expired for {account.email}, refreshing...")
                 return self.refresh_access_token(account)
 
-        if not account.access_token:
+        access_token = account._get_access_token()
+        if not access_token:
             raise UserError(_('No access token available. Please connect your Microsoft account.'))
 
-        return account.access_token
+        return access_token
 
     @api.model
     def test_connection(self, account):

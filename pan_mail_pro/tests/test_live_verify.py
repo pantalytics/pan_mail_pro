@@ -294,9 +294,9 @@ class TestVerifyRoundTrip(HttpCase):
         self.assertIn(str(self.account.id), stored[VERIFIED]['accounts'])
         self.assertNotIn(PENDING, stored, 'the nonce is spent')
         self.account.invalidate_recordset()
-        self.assertEqual(self.account.access_token, 'at-before',
+        self.assertEqual(self.account._get_access_token(), 'at-before',
                          'the tokens of a confirm round are dropped')
-        self.assertEqual(self.account.refresh_token, 'rt-before')
+        self.assertEqual(self.account._get_refresh_token(), 'rt-before')
 
     def test_another_sign_in_is_refused_by_name(self):
         """The administrator with Nora's Odoo session and their own Microsoft
@@ -376,5 +376,5 @@ class TestVerifyRoundTrip(HttpCase):
             response = self._callback(code='authcode', state='nonce-connect')
         self.assertEqual(response.status_code, 303, 'connected, and straight back')
         self.account.invalidate_recordset()
-        self.assertEqual(self.account.access_token, 'at-round')
+        self.assertEqual(self.account._get_access_token(), 'at-round')
         self.assertNotIn(VERIFIED, self._stored(), 'a connect is not a confirm')

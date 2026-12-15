@@ -398,8 +398,8 @@ class TestOAuthCallback(HttpCase):
         account.invalidate_recordset()
         self.assertEqual(len(account), 1)
         self.assertEqual(account.email, 'nora@company.test')
-        self.assertEqual(account.access_token, 'at-a')
-        self.assertEqual(account.refresh_token, 'rt-a')
+        self.assertEqual(account._get_access_token(), 'at-a')
+        self.assertEqual(account._get_refresh_token(), 'rt-a')
 
     def test_a_mailbox_that_cannot_be_claimed_is_said_and_in_the_ledger(self):
         """The credentials are the point and the mailbox the convenience: a

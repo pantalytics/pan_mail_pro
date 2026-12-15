@@ -265,7 +265,7 @@ class TestGoogleProvider(TransactionCase):
             'gmail', self.user, 'gmail_user@test.local', 'AT1', 'RT1',
             fields.Datetime.now() + timedelta(hours=1))
         self.assertEqual(acc.provider, 'gmail')
-        self.assertEqual(acc.refresh_token, 'RT1')
+        self.assertEqual(acc._get_refresh_token(), 'RT1')
 
         # Re-authorizing: Google omits the refresh token, and the same account
         # must be reused, not duplicated.
@@ -274,8 +274,8 @@ class TestGoogleProvider(TransactionCase):
             fields.Datetime.now() + timedelta(hours=1))
         self.assertEqual(again, acc)
         again.invalidate_recordset()
-        self.assertEqual(again.access_token, 'AT2')
-        self.assertEqual(again.refresh_token, 'RT1')  # preserved
+        self.assertEqual(again._get_access_token(), 'AT2')
+        self.assertEqual(again._get_refresh_token(), 'RT1')  # preserved
         self.assertEqual(
             Account.search_count([('user_id', '=', self.user.id), ('provider', '=', 'gmail')]), 1)
 
@@ -763,8 +763,8 @@ class TestGoogleProvider(TransactionCase):
 
         self.assertEqual(token, 'fresh')
         account.invalidate_recordset()
-        self.assertEqual(account.access_token, 'fresh')
-        self.assertEqual(account.refresh_token, 'the-refresh')
+        self.assertEqual(account._get_access_token(), 'fresh')
+        self.assertEqual(account._get_refresh_token(), 'the-refresh')
 
     def test_invalid_grant_tells_the_user_to_reconnect(self):
         """A revoked/expired refresh token must surface as a reconnect prompt,
