@@ -1169,6 +1169,10 @@ Three properties are worth naming, because each was a bug first:
   reply is the next emailed message on the same contact from somebody else
   (Check Now runs the mailbox once); after `REPLY_WAIT` it reads No Reply
   Yet. On a copy the mail goes to the catcher (§9.9) and the run carries on.
+  The later steps show from the start, grey until their turn, and any other
+  mailbox whose sync was never on has the same page (`_shows_first_steps`).
+  A mailbox made with New syncs from Save and has the test mail and the reply
+  as a card on its ordinary page, until mail came in (`_shows_mail_steps`).
   No model: the address and the message are two columns on the mailbox,
   and the reply is found, not stored.
   **Writing from the mailbox ends it too** (19.0.58.2.0). Somebody who skips
