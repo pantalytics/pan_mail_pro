@@ -60,12 +60,21 @@ lasts for good when pan_apps is not on the addons path at all, because
 `-u pan_mail_pro` then refuses ("depends on pan_apps, but this module is not
 available"). So pan_apps is attached before the pull, never after, and a
 Mail Pro that did not upgrade is checked for a missing pan_apps first.
-Measured by `tools/ci_pan_apps_migration.sh` (19.0.54.0.0 to 19.0.57.0.0):
+Measured by `tools/ci_pan_apps_migration.sh` (19.0.54.0.0 to 19.0.57.0.0, and 20.0.42.2.1 to 20.0.60.0.2):
 `-u` exits 255 with "You try to upgrade the module pan_mail_pro that depends
 on the module: pan_apps. But this module is not available in your system."
 and leaves `latest_version` at the old one; a plain start then loads without
-Mail Pro, the forms still render, and every mail goes to the `[Mail Pro]
-SMTP Disabled` server and ends in `exception`, not sent.
+Mail Pro, and every mail goes to the `[Mail Pro] SMTP Disabled` server and
+ends in `exception`, not sent. In the browser (Odoo 20, 20.0.42.2.1 to
+20.0.60.0.2) the home screen, Apps, Discuss and the CRM open, but every form
+Mail Pro adds a field to ends in an error dialog: every contact, Settings and
+My Preferences ("x_email_sync_blocked field is undefined").
+
+**Getting out of it.** Nothing is lost: the tables, the credentials and the
+pairing are still there. Put pan_apps on the addons path, run
+`-u pan_mail_pro`, and every check of that script passes on the same
+database. Mail that failed meanwhile stays failed until somebody sends it
+again.
 
 **How the 19.0.57.0.1 release went (2026-12-14).** pan_apps attached on all
 fourteen instances first, backups, then the merge into `19.0`. The webhook
