@@ -658,6 +658,7 @@ class MailProOAuthController(http.Controller):
                 'provider': provider,
                 'owner_user_id': user.id,
                 'sync_enabled': request.env['pan.mail.setup'].first_run_done(),
+                'sync_starts_on_send': not request.env['pan.mail.setup'].first_run_done(),
             })
             user.sudo().write({'x_default_mailbox_id': mailbox.id})
             _logger.info('[OAuth] Created personal mailbox %s for %s', email, user.login)

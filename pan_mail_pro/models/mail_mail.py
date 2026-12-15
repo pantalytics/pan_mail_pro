@@ -920,6 +920,8 @@ class MailMail(models.Model):
         """
         self.ensure_one()
         self.sudo().write({'state': 'sent'})
+        # Asked before the bookkeeping, which may delete this mail.
+        starts_sync = self._may_start_sync(mailbox, account)
         try:
             with self.env.cr.savepoint():
                 self.sudo()._record_sent(result, mailbox, account, reply_context, batch=batch)
@@ -930,6 +932,13 @@ class MailMail(models.Model):
                 self.env['pan.mail.error']._resolve(mailbox, SEND_FLOWS)
         except Exception as e:  # noqa: BLE001 - the mail went out; this must not undo it
             self._after_send_failed(e, mailbox, account)
+        if starts_sync:
+            # In a savepoint of its own: not worth the rows written above.
+            try:
+                with self.env.cr.savepoint():
+                    mailbox.sudo()._start_sync_after_send()
+            except Exception as e:  # noqa: BLE001 - the next mail tries again
+                self._after_send_failed(e, mailbox, account)
         if post_send_callback:
             # Odoo's queue passes one that reports cron progress, which may
             # commit: no savepoint around it, only the same guard.
@@ -937,6 +946,33 @@ class MailMail(models.Model):
                 post_send_callback(self)
             except Exception as e:  # noqa: BLE001
                 self._after_send_failed(e, mailbox, account)
+
+    def _may_start_sync(self, mailbox, account):
+        """Is this a person writing from a mailbox whose sync was never on?
+
+        Not Odoo's own mail, whatever mailbox carries it: during the first run
+        the admin's own also sends the notifications. So a comment, written by
+        an internal user, that is not a notification to a colleague. Not the
+        first run's test mail either: that one waits for its reply and Start
+        Sync. Never raises: the mail is out.
+        """
+        try:
+            with self.env.cr.savepoint():
+                box = mailbox.sudo()
+                if not account or not box.sync_starts_on_send or box.sync_enabled:
+                    return False
+                mail = self.sudo()
+                message = mail.mail_message_id
+                if mail.env.context.get('pan_mail_test_mail') \
+                        or message == box.test_mail_message_id:
+                    return False
+                return bool(
+                    message.message_type == 'comment'
+                    and message.author_id.user_ids.filtered(lambda user: not user.share)
+                    and not mail._is_internal_user_notification())
+        except Exception as e:  # noqa: BLE001
+            self._after_send_failed(e, mailbox, account)
+            return False
 
     def _after_send_failed(self, error, mailbox, account):
         _logger.warning(

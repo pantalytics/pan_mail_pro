@@ -1171,6 +1171,16 @@ Three properties are worth naming, because each was a bug first:
   Yet. On a copy the mail goes to the catcher (§9.9) and the run carries on.
   No model: the address and the message are two columns on the mailbox,
   and the reply is found, not stored.
+  **Writing from the mailbox ends it too** (19.0.58.2.0). Somebody who skips
+  the test mail and mails a customer from the chatter expects the answer, so
+  the first mail a person sends from a mailbox the first run made switches
+  its sync on, at the level it has, as Start Sync does, and leaves one line
+  in the mailbox's chatter (`_start_sync_after_send`). Not for the test mail,
+  Odoo's own mail or a copy. `sync_starts_on_send` marks such a mailbox: set
+  where the first run makes one, cleared by any write to `sync_enabled`. So a
+  sync somebody switched off stays off, and mailboxes from before this
+  version, which have no mark, are left alone. It runs after the mail is out,
+  in its own savepoint, and skips when a row it needs is locked.
 - **Half a provider is no provider.** Choosing one and filling in its
   application registration were two steps; a provider without its registration
   cannot do anything, so they are one answer. Two steps that can never be

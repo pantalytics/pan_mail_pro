@@ -481,6 +481,7 @@ class PanMailSetup(models.AbstractModel):
             'provider': provider,
             'owner_user_id': user.id,
             'sync_enabled': self.first_run_done(),
+            'sync_starts_on_send': not self.first_run_done(),
         })
         user.sudo().write({'x_default_mailbox_id': mailbox.id})
         self.propose_notification_mailbox(user, account.email)

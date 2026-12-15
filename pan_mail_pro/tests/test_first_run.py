@@ -448,3 +448,139 @@ class TestFirstRunTestMail(_FirstRun):
             TEST_INBOX_URL_PARAM, 'https://mailhog.example.test')
         self.assertEqual(self.mailbox.action_open_row('open_test_inbox')['url'],
                          'https://mailhog.example.test')
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestFirstSendStartsSync(_FirstRun):
+    """Somebody skips the test mail and writes a customer: the answer has to
+    come in, so that mail starts the sync. Only that mail."""
+
+    def setUp(self):
+        super().setUp()
+        self.connect_pantalytics()
+        self.sign_in()
+        self.save_domains()
+        self.mailbox = self.setup_model.first_run_mailbox()
+        self.customer = self.env['res.partner'].create(
+            {'name': 'Customer', 'email': 'customer@client.test'})
+        client = type(self.env['microsoft.graph.client'])
+        sender = patch.object(client, 'send_message', autospec=True, return_value={
+            'success': True, 'error': None, 'error_code': None,
+            'message_id': '<sent@test>', 'thread_id': 'CONV'})
+        self.sender = sender.start()
+        self.addCleanup(sender.stop)
+
+    def mail(self, user=None, to=None, mailbox=None, **vals):
+        """One chatter message, sent."""
+        to = to or self.customer
+        message = self.customer.with_user(user or self.admin).with_context(
+            send_from_mailbox_id=(mailbox or self.mailbox).id, mail_post_autofollow=False,
+        ).sudo().message_post(**dict({
+            'body': 'Hello', 'partner_ids': to.ids, 'message_type': 'comment',
+            'subtype_xmlid': 'mail.mt_comment',
+            'author_id': (user or self.admin).partner_id.id}, **vals))
+        self.env['mail.mail'].sudo().search(
+            [('mail_message_id', '=', message.id), ('state', '=', 'outgoing')]).send()
+        self.assertTrue(self.sender.called, 'the mail went out')
+        self.mailbox.invalidate_recordset()
+        return message
+
+    def lines(self, mailbox):
+        return [m for m in mailbox.sudo().message_ids.mapped('body') if 'Sync started' in m]
+
+    def test_the_first_mail_a_person_sends_starts_the_sync(self):
+        self.assertFalse(self.mailbox.sync_enabled)
+        self.mail()
+        self.assertTrue(self.mailbox.sync_enabled)
+        self.assertEqual(self.mailbox.sync_level, 'replies')
+        self.assertTrue(self.setup_model.first_run_done())
+        self.mail()
+        self.assertEqual(len(self.lines(self.mailbox)), 1, 'said once')
+
+    def test_an_ordinary_user_s_mailbox_starts_too(self):
+        colleague = self.env['res.users'].sudo().with_context(no_reset_password=True).create({
+            'name': 'Colleague', 'login': 'colleague@jmbbv.test',
+            'email': 'colleague@jmbbv.test',
+            groups_field(self.env): [(6, 0, [self.env.ref('base.group_user').id])]})
+        self.env['pan.mail.account'].sudo().create({
+            'email': 'colleague@jmbbv.test', 'provider': 'outlook', 'user_id': colleague.id,
+            'refresh_token': 'fake-refresh', 'access_token': 'fake-access'})
+        mailbox = self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'colleague@jmbbv.test', 'provider': 'outlook',
+            'owner_user_id': colleague.id, 'sync_enabled': False,
+            'sync_starts_on_send': True})
+        self.mail(user=colleague, mailbox=mailbox)
+        mailbox.invalidate_recordset()
+        self.assertTrue(mailbox.sync_enabled)
+        self.assertEqual(len(self.lines(mailbox)), 1)
+
+    def test_a_sync_somebody_switched_off_stays_off(self):
+        self.mailbox.sync_enabled = True
+        self.mailbox.sync_enabled = False
+        self.mail()
+        self.assertFalse(self.mailbox.sync_enabled)
+
+    def test_a_mailbox_from_before_this_version_stays_off(self):
+        """After an upgrade the mark is NULL on every row."""
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE pan_mail_mailbox SET sync_starts_on_send = NULL')
+        self.env.invalidate_all()
+        self.mail()
+        self.assertFalse(self.mailbox.sync_enabled)
+
+    def test_the_test_mail_keeps_its_own_step(self):
+        self.mailbox.test_mail_to = 'rene.klercq@gmail.com'
+        self.mailbox.action_send_test_mail()
+        self.env['mail.mail'].sudo().search([('state', '=', 'outgoing'), (
+            'mail_message_id', '=', self.mailbox.test_mail_message_id.id)]).send()
+        self.assertTrue(self.sender.called)
+        self.mailbox.invalidate_recordset()
+        self.assertFalse(self.mailbox.sync_enabled)
+
+    def test_odoo_s_own_mail_starts_nothing(self):
+        """The admin's mailbox also carries the notifications by now."""
+        self.assertTrue(self.mailbox.is_notification_mailbox)
+        self.mail(message_type='notification')
+        self.mail(author_id=self.env.ref('base.partner_root').id)
+        colleague = self.env['res.users'].sudo().with_context(no_reset_password=True).create({
+            'name': 'Colleague', 'login': 'colleague@jmbbv.test',
+            'email': 'colleague@jmbbv.test',
+            groups_field(self.env): [(6, 0, [self.env.ref('base.group_user').id])]})
+        self.mail(to=colleague.partner_id)
+        self.assertFalse(self.mailbox.sync_enabled)
+
+    def test_a_mailbox_that_cannot_sync_starts_nothing(self):
+        License = type(self.env['pan.mail.license'])
+        Mailbox = type(self.mailbox)
+        Domain = type(self.env['pan.mail.domain'])
+        with patch.object(License, 'sync_allowed', lambda self: False):
+            self.assertFalse(self.mailbox.sudo()._start_sync_after_send())
+        with patch.object(Mailbox, '_has_working_credentials', lambda self: False):
+            self.assertFalse(self.mailbox.sudo()._start_sync_after_send())
+        with patch.object(Domain, 'configuration_error', lambda self: 'no domains'):
+            self.assertFalse(self.mailbox.sudo()._start_sync_after_send())
+        self.env['ir.config_parameter'].sudo().set_param('database.is_neutralized', 'True')
+        self.assertFalse(self.mailbox.sudo()._start_sync_after_send())
+        self.assertFalse(self.mailbox.sync_enabled)
+
+    def test_a_start_that_fails_leaves_the_mail_sent(self):
+        with patch.object(type(self.mailbox), '_start_sync_after_send',
+                          side_effect=ValueError('broken')):
+            message = self.mail()
+        self.assertEqual(message.sudo().notification_ids.mapped('notification_status'), ['sent'])
+        self.assertEqual(message.sudo().x_direction, 'outgoing', 'its bookkeeping stands')
+        self.assertFalse(self.mailbox.sync_enabled)
+
+    def test_a_locked_row_is_left_for_the_next_mail(self):
+        """SKIP LOCKED: no row answered, nothing waited for."""
+        cr = self.env.cr
+        execute = cr.execute
+
+        def locked(query, *args, **kwargs):
+            if 'SKIP LOCKED' in str(query):
+                query = 'SELECT id FROM pan_mail_mailbox WHERE FALSE'
+            return execute(query, *args, **kwargs)
+
+        with patch.object(cr, 'execute', locked):
+            self.assertFalse(self.mailbox.sudo()._start_sync_after_send())
+        self.assertTrue(self.mailbox.sudo()._start_sync_after_send())
