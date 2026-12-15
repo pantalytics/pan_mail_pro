@@ -3590,6 +3590,12 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   a platform that does not carry apps yet) the own key and heartbeat work
   exactly as before. A refusal through pan_apps is shown only on a row
   without a key of its own; a row with one goes back to its own heartbeat.
+  A carried section answered with neither (too_soon, bad_request, an answer
+  pan_apps could not verify) on a row without a key of its own is
+  `_pan_apps_waiting()`: `_retry_if_stuck` asks pan_apps again every
+  `RETRY_MINUTES` instead of a day later, the Settings row reads "Waiting
+  for Pantalytics" rather than a red count, and the account level and the
+  sign-in refusal say when it is asked next (`waiting_message`).
   **A database paired through Mail Pro keeps its key**: no migration moves
   it, nothing changes until pan_apps is connected, and the platform adopts
   the existing installation when pan_apps' heartbeat carries it. A copy is a

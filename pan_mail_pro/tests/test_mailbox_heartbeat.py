@@ -66,6 +66,17 @@ class TestMailboxHeartbeat(MailProTestCase):
             self.mailbox.last_sync_date, cursor,
             'the fetch cursor moved on a run that read nothing')
 
+    def test_the_cursor_is_not_labelled_as_a_run(self):
+        """Production read `last_sync_date` days behind on mailboxes whose
+        runs succeeded every minute, because it was labelled "Last synced".
+        It is the fetch cursor; the run is `last_check_date`."""
+        field = self.env['pan.mail.mailbox']._fields['last_sync_date']
+        self.assertEqual(field.string, 'Newest mail read')
+        self.assertNotIn('successful sync', field.help)
+        self.assertEqual(
+            self.env['pan.mail.mailbox']._fields['last_check_date'].string,
+            'Last checked')
+
     def test_heartbeat_moves_even_when_nothing_else_changed(self):
         """The common case: active, no error, no new mail, every minute.
 

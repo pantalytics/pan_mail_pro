@@ -90,7 +90,7 @@
                                 <!-- How to make the client: the guide, in a new
                                      tab. An icon with a name, not a sentence. -->
                                 <a class="o_mailpro_help ms-1 text-muted"
-                                   href="https://pantalytics.odoo.com/knowledge/article/116"
+                                   href="https://pantalytics.odoo.com/knowledge/article/128"
                                    target="_blank" rel="noopener" aria-label="How to create a Google app">
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4"/><path d="M12 17.5h.01"/></svg>
                                 </a>

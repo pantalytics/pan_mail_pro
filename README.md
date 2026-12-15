@@ -50,22 +50,22 @@ https://github.com/user-attachments/assets/91bb494e-696d-4ede-85b5-4ac5cc826e5c
 
 ## Installation
 
-Mail Pro is made for Odoo 19.0, Community or Enterprise. Add two
-repositories on branch `19.0`: this one and
-[odoo-pantalytics-app-store](https://github.com/pantalytics/odoo-pantalytics-app-store)
-(module `pan_apps`, which connects your Odoo to Pantalytics), install Mail
-Pro, and connect it under **Settings > Mail Pro**. Every connected Odoo
-instance gets 500 mails a month free. The full guide per host is
+Mail Pro runs on Odoo 18.0, 19.0 and 20.0, Community or Enterprise. Add
+[Pantalytics Apps](https://github.com/pantalytics/odoo-pantalytics-app-store)
+(module `pan_apps`, branch for your Odoo version), then **Apps > Pantalytics
+Apps > Activate** on Mail Pro. You approve the connection to your Pantalytics
+account and Mail Pro installs itself. On Odoo.sh add this repository as a
+submodule too. Every connected Odoo instance gets 500 mails a month free. The
+full guide per host is
 [docs/getting-started/installation.md](docs/getting-started/installation.md).
-
-Then **Apps → Update Apps List → Mail Pro → Install** on every host.
 
 ---
 
 ## Setup
 
-After installing the module, go to **Settings** → scroll to **Mail Pro** and
-click the **Pantalytics Account** row (see
+After installing, go to **Settings** → **Mail Pro**. The **Pantalytics
+Account** row is already connected when you activated through Pantalytics
+Apps; otherwise click it (see
 [docs/getting-started/connect-pantalytics.md](docs/getting-started/connect-pantalytics.md)).
 
 The page is one card of rows: a label, a grey value and a chevron, and the
