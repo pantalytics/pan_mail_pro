@@ -43,13 +43,13 @@ An administrator can invite everybody at once: select them on the Users list
 Send an email from any record in Odoo. If it does not go out, the email
 itself says why and what to do about it.
 
-## Set your default mailbox
+## Which mailbox your mail leaves from
 
-1. Go to **My Preferences > Mail Pro**
-2. Pick a mailbox in **Default mailbox**
-3. Save
+Your own mailbox, if you have one. It is pre-selected in the composer, and you
+can pick another one per email under **Send From**.
 
-That mailbox is pre-selected in the composer. You can still change it per email.
+Do you have more than one mailbox of your own? An administrator sets the one
+to use: **Settings > Users**, open the user, **Default mailbox**.
 
 ## Choose how much of your mailbox Odoo reads
 

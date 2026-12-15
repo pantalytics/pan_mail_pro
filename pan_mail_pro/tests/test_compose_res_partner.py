@@ -67,9 +67,14 @@ class TestComposeResPartner(MailProTestCase):
 
         with_sender = Composer.new({'x_send_from_mailbox_id': self.shared_mailbox.id})
         self.assertFalse(with_sender.x_setup_warning)
+        # Without a default: the only mailbox of their own, the one the send
+        # would pick, and a question once there is none.
         self.salesperson.x_default_mailbox_id = False
-        without = Composer.new({})
-        self.assertIn('Pick a default mailbox', without.x_setup_warning)
+        own = Composer.default_get(['x_send_from_mailbox_id'])
+        self.assertEqual(own['x_send_from_mailbox_id'], self.personal_mailbox.id)
+        self.assertFalse(Composer.new({}).x_setup_warning)
+        self.personal_mailbox.active = False
+        self.assertIn('Send From', Composer.new({}).x_setup_warning)
 
     def test_composer_dialog_dropdown_wins(self):
         """Full composer with explicit personal_mailbox in the dropdown."""

@@ -2013,7 +2013,8 @@ mail.mail._resolve_route()
         recipient partner who is one, or, with no partner, an email_to
         and email_cc that are all theirs, as Odoo's account alerts are)
     3. no author at all → notifications@ (same)
-    4. the author's default mailbox
+    4. the author's default mailbox, or without one the only
+       mailbox of their own that can send (never a shared one)
   Anything unanswerable raises RoutingError and the mail FAILS.
   It is never rerouted to a different sender.
       │

@@ -1403,19 +1403,13 @@ class MailMail(models.Model):
         if not author_user:
             return self._notification_route(on_copy=on_copy)
 
-        if not author_user.x_default_mailbox_id:
-            if not author_user.x_pan_mail_connected:
-                raise RoutingError(_(
-                    'User "%s" has not connected an email account yet. Open My '
-                    'Preferences, Mail Pro, and press Connect Mailbox.'
-                ) % author_user.name)
-            raise RoutingError(_(
-                'User "%s" has no default mailbox. Open My Preferences, Mail Pro, '
-                'and pick the address to send from.'
-            ) % author_user.name)
-
-        return self._mailbox_route(
-            author_user.x_default_mailbox_id, author_user, on_copy)
+        # Their default, or without one the only mailbox of their own that can
+        # send. Never a shared one or a colleague's: that is a choice.
+        mailbox = author_user._pan_mail_default_sender(archived_ok=on_copy)
+        if not mailbox:
+            raise RoutingError(author_user._pan_mail_no_sender_error(
+                archived_ok=on_copy))
+        return self._mailbox_route(mailbox, author_user, on_copy)
 
     def _mailbox_route(self, mailbox, author_user, on_copy=False):
         """A named mailbox and the credentials it sends with, or RoutingError.

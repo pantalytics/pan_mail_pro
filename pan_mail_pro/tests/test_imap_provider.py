@@ -1138,6 +1138,31 @@ class TestImapOutgoingRouting(TransactionCase):
         self.assertEqual(smtp.sent[0]['from'], 'sales@company.test')
         self.assertTrue(self._wire_message_id(mail))
 
+    def test_a_mail_without_a_default_mailbox_leaves_from_the_own_one(self):
+        """Nothing sets a default on IMAP, so this is every chatter mail."""
+        self.user.x_default_mailbox_id = False
+        mail = self.env['mail.mail'].create({
+            'subject': 'Plain', 'body_html': '<p>x</p>',
+            'email_to': 'customer@example.com',
+            'author_id': self.user.partner_id.id,
+        })
+        smtp = FakeSmtp()
+        with patch(f'{IMAP_MODULE}.smtplib.SMTP_SSL', return_value=smtp), \
+                patch(f'{IMAP_MODULE}.imaplib.IMAP4_SSL', return_value=FakeImap()):
+            mail.send()
+        self.assertEqual(mail.state, 'sent', mail.failure_reason)
+        self.assertEqual(smtp.sent[0]['from'], 'sales@company.test')
+
+    def test_the_composer_names_no_button_imap_does_not_have(self):
+        """No sign-in screen on IMAP, so no Connect Mailbox to press."""
+        self.env['pan.mail.provider'].search([]).unlink()
+        self.env['pan.mail.provider'].create({'provider': 'imap'})
+        stranger = self.env['res.users'].create({
+            'name': 'Bob', 'login': 'bob@test.local', 'email': 'bob@test.local'})
+        warning = self.env['mail.compose.message'].with_user(stranger).new({}).x_setup_warning
+        self.assertNotIn('Connect', warning)
+        self.assertNotIn('My Preferences', stranger._pan_mail_no_sender_error())
+
     def test_sent_message_id_is_stored_for_dedup(self):
         """The incoming sync skips anything whose Message-ID it already has;
         that only works if the send recorded one."""
