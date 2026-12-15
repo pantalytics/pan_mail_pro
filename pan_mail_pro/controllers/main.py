@@ -10,7 +10,7 @@ from ..models.mail_provider_client import (
     get_provider_client,
     oauth_redirect_uri,
 )
-from ..models.pan_mail_domain import normalize_address
+from ..models.pan_mail_domain import address_domain, display_host, normalize_address
 from ..models.pan_mail_license import CONNECT_BACK_KEY
 from ..models.pan_mail_provider import MS_APP_SESSION_KEY, SIGN_IN_OUTCOME_KEY
 from ..models.res_users import (
@@ -384,6 +384,11 @@ class MailProOAuthController(http.Controller):
                     'oauth.tenant_mismatch', level='warning', detail=refusal)
                 return _result_page(False, _('Connection Failed'), refusal)
 
+            # A first sign-in at this address, not a reconnect: only then may
+            # it say anything about the internal domains (below).
+            first_time = not request.env['pan.mail.account'].sudo().with_context(
+                active_test=False).search_count(
+                    [('provider', '=', provider)] + address_domain('email', email), limit=1)
             account = request.env['pan.mail.account'].sudo()._store_tokens(
                 provider, user, email,
                 tokens['access_token'], tokens.get('refresh_token'), tokens['token_expiry'],
@@ -412,10 +417,13 @@ class MailProOAuthController(http.Controller):
             # connection into "Connection Failed" nor leave a half-created
             # row behind: Odoo validates after the INSERT, and a swallowed
             # exception would commit it, past the very gate that refused.
+            added = ''
             try:
                 with request.env.cr.savepoint():
                     self._retry_error_mailboxes(user, provider)
                     setup = request.env['pan.mail.setup']
+                    if first_time:
+                        added = setup.add_new_provider_domain(user, email)
                     if setup.first_run_done():
                         setup.propose_internal_domain(user, email)
                     else:
@@ -440,6 +448,10 @@ class MailProOAuthController(http.Controller):
                     'Signed in as %s. Your mailbox is not set up yet. An '
                     'administrator can add it in Settings, Mail Pro.') % email)
 
+            if added:
+                return self._signed_in('success', _(
+                    'Signed in as %(email)s. %(domain)s was added to the internal domains.')
+                    % {'email': email, 'domain': display_host(added)})
             return self._signed_in('success', _('Signed in as %s') % email)
 
         except Exception as exception:
@@ -646,6 +658,7 @@ class MailProOAuthController(http.Controller):
                 'provider': provider,
                 'owner_user_id': user.id,
                 'sync_enabled': request.env['pan.mail.setup'].first_run_done(),
+                'sync_starts_on_send': not request.env['pan.mail.setup'].first_run_done(),
             })
             user.sudo().write({'x_default_mailbox_id': mailbox.id})
             _logger.info('[OAuth] Created personal mailbox %s for %s', email, user.login)

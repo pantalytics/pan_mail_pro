@@ -75,6 +75,10 @@ personal mailbox the owner cannot be changed: whoever connected the address
 owns it. To give it to someone else, archive the mailbox and have them
 connect. A shared mailbox keeps its owner editable on the **Owner** level.
 
+The mailbox made at your first sign-in starts with its sync off. **Start Sync**
+switches it on, and so does the first mail you send to a customer from it, so
+the answers come in.
+
 There is nothing to test by hand. Mail Pro checks every hour who can read and
 send from the mailbox, and if a send fails, the email says why.
 

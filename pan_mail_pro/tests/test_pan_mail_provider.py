@@ -153,7 +153,7 @@ class TestProviderCredentials(TransactionCase):
         arch = self.env['pan.mail.provider'].get_view(
             self.env.ref('pan_mail_pro.view_pan_mail_provider_google_form').id, 'form')['arch']
         self.assertNotIn('Create in Google Cloud', arch)
-        self.assertIn('href="https://pantalytics.odoo.com/knowledge/article/116"', arch)
+        self.assertIn('href="https://pantalytics.odoo.com/knowledge/article/128"', arch)
         self.assertIn('aria-label="How to create a Google app"', arch)
 
     def test_the_name_is_the_label_not_the_code(self):

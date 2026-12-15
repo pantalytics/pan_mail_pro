@@ -410,6 +410,10 @@ class ResConfigSettings(models.TransientModel):
                 row['count'] = 1
             else:
                 row['todo'] = True
+        elif self.env['pan.mail.license']._pan_apps_waiting():
+            # Connected, Mail Pro's first answer not in yet: its level says
+            # when it is asked again. Not red: nothing is broken.
+            row['value'] = _('Waiting for Pantalytics')
         elif self.x_license_status in BROKEN_STATUSES \
                 or self.x_license_sync_blocked or self.x_license_mail_paused:
             row['count'] = 1

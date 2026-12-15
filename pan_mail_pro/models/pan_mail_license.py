@@ -477,6 +477,10 @@ class PanMailLicense(models.Model):
             if broken:
                 reason.append({'key': 'status_reason', 'label': statuses.get(link.status, ''),
                                'tone': 'danger', 'chevron': False})
+            elif self._pan_apps_waiting():
+                # Not broken: waiting on the first answer, and when it is asked.
+                reason.append({'key': 'waiting', 'label': self.waiting_message(),
+                               'tone': 'muted', 'chevron': False})
             # Usage and the invoice live at Pantalytics: a row out, named for
             # what is wrong when something is (no plan, a payment that
             # failed, the month's mails used without a card), not a copy of
@@ -745,7 +749,12 @@ class PanMailLicense(models.Model):
         status = link.status if link else 'not_connected'
         tail = _(' Until then incoming mail is not synced and no new mailbox '
                  'can be connected. Sending keeps working.')
-        if status == 'not_connected':
+        if self._pan_apps_waiting():
+            head = self.waiting_message()
+        elif status in DEAD_STATUSES and link.last_error and not link.sudo().key_encrypted:
+            # Refused through pan_apps (`_take_carried`): its reason, not a key's.
+            head = link.last_error
+        elif status == 'not_connected':
             head = _('Connect this Odoo instance to Pantalytics to use Mail Pro: '
                      'Settings, Mail Pro, Connect to Pantalytics.')
         elif status == 'pending' and link.pairing_expired():
@@ -1083,6 +1092,36 @@ class PanMailLicense(models.Model):
             [('code', '=', CARRIED_CODE)], limit=1)
 
     @api.model
+    def _pan_apps_waiting(self):
+        """pan_apps carried Mail Pro and got neither an entitlement nor a
+        refusal back: a transient answer (too_soon, bad_request), one pan_apps
+        could not verify, or one that lapsed. Mail Pro has no key of its own
+        to fall back on, so without this it waits for pan_apps' next daily
+        heartbeat. `_retry_if_stuck` asks again every RETRY_MINUTES, and the
+        account page and the sign-in refusal say so (`waiting_message`)."""
+        link = self.current()
+        if link and (link.sudo().key_encrypted or link.is_entitled()):
+            return False
+        return self._pan_apps_connects() and not self.carried()
+
+    @api.model
+    def _next_retry(self):
+        """When `_retry_if_stuck` asks again: RETRY_MINUTES after the last
+        attempt, which `_carried_section` stamps on the row."""
+        link = self.current()
+        now = fields.Datetime.now()
+        if not link or not link.last_check or self._pan_apps_owes_a_section():
+            return now
+        return max(now, link.last_check + timedelta(minutes=RETRY_MINUTES))
+
+    @api.model
+    def waiting_message(self):
+        """The one line a customer waiting on the first answer reads."""
+        return _('Pantalytics has not confirmed Mail Pro for this Odoo instance '
+                 'yet. It is asked again automatically at %s.') % self._when(
+                     self._next_retry())
+
+    @api.model
     def _pan_apps_status(self):
         """pan_apps' connection in the words the account page shows."""
         link = self.env['pan.apps.link'].current()
@@ -1174,8 +1213,12 @@ class PanMailLicense(models.Model):
         link.write({
             'status': 'revoked' if status == 'revoked' else 'invalid',
             'last_check': now,
-            'last_error': _('Pantalytics did not confirm Mail Pro for this Odoo '
-                            'instance (%s).') % status,
+            'last_error': _('Mail Pro on this Odoo instance belongs to another '
+                            'Pantalytics workspace. Remove it there, or connect '
+                            'this Odoo instance to that workspace.')
+            if status == 'owned_elsewhere' else
+            _('Pantalytics did not confirm Mail Pro for this Odoo instance '
+              '(%s).') % status,
             'entitlement_json': False, 'signature': False, 'valid_until': False,
         })
 
@@ -1246,6 +1289,10 @@ class PanMailLicense(models.Model):
         platform's floor between two heartbeats bounds it meanwhile."""
         if self._pan_apps_owes_a_section():
             self.env['pan.apps.link'].current()._heartbeat_guarded()
+            return
+        if self._pan_apps_waiting():
+            if self._next_retry() <= fields.Datetime.now():
+                self.env['pan.apps.link'].current()._heartbeat_guarded()
             return
         link = self.current()
         if (not link or not link._reports_in()

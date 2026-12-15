@@ -33,7 +33,7 @@ from ...mail_provider_client import (
     MAX_INCOMING_ATTACHMENT_BYTES,
     ERROR_ACCESS_DENIED, ERROR_THROTTLED,
     ThrottledError,
-    access_shape, decode_jwt_claims, identity_shape, no_recipients_result,
+    access_shape, decode_jwt_claims, identity_shape, interactive, no_recipients_result,
 )
 from .. import mime_utils
 
@@ -223,7 +223,11 @@ class GoogleGmailClient(models.AbstractModel):
 
         access_type=offline + prompt=consent is what makes Google return a
         refresh token; without them a re-authorizing user gets an access token
-        only and the account silently stops working after an hour. A
+        only and the account silently stops working after an hour.
+        `select_account` beside it always shows the account choice: a browser
+        signed in to one personal Gmail was sent on as that account, and an
+        Internal app answered 403 org_internal with no way to pick another
+        (15 Dec). A
         confirm-it's-you round passes its own `prompt` (`none`, then nothing)
         because it wants no new grant, only the sign-in. Google has one
         application, the customer's own, so `registration` and the PKCE
@@ -240,7 +244,7 @@ class GoogleGmailClient(models.AbstractModel):
             'response_type': 'code',
             'scope': ' '.join(GOOGLE_SCOPES),
             'access_type': 'offline',
-            'prompt': 'consent',
+            'prompt': 'select_account consent',
         }
         if state:
             params['state'] = state
@@ -354,10 +358,10 @@ class GoogleGmailClient(models.AbstractModel):
         """Send one mail.mail via the Gmail REST API.
 
         Gmail takes a base64url-encoded RFC822 message, not a JSON body like
-        Graph. We build the MIME ourselves, which means we set the Message-ID
-        rather than receive it — so we return the one we generated. Gmail
-        respects a supplied Message-ID, and having it up front is what lets
-        dedup and reply-threading key on it exactly as they do for Microsoft.
+        Graph. We build the MIME ourselves and set a Message-ID on it, but
+        Gmail sends the mail under one of its own, `<...@mail.gmail.com>`.
+        That one is what the recipient's reply names, so it is read back off
+        the sent message (`_sent_message_id`) and returned.
 
         Returns the normalized send result from the contract, so this client
         and the Graph one are interchangeable to the caller.
@@ -396,9 +400,33 @@ class GoogleGmailClient(models.AbstractModel):
             'success': True,
             'error': None,
             'error_code': None,
-            'message_id': message_id,           # the RFC5322 Message-ID we set
+            'message_id': self._sent_message_id(account, sent, message_id),
             'thread_id': sent.get('threadId'),  # Gmail's thread handle
         }
+
+    def _sent_message_id(self, account, sent, fallback):
+        """The Message-ID a sent mail really carries, or `fallback`.
+
+        Gmail replaces the id we set. Seen on 15 Dec: a mail we built as
+        `<...@unicorn-inc.nl>` arrived as `<CAA...@mail.gmail.com>`. Indexing
+        ours meant a reply named an id Odoo never saw, and the next mail from
+        Odoo named one the recipient never saw.
+
+        The mail is delivered by now, so nothing here may raise: a read that
+        fails answers `fallback`, and the reply still matches on the thread.
+        One short attempt (`interactive`), because the send waits for it.
+        """
+        if not sent.get('id'):
+            return fallback
+        try:
+            with interactive():
+                raw = self._gmail_get_message(
+                    account, sent['id'], fmt='metadata', headers=['Message-Id'])
+            return self._headers_dict(raw.get('payload') or {}).get('message-id') or fallback
+        except Exception as error:  # noqa: BLE001 - the mail is out; see above
+            _logger.warning('[Gmail API] Sent %s, but could not read its Message-ID: %s',
+                            sent['id'], error)
+            return fallback
 
     def _request_with_retry(self, method, url, idempotent=True, **kwargs):
         """`http_utils.request_with_retry` with this client's name on it.
@@ -1268,7 +1296,8 @@ class GoogleGmailClient(models.AbstractModel):
             'success': True,
             'error': None,
             'error_code': None,
-            'message_id': headers.get('message-id'),
+            # Not the draft's: Gmail gives the mail a new one when it leaves.
+            'message_id': self._sent_message_id(account, sent, headers.get('message-id')),
             'thread_id': sent.get('threadId'),
         }
 
@@ -1281,8 +1310,9 @@ class GoogleGmailClient(models.AbstractModel):
 
         Returns:
             tuple: (payload, message_id, error) — `message_id` is the RFC 5322
-            Message-ID minted for the MIME, and `error` is a failed send
-            result, None when there is nothing wrong.
+            Message-ID minted for the MIME (Gmail sends under its own, see
+            `_sent_message_id`), and `error` is a failed send result, None
+            when there is nothing wrong.
         """
         reply_context = reply_context or {}
         to_addrs = mime_utils.collect_recipients(mail_record.email_to,
