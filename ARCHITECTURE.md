@@ -2630,7 +2630,7 @@ open about sending and names no mail is still resolved by the next delivered
 one. The same mail failing with the same code within a day stays one row with
 the newest reason (`_write_row`), so the heartbeat counts mails that failed,
 not tries; a day later it is a new row, and in that day's count.
-`migrations/19.0.53.0.0` adds the column without touching a row: every old
+`migrations/53.0.0` adds the column without touching a row: every old
 row starts resolved and the newest per mailbox and code of the last day
 opens.
 

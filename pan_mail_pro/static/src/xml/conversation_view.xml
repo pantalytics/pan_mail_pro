@@ -684,9 +684,8 @@
                         </div>
                         <div class="o_mailpro_messages">
                             <article class="o_mailpro_message o_mailpro_message_open">
-                                <t t-call="pan_mail_pro.HeldImages">
-                                    <t t-set="heldMessage" t-value="this.state.live"/>
-                                </t>
+                                <t t-set="heldMessage" t-value="this.state.live"/>
+                                <t t-call="pan_mail_pro.HeldImages"/>
                                 <div class="o_mailpro_body" t-out="this.safeBody(this.state.live.body)"/>
                             </article>
                         </div>
@@ -1116,9 +1115,8 @@
                     </div>
                     <div t-if="message.failure" class="o_mailpro_failed_reason" role="alert"
                          t-esc="message.failure"/>
-                    <t t-call="pan_mail_pro.HeldImages">
-                        <t t-set="heldMessage" t-value="message"/>
-                    </t>
+                    <t t-set="heldMessage" t-value="message"/>
+                    <t t-call="pan_mail_pro.HeldImages"/>
                     <div class="o_mailpro_body" t-out="this.visibleBody(message)"/>
                     <div t-if="this.hasQuote(message)" class="o_mailpro_quote_block">
                         <button type="button" class="o_mailpro_quote_toggle"

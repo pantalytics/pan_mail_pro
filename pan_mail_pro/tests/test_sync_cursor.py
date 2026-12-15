@@ -15,7 +15,7 @@ from unittest.mock import patch
 from odoo import fields
 from odoo.tests import tagged
 
-from .common import MailProTestCase, mailbox_writes, on_series
+from .common import MailProTestCase, mailbox_writes
 from ..models.mail_provider_client import FOLDER_INBOX
 
 _MIGRATIONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'migrations')
@@ -92,12 +92,11 @@ class TestSyncCursor(MailProTestCase):
             self.mailbox._write_sync_state({'last_sync_date': datetime(2026, 2, 2)})
 
 
-@on_series('19.0')
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestSyncCursorMigration(MailProTestCase):
 
     def test_the_old_columns_are_copied(self):
-        path = os.path.join(_MIGRATIONS, '19.0.43.0.0', 'post-migrate.py')
+        path = os.path.join(_MIGRATIONS, '43.0.0', 'post-migrate.py')
         spec = importlib.util.spec_from_file_location('pan_cursor_migration', path)
         migration = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(migration)

@@ -1266,6 +1266,9 @@ $mailpro-band-gutter: 3.5rem;
         color: $mailpro-ink-soft;
     }
 
+    // In line with the body it is about.
+    .o_mailpro_images_held { padding: 0 0.875rem 0 3.25rem; }
+
     // What the writer quoted is not what the writer wrote. It is one click
     // away, behind the same three dots every mail client uses for it.
     .o_mailpro_quote_block { padding: 0 0.875rem 0.875rem 3.25rem; }
@@ -1900,6 +1903,7 @@ $mailpro-band-gutter: 3.5rem;
 
         .o_mailpro_meta,
         .o_mailpro_body,
+        .o_mailpro_images_held,
         .o_mailpro_quote_block { padding-left: 0.875rem; }
 
         .o_mailpro_messages,

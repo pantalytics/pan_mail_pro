@@ -64,7 +64,7 @@ class TestUpgradeColumns(TransactionCase):
         self.assertEqual(_column(cr, 'pan_upgrade_probe', 'kind')[:2], ('varchar', 'NO'))
 
     def test_a_database_from_before_sync_enabled_gets_it_without_a_rewrite(self):
-        """19.0.44.0.1's pre-migrate, on a database below 19.0.41.0.0: the
+        """44.0.1's pre-migrate, on a database below 19.0.41.0.0: the
         column the 26-11 upgrade failed to fill, made with no row written."""
         self.env['pan.mail.domain'].set_domains(['company.test'])
         mailbox = self.env['pan.mail.mailbox'].create({'email': 'before@company.test'})
@@ -73,7 +73,7 @@ class TestUpgradeColumns(TransactionCase):
         cr.execute("ALTER TABLE pan_mail_mailbox DROP COLUMN sync_enabled")
         self.env.invalidate_all()
 
-        path = Path(__file__).resolve().parents[1] / 'migrations' / '19.0.44.0.1' / 'pre-migrate.py'
+        path = Path(__file__).resolve().parents[1] / 'migrations' / '44.0.1' / 'pre-migrate.py'
         spec = importlib.util.spec_from_file_location('pan_mail_pro_pre_44_0_1', path)
         script = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(script)
