@@ -987,6 +987,90 @@ class TestConversationApi(TransactionCase):
         self.assertEqual(as_reader.record_conversations(
             'res.partner', self.customer.id)['here'], 0)
 
+    def _salesperson(self, login):
+        """A plain user who reads every lead and manages no mailbox: the
+        mailbox rule shows them their own mailbox and the team's."""
+        return self.env['res.users'].create({
+            'name': login, 'login': login, 'email': login,
+            groups_field(self.env): [(6, 0, [
+                self.env.ref('base.group_user').id,
+                self.env.ref('sales_team.group_sale_salesman_all_leads').id])]})
+
+    def test_a_thread_with_a_colleague_s_mailbox_opens_for_a_plain_user(self):
+        """Both write with the customer on one lead, so the thread holds mail
+        from a mailbox the reader may not open. They read the mail on the
+        lead, so they read the thread, and learn nothing about the mailbox
+        but what the mail itself says."""
+        owner, theirs = self._personal_mailbox('anna.thread@company.test')
+        plain = self._mail(subject='Via Anna', mailbox=theirs)
+        addressed = self._mail(subject='To Anna', mailbox=theirs)
+        addressed.x_email_to = 'anna.thread@company.test'
+        team = self._mail(subject='Via the team')
+        reader = self._salesperson('bob.thread@company.test')
+        self.env.invalidate_all()
+        as_reader = self.Conversation.with_user(reader)
+
+        rows = {row['id']: row for row in as_reader.read_conversation(
+            'crm.lead', self.lead.id)['messages']}
+        self.assertEqual(set(rows), {plain.id, addressed.id, team.id})
+        self.assertEqual((rows[plain.id]['mailbox'], rows[plain.id]['mailbox_id'],
+                          rows[plain.id]['recipients']), ('', False, ''))
+        self.assertEqual((rows[addressed.id]['mailbox'], rows[addressed.id]['mailbox_id']),
+                         ('anna.thread@company.test', False))
+        self.assertEqual(rows[team.id]['mailbox_id'], self.mailbox.id)
+
+        # The other doors: Mail + notes, the list, the unfolded rows, door 1.
+        self.env.invalidate_all()
+        with_notes = as_reader.read_conversation('crm.lead', self.lead.id, scope='all')
+        self.assertLessEqual(set(rows), {row['id'] for row in with_notes['messages']})
+        self.env.invalidate_all()
+        listed = as_reader.search_conversations(mailbox_id=theirs.id)
+        self.assertEqual([row['mailbox_id'] for row in listed], [False])
+        self.env.invalidate_all()
+        self.assertEqual(len(as_reader.conversation_messages('crm.lead', self.lead.id)), 3)
+        self.env.invalidate_all()
+        self.assertEqual(as_reader.record_conversations('crm.lead', self.lead.id)['here'], 3)
+
+        # A manager may read the mailbox, so nothing changes for them.
+        self.env.invalidate_all()
+        manager = self._mailbox_manager('sam.thread@company.test')
+        self._may_read_every_lead(manager)
+        seen = self.Conversation.with_user(manager).read_conversation(
+            'crm.lead', self.lead.id)['messages']
+        self.assertEqual({row['id']: row['mailbox_id'] for row in seen}[plain.id], theirs.id)
+
+    def test_mail_and_notes_shows_a_plain_user_the_changes_they_may_see(self):
+        """Tracking rows are an administrator's model; Odoo's chatter reads
+        them as the system and leaves out the fields the reader may not see."""
+        if 'tracking_value_ids' not in self.env['mail.message']._fields:
+            self.skipTest('20 keeps tracked changes in an addon of its own')
+        self.env['mail.message'].create({
+            'model': 'crm.lead', 'res_id': self.lead.id, 'message_type': 'notification',
+            'tracking_value_ids': [(0, 0, {
+                'field_id': self.env['ir.model.fields']._get('crm.lead', 'email_from').id,
+                'old_value_char': 'old@client.test', 'new_value_char': 'new@client.test'})]})
+        self.env.invalidate_all()
+        rows = self.Conversation.with_user(
+            self._salesperson('bob.notes@company.test')).read_conversation(
+                'crm.lead', self.lead.id, scope='all')['messages']
+        changes = [change for row in rows for change in row.get('tracking', [])]
+        self.assertIn(('old@client.test', 'new@client.test'),
+                      [(change['old'], change['new']) for change in changes])
+
+    def test_a_team_notification_mailbox_keeps_its_name_for_everybody(self):
+        """`mailbox_type` calls the ticked mailbox personal, so the rule hides
+        it from a plain user; it is the team's all the same."""
+        owner = self._mailbox_manager('anna.ticks@company.test')
+        team = self.env['pan.mail.mailbox'].create({
+            'email': 'sales.ticked@company.test', 'provider': 'imap',
+            'owner_user_id': owner.id, 'is_notification_mailbox': True})
+        self._mail(mailbox=team)
+        self.env.invalidate_all()
+        rows = self.Conversation.with_user(
+            self._salesperson('bob.team@company.test')).read_conversation(
+                'crm.lead', self.lead.id)['messages']
+        self.assertEqual([row['mailbox'] for row in rows], ['sales.ticked@company.test'])
+
     def test_the_mailbox_list_is_yours_and_the_team_s(self):
         """Daniel's call: an administrator is a Mailbox Manager and sees
         every mailbox in Settings, but the Inbox lists only their own

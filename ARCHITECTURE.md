@@ -4112,6 +4112,15 @@ added nothing but the feeling of reading someone else's inbox. It is a
 screen decision, not an access rule: the record still shows that mail and
 Settings still lists the mailbox.
 
+**Reading a mail is not reading its mailbox.** A thread on a record holds the
+half that reached a colleague's personal mailbox, whose row the mailbox rule
+keeps from a plain user. The thread opens all the same
+(`pan.mail.conversation._mailbox_on_row`): such a mail carries no mailbox id,
+so a reply leaves from the reader's own sender, and the mailbox's address only
+where the mail's own From, To or Cc says it. The tracked changes on Mail +
+notes are read as Odoo's chatter reads them, as the system and filtered on the
+fields the reader may see.
+
 One case is left as Odoo has it: a mail in your own mailbox on a
 record you may not open stays hidden here as it is in the chatter. Nothing
 in the Inbox takes `sudo()` for an answer, and that case is not worth the

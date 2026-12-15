@@ -1638,8 +1638,34 @@ class PanMailConversation(models.AbstractModel):
     # Row builders
     # ------------------------------------------------------------------
 
+    def _mailbox_on_row(self, message):
+        """(id, address) of the mailbox a row shows `message` under.
+
+        Reading a mail and reading the mailbox it came through are two
+        rights. A thread on a record holds the half that reached a
+        colleague's personal mailbox, whose row the mailbox rule keeps from a
+        plain user, so nothing here may read it as the caller. Such a mailbox
+        has no id for them (they cannot answer from it: the reply falls back
+        to their own sender), and its address only where the mail itself
+        already says it. A team mailbox is everybody's, the ticked one that
+        `mailbox_type` calls personal included.
+        """
+        mailbox = message.x_mailbox_id
+        if not mailbox:
+            return False, ''
+        if mailbox.has_access('read'):
+            return mailbox.id, mailbox.email or ''
+        mailbox = mailbox.sudo()
+        on_mail = {address_key(address) for value in (
+            message.email_from, message.x_email_to, message.x_email_cc)
+            for address in email_split(value or '')}
+        if mailbox._owner_rule_type() == 'shared' or address_key(mailbox.email) in on_mail:
+            return False, mailbox.email or ''
+        return False, ''
+
     def _conversation_row(self, newest, count, unread=None):
         """One line in the list, built from the newest message of the group."""
+        mailbox_id, mailbox = self._mailbox_on_row(newest)
         record_name = newest.x_document_name or newest.record_name or ''
         return {
             'model': newest.model or False,
@@ -1658,13 +1684,13 @@ class PanMailConversation(models.AbstractModel):
             # row that filter lists must not then be drawn read. `unread` is
             # that answer from the grouping; a one-message row is its own.
             'unread': (not newest.x_is_read) if unread is None else unread,
-            'mailbox': newest.x_mailbox_id.email or '',
+            'mailbox': mailbox,
             # Which mailbox this conversation arrived on, beside the address
             # the row draws. It is what the reply sends from: under All
             # mailboxes the screen has no mailbox of its own, and answering
             # from whichever address `_resolve_route()` picks is a mail the
             # customer never wrote to.
-            'mailbox_id': newest.x_mailbox_id.id or False,
+            'mailbox_id': mailbox_id,
         }
 
     def _thread_row(self, message):
@@ -1685,6 +1711,7 @@ class PanMailConversation(models.AbstractModel):
         }
 
     def _message_row(self, message):
+        mailbox_id, mailbox = self._mailbox_on_row(message)
         row = {
             'id': message.id,
             'kind': self._kind_of(message),
@@ -1700,11 +1727,11 @@ class PanMailConversation(models.AbstractModel):
             'model': message.model or False,
             'res_id': message.res_id or 0,
             'record_name': message.x_document_name or message.record_name or '',
-            'mailbox': message.x_mailbox_id.email or '',
+            'mailbox': mailbox,
             # Which mailbox this one arrived in: the pane shows it once a
             # thread spans more than one, and a reply leaves from the mailbox
             # of the message it answers.
-            'mailbox_id': message.x_mailbox_id.id or False,
+            'mailbox_id': mailbox_id,
             # The mail's own To/Cc when the sync or the send path wrote them,
             # and Odoo's notified partners for everything else (mail posted
             # from the chatter, and every message that predates the two
@@ -1712,8 +1739,7 @@ class PanMailConversation(models.AbstractModel):
             # the mailbox it came in on is the one To that is always true.
             'recipients': message.x_email_to or ', '.join(
                 p.email or p.display_name for p in message.partner_ids
-            ) or (message.x_direction == 'incoming'
-                  and message.x_mailbox_id.email or ''),
+            ) or (message.x_direction == 'incoming' and mailbox or ''),
             'cc': message.x_email_cc or '',
             # Why this one did not go out, or '' for every mail that did.
             'failure': self._failure_of(message),
@@ -1770,8 +1796,8 @@ class PanMailConversation(models.AbstractModel):
     def _tracking_rows(self, message):
         """What changed, in three strings the client draws on one line.
 
-        No `sudo()`: Odoo hides the tracking of a field the reader may not see
-        by hiding the row, and that is the answer this screen wants too.
+        A change of a field the reader may not see is left out, the answer
+        Odoo's chatter gives too (`tracking_values`).
         """
         rows = []
         for value in tracking_values(message):
