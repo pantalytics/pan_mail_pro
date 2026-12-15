@@ -2295,7 +2295,8 @@ class Checks:
         page.wait_for_timeout(2500)
 
     def retry_button(self):
-        """Retry behind the red envelope (Odoo 19 and 20).
+        """Retry behind the red envelope (Odoo 19 and 20; on 18 the envelope
+        opens Odoo's own Sending Failures, and that is what is checked there).
 
         The button is a patch on Odoo's own popover and an xpath into its
         template: either one missing leaves a popover that looks right and a
@@ -2346,6 +2347,9 @@ class Checks:
                 page.wait_for_timeout(500)
                 return page.query_selector_all('.o-mail-MessageNotificationPopover button')
 
+            if manifest_version().startswith('18.'):
+                self.resend_on_18()
+                return
             if open_envelope('Misschien aangekomen'):
                 self.fail('a mail that may have arrived offers a button')
             page.keyboard.press('Escape')
@@ -2373,6 +2377,23 @@ class Checks:
         finally:
             # Nothing of this check may leave.
             self.call('mail.mail', 'write', [mail, lost], {'state': 'cancel'})
+
+    def resend_on_18(self):
+        """Odoo 18's answer to a failed mail: its Resend wizard, not a popover.
+        The envelope opens it, it offers Try Again, and the reason Mail Pro
+        wrote is one click away under See Error Details."""
+        page = self.page
+        try:
+            page.click('.o-mail-Message:has-text("Niet verstuurd") '
+                       '.o-mail-Message-notification.text-danger', timeout=30000)
+            page.wait_for_selector('.modal button[name="resend_mail_action"]', timeout=15000)
+            self.shot('retry-button.png')
+            page.click('.modal button[name="action_open_resend_partner"]')
+            page.wait_for_selector('.modal:has-text("The mailbox is full")', timeout=15000)
+        except Exception as error:
+            self.fail('the red envelope does not open Odoo 18\'s Sending Failures with '
+                      f'the reason: {str(error).splitlines()[0]}')
+        self.error_free('the Resend wizard')
 
     # The folder that is the mailbox itself rather than what Odoo imported,
     # and the two questions it exists to answer.
