@@ -124,7 +124,6 @@ def error_text(error):
 # specific kinds come before the broad ones.
 # The gate's own words (`pan.mail.setup.not_ready_error`), never the
 # provider's: the mailbox itself is fine.
-_SYSTEM_SIGNED_OUT = ('sends the system email, is signed out',)
 _SETUP_OPEN = ('mail pro is still being set up',)
 _SIGN_IN_EXPIRED = ('invalid_grant', 'expired or been revoked', 'token_revoked',
                     'reconnect your', 'refresh token')
@@ -171,7 +170,6 @@ def _pattern(words):
 
 _KINDS = tuple((kind, _pattern(words)) for kind, words in (
     ('sent_folder', (SENT_FOLDER_MARK.lower(),)),
-    ('system_signed_out', _SYSTEM_SIGNED_OUT),
     ('setup_open', _SETUP_OPEN),
     ('sign_in_expired', _SIGN_IN_EXPIRED),
     ('app_refused', _APP_REFUSED),
@@ -202,10 +200,6 @@ def failure_text(kind):
                         _('New mail comes in, but the Sent folder of this mailbox could not '
                           'be read.'),
                         'sent_folder'),
-        'system_signed_out': (_('Notification Mailbox Signed Out'),
-                              _('Nothing is synced while the mailbox that sends the system '
-                                'email is signed out.'),
-                              'provider'),
         'setup_open': (_('Setup Not Finished'),
                        _('Nothing is synced until setup is finished.'),
                        'provider'),

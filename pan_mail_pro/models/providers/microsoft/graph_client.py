@@ -1272,10 +1272,11 @@ class MicrosoftGraphClient(models.AbstractModel):
             if not sending and http_utils.provider_down(e):
                 return _send_result(False, error=error_detail, error_code=ERROR_UNAVAILABLE,
                                     unreachable=http_utils.never_connected(e))
-            return _send_result(False, error=error_detail)
+            return _send_result(False, error=error_detail,
+                                not_sent=not sending or http_utils.refused(e))
         except Exception as e:
             _logger.exception("Unexpected error sending email via Graph API")
-            return _send_result(False, error=str(e))
+            return _send_result(False, error=str(e), not_sent=not sending)
         finally:
             # One cleanup for every way a send can stop short of `/send`
             # accepting it. A draft that was asked for (`send=False`) is the

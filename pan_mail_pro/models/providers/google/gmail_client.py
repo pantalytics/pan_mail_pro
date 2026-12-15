@@ -407,7 +407,7 @@ class GoogleGmailClient(models.AbstractModel):
                 return {'success': False, 'error': self._error_detail(e),
                         'error_code': ERROR_UNAVAILABLE, 'unreachable': True}
             return {'success': False, 'error': self._error_detail(e),
-                    'error_code': self._error_code(e)}
+                    'error_code': self._error_code(e), 'not_sent': http_utils.refused(e)}
 
         return {
             'success': True,

@@ -440,7 +440,6 @@ def kind_problem(env, kind, address):
     _t = env._
     return {
         'sent_folder': (_t('The Sent folder of %s could not be read', address), 'sent_folder'),
-        'system_signed_out': (_t('The notification mailbox is signed out'), 'provider'),
         'setup_open': (_t('Setup is not finished'), 'provider'),
         'sign_in_expired': (_t('The sign-in for %s expired', address), 'sign_in'),
         'app_refused': (_t('The provider refused the app Odoo signs in with'), 'provider'),

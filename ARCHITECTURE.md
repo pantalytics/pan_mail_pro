@@ -1126,9 +1126,13 @@ phase (#415), so sync starts on the same answers as before. There is no partial 
 the incoming cron returns without fetching, "Try again" refuses with the step
 that is missing, and internal notifications queue with a readable reason instead
 of being cancelled. Nothing here has an opinion once the phase is `syncing`.
-That holds after setup too: while the mailbox that sends the system email is
-signed out, every mailbox stops, and each says which one it waits for
-(`not_ready_error`, the red row "Notification Mailbox Signed Out").
+One answer may come undone without taking the phase back: the sign-in of the
+mailbox that sends the system email expiring after the first run
+(`_sender_signed_out_since`, read by `blocking_step`). The other mailboxes keep
+syncing, that one does not and is red with its fix, and the mail it should send
+fails with its own reason. An empty domain list, a provider without its
+registration, or no mailbox for system email at all still stop everything.
+`answers()` is unchanged, so the heartbeat's `setup` still says it is down.
 
 Three properties are worth naming, because each was a bug first:
 
@@ -2800,10 +2804,22 @@ That does not make a mixed batch silent. `_fail()` marks the `mail.notification`
 rows through Odoo's own `_postprocess_sent_message`, which is what draws the red
 "message not sent" marker in the chatter and counts it in the bell menu. The
 author finds out on the record it failed on, which is a better place than a
-dialog anyway — and it is Odoo's mechanism, not a second one of ours. Sending
-it again is Odoo's too: **Retry** on the mail, under Settings → Technical →
-Email → Emails, which every text names (`retry_hint`). Odoo 18 also has Resend
-behind the red envelope; 19 dropped that wizard and shows the reason only.
+dialog anyway — and it is Odoo's mechanism, not a second one of ours. Odoo 18
+also has Resend behind the red envelope; 19 dropped that wizard, so on 19 and
+20 its popover gets one button of ours, **Retry** (`static/src/js/retry_mail.js`,
+a patch on whichever class `Message` draws its popover with, `snailmail`
+puts its own there, and an xpath into Odoo's template). It puts only that
+message's failed mails back on the queue, as Odoo's own Retry does under
+Settings → Technical → Email → Emails, so the sender and the recipients are
+the first send's and the route asks again whether the author may use that
+mailbox. `mail.message.pan_mail_retry` checks on the server: the reader is
+the author or an administrator, the mail failed and is not queued, sent,
+cancelled or dismissed, and it **certainly did not leave** (`x_retry_safe`,
+which `_fail` writes). A mail handed over and never answered for (a client's
+`not_sent: False`), and one that failed before that field existed, has no
+button: its text says it may have arrived, and a second send is for an
+administrator who looked. The texts name the button where a mail has one
+(`_retry_hint`).
 Retry runs the queue at once (`mark_outgoing`), and the envelope clears when
 the mail is sent (`_sync_notifications`). The marker's headline is
 the closest of Odoo's own failure types for the code (`FAILURE_TYPES` in

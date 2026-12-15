@@ -48,6 +48,16 @@ def provider_down(error):
                               requests.exceptions.Timeout))
 
 
+def refused(error):
+    """The request was certainly not carried out: the provider answered no (a
+    4xx), or its certificate failed before anything was said. A 5xx, a 408 or
+    no answer at all says nothing about that."""
+    response = getattr(error, 'response', None)
+    if response is None:
+        return 'CERTIFICATE_VERIFY_FAILED' in str(error) or never_connected(error)
+    return 400 <= response.status_code < 500 and response.status_code != 408
+
+
 def never_connected(error):
     """The connection did not open, so the request cannot have been carried
     out: refused, no route, no such name, no answer to the connect. Narrower

@@ -99,6 +99,12 @@ Normalized send result (returned by send_message)
         'error_code': str or None,   # see ERROR_* constants
         'message_id': str or None,   # RFC 5322 Message-ID of the sent mail
         'thread_id':  str or None,
+        'not_sent':   bool,          # on a failure only. True: the mail did
+                                     # not leave (never offered, or refused in
+                                     # so many words). False: it was handed
+                                     # over and nobody answered, so it may
+                                     # have arrived. Absent reads as False
+                                     # for what may be tried again.
     }
 
 Normalized folder (returned by list_folders)

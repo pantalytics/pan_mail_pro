@@ -10,19 +10,18 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from odoo import fields, modules
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
-from ..models.mail_mail import AFTER_COMMIT, INTERACTIVE_SEND, retry_hint
+from ..models.mail_mail import AFTER_COMMIT, INTERACTIVE_SEND
 from ..models.mail_provider_client import ERROR_ACCESS_DENIED
 from .common import MailProTestCase
 
 MAIL_LOG = 'odoo.addons.pan_mail_pro.models.mail_mail'
 
 
-@tagged('pan_mail_pro', 'post_install', '-at_install')
-class TestFailedMail(MailProTestCase):
+class FailedMailCase(MailProTestCase):
 
     def setUp(self):
         super().setUp()
@@ -45,16 +44,20 @@ class TestFailedMail(MailProTestCase):
             'notification_status': 'ready'})
         return mail
 
-    def _send(self, mails, error=None, code=None):
+    def _send(self, mails, error=None, code=None, **answer_keys):
         def answer(client, mail_record, mailbox, account, reply_context=None):
             if error:
-                return {'success': False, 'error': error, 'error_code': code}
+                return dict({'success': False, 'error': error, 'error_code': code}, **answer_keys)
             return {'success': True, 'message_id': '<sent@test>', 'thread_id': 'T'}
         with patch.object(self.client, 'send_message', answer), mute_logger(MAIL_LOG):
             mails.send()
 
     def _issues(self, mail):
         return self.Error.search([('mail_ref', '=', mail.id)])
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestFailedMail(FailedMailCase):
 
     # ------------------------------------------------------- until it is sent
 
@@ -166,10 +169,13 @@ class TestFailedMail(MailProTestCase):
     def test_the_texts_name_the_retry_that_exists(self):
         menu = self.env.ref('mail.menu_mail_mail')
         path = menu.complete_name.replace('/', ' → ')
-        self.assertIn(path, retry_hint(self.env))
-        with mute_logger(MAIL_LOG):
-            reason = self.env['mail.mail']._readable_reason(TimeoutError('timed out'))
-        self.assertIn(retry_hint(self.env), reason)
+        self.assertIn(path, self.env['mail.mail']._retry_hint(), 'a mail with no envelope')
+        mail = self._mail()
+        where = path if 'mail.resend.message' in self.env else 'Retry behind the red envelope'
+        self.assertIn(where, mail._retry_hint())
+        self.external_partner.email = 'klant@@customer'
+        self._send(mail)
+        self.assertIn(where, mail.failure_reason)
 
     # ------------------------------------------------------- told and recorded
 
@@ -209,3 +215,103 @@ class TestFailedMail(MailProTestCase):
             wizard.resend_mail_action()
         self.assertEqual(mail.mail_message_id.x_mailbox_id, self.shared_mailbox)
         self.assertEqual(self._issues(mail).state, 'resolved')
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestRetryButton(FailedMailCase):
+    """Retry behind the red envelope, for the author (Odoo 19 and 20)."""
+
+    def setUp(self):
+        super().setUp()
+        if 'mail.resend.message' in self.env:
+            self.skipTest('Odoo 18 has its own Resend behind the envelope')
+
+    def _failed(self, **vals):
+        mail = self._mail(**vals)
+        self._send(mail, error='mailbox is full', not_sent=True)
+        self.assertEqual(mail.state, 'exception')
+        return mail
+
+    def _as(self, user, mail):
+        return mail.mail_message_id.with_user(user)
+
+    def test_the_author_sends_it_again_once(self):
+        mail, other = self._failed(), self._failed()
+        message = self._as(self.salesperson, mail)
+        self.assertTrue(message.pan_mail_can_retry())
+        self.assertTrue(message.pan_mail_retry())
+        self.assertEqual(mail.state, 'outgoing')
+        self.assertEqual(mail.mail_message_id.notification_ids.notification_status, 'ready')
+        self.assertEqual(other.state, 'exception', 'only that mail')
+        # Queued: nothing left to press, and a second click does nothing.
+        self.assertFalse(message.pan_mail_can_retry())
+        self.assertFalse(message.pan_mail_retry())
+        sent = []
+
+        def answer(client, mail_record, mailbox, account, reply_context=None):
+            sent.append((mail_record, mailbox))
+            return {'success': True, 'message_id': '<sent@test>', 'thread_id': 'T'}
+        with patch.object(self.client, 'send_message', answer):
+            self.env['mail.mail'].process_email_queue(mail.ids)
+            self.env['mail.mail'].process_email_queue(mail.ids)
+        self.assertEqual(sent, [(mail, self.shared_mailbox)], 'once, from the same mailbox')
+        self.assertFalse(message.pan_mail_can_retry())
+        self.assertFalse(message.pan_mail_retry())
+        self.assertEqual(mail.state, 'sent')
+
+    def test_who_may(self):
+        mail = self._failed()
+        colleague = self._as(self.other_user, mail)
+        self.assertFalse(colleague.pan_mail_can_retry())
+        with self.assertRaises(AccessError):
+            colleague.pan_mail_retry()
+        self.assertEqual(mail.state, 'exception')
+        with self.assertRaises(AccessError):
+            self._as(self.portal_user, mail).pan_mail_retry()
+        self.assertTrue(self._as(self.env.ref('base.user_admin'), mail).pan_mail_retry())
+        self.assertEqual(mail.state, 'outgoing')
+
+    def test_what_is_settled_is_left_alone(self):
+        for state in ('outgoing', 'sent', 'cancel'):
+            mail = self._failed()
+            mail.state = state
+            message = self._as(self.salesperson, mail)
+            self.assertFalse(message.pan_mail_can_retry(), state)
+            self.assertFalse(message.pan_mail_retry(), state)
+            self.assertEqual(mail.state, state)
+        dismissed = self._failed()
+        dismissed.mail_message_id.notification_ids.notification_status = 'canceled'
+        self.assertFalse(self._as(self.salesperson, dismissed).pan_mail_retry())
+        self.assertEqual(dismissed.state, 'exception')
+
+    def test_a_mail_that_may_have_arrived_is_not_offered(self):
+        """Lost after the handover, or failed before anybody kept the
+        difference: a second send may be a second mail."""
+        lost = self._mail()
+        self._send(lost, error='Connection unexpectedly closed: timed out', not_sent=False)
+        self.assertIn('may have arrived', lost.failure_reason)
+        self.assertNotIn('Retry', lost.failure_reason)
+        raised = self._mail()
+        with patch.object(self.client, 'send_message', side_effect=TimeoutError('timed out')), \
+                mute_logger(MAIL_LOG):
+            raised.send()
+        self.assertIn('may have arrived', raised.failure_reason)
+        old = self._mail()
+        self._send(old, error='mailbox is full')
+        for mail in (lost, raised, old):
+            message = self._as(self.salesperson, mail)
+            self.assertFalse(message.pan_mail_can_retry())
+            self.assertFalse(message.pan_mail_retry())
+            self.assertEqual(mail.state, 'exception')
+
+    def test_a_sender_the_author_may_not_use_any_more(self):
+        """Whoever presses, the route asks about the author again."""
+        mail = self._failed(x_send_from_mailbox_id=self.personal_mailbox.id)
+        self.personal_mailbox.owner_user_id = self.other_user
+        self.other_user.x_pan_mail_account_ids.email = self.personal_mailbox.email
+        self.other_user.email = self.personal_mailbox.email
+        self.assertEqual(self.personal_mailbox.mailbox_type, 'personal')
+        self.assertTrue(self._as(self.env.ref('base.user_admin'), mail).pan_mail_retry())
+        self._send(mail)
+        self.assertEqual(mail.state, 'exception')
+        self.assertIn('can only be used by its owner', mail.failure_reason)

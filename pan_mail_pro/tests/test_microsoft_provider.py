@@ -609,6 +609,7 @@ class TestGraphFailedSendLeavesNoDraft(TransactionCase):
 
         self.assertFalse(result['success'])
         self.assertNotEqual(result['error_code'], ERROR_UNAVAILABLE)
+        self.assertIs(result['not_sent'], False)
 
     def test_a_refusal_before_send_is_not_an_outage(self):
         refused = self._response(400, {'error': {'code': 'ErrorInvalidRecipients', 'message': 'no'}})
@@ -622,6 +623,7 @@ class TestGraphFailedSendLeavesNoDraft(TransactionCase):
             result = self.client.send_email_via_graph(mail, self.mailbox, self.account)
 
         self.assertNotEqual(result['error_code'], ERROR_UNAVAILABLE)
+        self.assertTrue(result['not_sent'])
 
     def test_a_sent_mail_is_not_deleted(self):
         """Graph moves the draft to Sent Items on send; a DELETE after a

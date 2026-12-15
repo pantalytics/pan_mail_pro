@@ -525,13 +525,20 @@ class ImapSmtpClient(models.AbstractModel):
         connection lost here is not one, because the server may have taken the
         mail before the line went, and a second try would be a second mail.
         """
+        codes = ImapSmtpClient._smtp_answers(error)
+        return bool(codes) and all(code < 500 for code in codes)
+
+    @staticmethod
+    def _smtp_answers(error):
+        """The codes the server refused with, or none when it did not answer
+        (smtplib says -1 for an answer it cannot read)."""
         if isinstance(error, smtplib.SMTPRecipientsRefused):
             codes = [code for code, _line in error.recipients.values()]
         elif isinstance(error, smtplib.SMTPResponseException):
             codes = [error.smtp_code]
         else:
-            return False
-        return bool(codes) and all(400 <= code < 500 for code in codes)
+            return []
+        return codes if all(400 <= code < 600 for code in codes) else []
 
     @api.model
     def _smtp_timeout(self, payload_size):
@@ -735,7 +742,7 @@ class ImapSmtpClient(models.AbstractModel):
             return {'success': False, 'error': str(e), 'error_code': ERROR_UNAVAILABLE,
                     'unreachable': True}
         except UserError as e:
-            return {'success': False, 'error': str(e), 'error_code': None}
+            return {'success': False, 'error': str(e), 'error_code': None, 'not_sent': True}
         except (smtplib.SMTPException, OSError) as e:
             return self._send_failure(e, mail_record, mailbox, account)
 
@@ -766,7 +773,8 @@ class ImapSmtpClient(models.AbstractModel):
             return {'success': False, 'error': reason, 'error_code': ERROR_ACCESS_DENIED}
         _logger.error('[SMTP] Sending mail %s from %s failed: %s',
                       mail_record.id, mailbox.email, self._error_text(e))
-        return {'success': False, 'error': self._error_text(e), 'error_code': error_code}
+        return {'success': False, 'error': self._error_text(e), 'error_code': error_code,
+                'not_sent': bool(self._smtp_answers(e))}
 
     @api.model
     def _append_to_sent(self, account, msg, mailbox=None):
