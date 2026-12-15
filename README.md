@@ -50,7 +50,7 @@ https://github.com/user-attachments/assets/91bb494e-696d-4ede-85b5-4ac5cc826e5c
 
 ## Installation
 
-Mail Pro runs on Odoo 18.0, 19.0 and 20.0, Community or Enterprise. Add
+Mail Pro runs on Odoo 19.0, Community or Enterprise. Add
 [Pantalytics Apps](https://github.com/pantalytics/odoo-pantalytics-app-store)
 (module `pan_apps`, branch for your Odoo version), then **Apps > Pantalytics
 Apps > Activate** on Mail Pro. You approve the connection to your Pantalytics
