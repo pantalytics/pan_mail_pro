@@ -715,7 +715,7 @@ class ImapSmtpClient(models.AbstractModel):
                           mail_record.id, mailbox.email, self._error_text(e))
             return {'success': False, 'error': self._error_text(e), 'error_code': None}
 
-        self._append_to_sent(account, msg)
+        self._append_to_sent(account, msg, mailbox)
 
         return {
             'success': True,
@@ -726,7 +726,7 @@ class ImapSmtpClient(models.AbstractModel):
         }
 
     @api.model
-    def _append_to_sent(self, account, msg):
+    def _append_to_sent(self, account, msg, mailbox=None):
         """File a copy of a sent message in the Sent folder.
 
         Graph and Gmail do this themselves; SMTP does not, so a user's own mail
@@ -744,18 +744,30 @@ class ImapSmtpClient(models.AbstractModel):
         than from a user who cannot find what Odoo sent.
         """
         folder = account.imap_sent_folder or FOLDER_ROLES[FOLDER_SENT]
+        Error = self.env['pan.mail.error']
         try:
             with self._imap(account) as conn:
                 if not account.imap_sent_folder:
                     folder = self._detect_sent_folder(conn) or folder
                 if self._sent_copy_exists(conn, folder, msg['Message-ID']):
                     return
-                conn.append(self._quote(folder), '\\Seen', None, msg.as_bytes())
+                # imaplib hands a NO back as a value: no such folder, or a
+                # full mailbox, raises nothing by itself.
+                typ, data = conn.append(self._quote(folder), '\\Seen', None, msg.as_bytes())
+                if typ != 'OK':
+                    raise UserError(_(
+                        'The server did not file the copy in "%(folder)s": %(answer)s',
+                        folder=folder, answer=self._response_text(data)))
+            if mailbox:
+                Error.sudo().search([
+                    ('code', '=', 'outgoing.sent_copy_failed'), ('state', '=', 'open'),
+                    ('mailbox_id', '=', mailbox.id)]).write({'state': 'resolved'})
         except Exception as e:
             _logger.warning('[IMAP] Could not file sent copy for %s in folder %r: %s',
                             account.email, folder, self._error_text(e))
-            self.env['pan.mail.error']._record(
-                'outgoing.sent_copy_failed', e, level='warning', account=account,
+            Error._record(
+                'outgoing.sent_copy_failed', e, level='warning', mailbox=mailbox,
+                account=account,
             )
 
     @api.model

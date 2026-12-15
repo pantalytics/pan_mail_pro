@@ -94,6 +94,7 @@ CODES = {
     'incoming.mailbox_failed': 'A sync run of a mailbox raised',
     'incoming.message_failed': 'One message could not be processed; the cursor stalls on it',
     'incoming.throttled': 'The provider asked the sync to wait',
+    'incoming.sent_folder_failed': 'The Sent folder of a mailbox could not be read; its inbox was',
     'incoming.rule_failed': 'A matching rule raised and was skipped; the mail may have landed lower',
     'incoming.index_failed': 'The Message-ID or thread index could not be written; later replies may not thread',
     'incoming.attachments_failed': 'The attachments of a message could not be fetched; the mail was imported without them',
@@ -245,7 +246,10 @@ class PanMailError(models.Model):
         if not mailbox:
             return
         rows = self.sudo().search([('mailbox_id', 'in', mailbox.ids), ('state', '=', 'open'),
-                                   ('flow', 'in', list(flows))])
+                                   ('flow', 'in', list(flows)),
+                                   # A delivered mail says nothing about its copy:
+                                   # the next copy that is filed settles that one.
+                                   ('code', '!=', 'outgoing.sent_copy_failed')])
         if rows:
             rows.write({'state': 'resolved'})
 
@@ -362,6 +366,7 @@ def kind_problem(env, kind, address):
     """(problem, fix) of a failure kind (`pan_mail_sync_run.failure_text`)."""
     _t = env._
     return {
+        'sent_folder': (_t('The Sent folder of %s could not be read', address), 'sent_folder'),
         'sign_in_expired': (_t('The sign-in for %s expired', address), 'sign_in'),
         'app_refused': (_t('The provider refused the app Odoo signs in with'), 'provider'),
         'no_sign_in': (_t('Nobody is signed in who can read %s', address), 'sign_in'),
@@ -380,6 +385,8 @@ def code_problem(env, code, address):
     _t = env._
     table = {
         'incoming.message_failed': (_t('A mail could not be imported'), 'run_now'),
+        'incoming.sent_folder_failed': (_t('The Sent folder of %s could not be read', address),
+                                        'sent_folder'),
         'incoming.rule_failed': (_t('A mail may have landed on the wrong record'),
                                  'mail_log'),
         'incoming.index_failed': (_t('A reply may not land on its record'), 'mail_log'),
@@ -391,7 +398,7 @@ def code_problem(env, code, address):
                                           'an email address'), 'outgoing'),
         'outgoing.throttled': (_t('The provider asked a send to wait'), 'outgoing'),
         'outgoing.provider_unavailable': (_t('The provider was down for a send'), 'outgoing'),
-        'outgoing.sent_copy_failed': (_t('A sent mail is missing from Sent'), 'check_access'),
+        'outgoing.sent_copy_failed': (_t('A sent mail is missing from Sent'), 'sent_folder'),
         'outgoing.after_send_failed': (_t('A sent mail was not recorded in Odoo'),
                                        'outgoing'),
         'oauth.callback_failed': (_t('A sign-in could not be saved'), 'sign_in'),
@@ -407,7 +414,8 @@ def code_problem(env, code, address):
 
 
 # The fix rows that are a mailbox's own (`pan.mail.mailbox._fix_row`).
-MAILBOX_FIXES = ('sign_in', 'check_access', 'run_now', 'server_login', 'provider', 'mail_log')
+MAILBOX_FIXES = ('sign_in', 'check_access', 'run_now', 'server_login', 'provider', 'mail_log',
+                 'sent_folder')
 
 
 def fix_label(env, fix, mailbox):
@@ -427,6 +435,7 @@ def fix_label(env, fix, mailbox):
         'check_access': _t('Check Access'),
         'run_now': _t('Run Now'),
         'server_login': _t('Edit Server Login'),
+        'sent_folder': _t('Set Sent Folder'),
         'provider': _t('Open Email Provider'),
         'mail_log': _t('Open Mail Log'),
         'notification': _t('Pick Notifications From'),

@@ -1523,7 +1523,11 @@ class PanMailMailbox(models.Model):
             if self.can_sign_in:
                 return self._action_row('sign_in', _('Sign In'))
             return self._action_row('pick_owner', _('Pick Another Owner'))
+        if fix == 'sent_folder' and self.provider != 'imap':
+            # Only an IMAP server lets its Sent folder be named.
+            fix = 'check_access'
         labels = {'check_access': _('Check Access'), 'run_now': _('Run Now'),
+                  'sent_folder': _('Set Sent Folder'),
                   'server_login': _('Edit Server Login'),
                   'provider': _('Open Email Provider')}
         if fix not in labels:
@@ -1969,6 +1973,7 @@ class PanMailMailbox(models.Model):
             'run_now': self.action_sync_now,
             'sign_in': self.action_sign_in,
             'server_login': self.action_open_account,
+            'sent_folder': self.action_open_account,
             'check_access': self.action_check_access,
             'admin_center': self.action_open_admin_center,
             'pick_owner': self.action_open_owner,

@@ -27,7 +27,8 @@ from .neutralization import database_is_copy
 from .ir_http import warn_if_schema_behind
 from .pan_mail_domain import address_domain, address_key
 from .pan_mail_mailbox import idle_write_due
-from .pan_mail_sync_run import CONCURRENCY_ERRORS, RUN_CTX, error_text
+from .pan_mail_sync_run import (
+    CONCURRENCY_ERRORS, RUN_CTX, SENT_FOLDER_MARK, error_text, failure_kind)
 
 _logger = logging.getLogger(__name__)
 
@@ -281,7 +282,10 @@ class PanMailFetcher(models.AbstractModel):
                     # the reason it stopped there is on the mailbox. A stall is
                     # a message this mailbox cannot process, not a bad minute
                     # at the provider, so it goes straight to `error`.
-                    mailbox.write({'state': 'error', 'error_message': stall})
+                    # Only when it says something new: this one may repeat every
+                    # minute, and the row is not written that often (#471).
+                    if (mailbox.state, mailbox.error_message) != ('error', stall):
+                        mailbox.write({'state': 'error', 'error_message': stall})
                 else:
                     mailbox._record_sync_success()
             except ThrottledError as e:
@@ -399,6 +403,7 @@ class PanMailFetcher(models.AbstractModel):
         cursors = {}
         stalls = []
         throttles = []
+        sent_error = None
         # One session for the run: on IMAP that is one login and one SELECT
         # per folder for the whole mailbox, where every read used to dial in
         # on its own -- the listing, each body, each message's attachments.
@@ -406,7 +411,24 @@ class PanMailFetcher(models.AbstractModel):
         client = mailbox._get_client()
         with client.receiving_session(client.resolve_receiving_account(mailbox)):
             for folder in self._folders_to_sync(mailbox):
-                count, cursor, stalled_on, throttled = self._fetch_folder(mailbox, folder)
+                try:
+                    with self.env.cr.savepoint():
+                        count, cursor, stalled_on, throttled = self._fetch_folder(
+                            mailbox, folder)
+                except CONCURRENCY_ERRORS:
+                    raise
+                except Exception as error:  # noqa: BLE001 - the inbox's is raised again
+                    # The inbox is the mailbox: without it there is nothing to
+                    # keep. The Sent folder comes after it, and what the inbox
+                    # brought in stays whatever happens here. Its own cursor
+                    # holds.
+                    if folder == FOLDER_INBOX:
+                        raise
+                    if isinstance(error, ThrottledError):
+                        throttles.append(error)
+                    else:
+                        sent_error = self._sent_folder_failed(mailbox, error)
+                    continue
                 processed_count += count
                 if stalled_on is not None:
                     stalls.append((folder, stalled_on))
@@ -434,7 +456,27 @@ class PanMailFetcher(models.AbstractModel):
         # mail that landed this run, and the cursors just written, with it.
         if stalls:
             return self._stall_error(stalls)
-        return throttles[0] if throttles else None
+        return sent_error or (throttles[0] if throttles else None)
+
+    def _sent_folder_failed(self, mailbox, error):
+        """What the mailbox shows after its Sent folder could not be read and
+        its inbox was: the text of `failure_kind`'s `sent_folder`, or None for
+        an outage, which the next read of the inbox meets and says itself.
+
+        No backoff and no failure count: those slow the inbox down, and
+        nothing is wrong with it. One open issue per mailbox, not one a
+        minute.
+        """
+        text = error_text(error)
+        _logger.warning('[Incoming Mail] Sent folder of %s: %s', mailbox.email, text)
+        if failure_kind(text) in ('unreachable', 'busy'):
+            return None
+        Error = self.env['pan.mail.error']
+        if not Error.sudo().search_count([
+                ('code', '=', 'incoming.sent_folder_failed'), ('state', '=', 'open'),
+                ('mailbox_id', '=', mailbox.id)], limit=1):
+            Error._record('incoming.sent_folder_failed', error, mailbox=mailbox)
+        return '%s: %s' % (SENT_FOLDER_MARK, text)
 
     @staticmethod
     def _folder_cursor(mailbox, folder):

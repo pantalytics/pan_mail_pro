@@ -2207,6 +2207,14 @@ returns the reason instead of raising it (a raise would roll back the mail
 that *did* land in that run) and the caller puts the mailbox in `error` with
 the subject and provider id of the message that blocked it.
 
+**The Sent folder fails on its own.** The inbox is read first, and what it
+brought in and its cursor stand whatever the Sent folder answers
+(`_sent_folder_failed`). A Sent folder the server does not have is said on the
+mailbox with Set Sent Folder as its fix, which opens the account the name is
+set on; its cursor holds, no failure is counted and nothing backs off, because
+that would slow an inbox that is fine. An outage on the second folder is left
+to the next read of the first.
+
 ---
 
 ## 6. Outgoing threading
@@ -2548,7 +2556,8 @@ lost:
 - `incoming.attachments_failed`: the attachments could not be fetched; the
   mail was imported without them
 - `outgoing.sent_copy_failed`: the mail went out but its copy could not be
-  filed in the Sent folder
+  filed in the Sent folder, a NO to the APPEND included. The next copy that is
+  filed resolves it, not the next delivered mail
 - `outgoing.after_send_failed`: the provider accepted the mail but the
   bookkeeping after it (the lens fields, the thread index, the notification
   rows) raised; the mail stays `sent` and is never sent again (#279)

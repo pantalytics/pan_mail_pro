@@ -90,6 +90,10 @@ flag does not point at.
 **Solution:** Set **Sent Folder** on the account. Delivery already succeeded, so
 this only affects the copy in your own mail client.
 
+The same setting fixes **Sent Folder Not Read** on a mailbox's Sync level: new
+mail comes in, and only your own replies from your mail app are missing until
+the folder is found.
+
 ## Sync Issues
 
 ### Emails not syncing
