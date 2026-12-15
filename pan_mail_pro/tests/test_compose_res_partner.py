@@ -59,6 +59,16 @@ class TestComposeResPartner(MailProTestCase):
         self.assertEqual(not_mine['x_send_from_mailbox_id'],
                          self.salesperson.x_default_mailbox_id.id)
 
+        # A team mailbox ticked for the notifications: its row is kept from a
+        # plain user, who may send from it all the same.
+        self.shared_mailbox.write({
+            'owner_user_id': self.notif_owner.id, 'is_notification_mailbox': True})
+        self.env.invalidate_all()
+        ticked = Composer.with_context(
+            default_x_send_from_mailbox_id=self.shared_mailbox.id).default_get(
+            ['x_send_from_mailbox_id'])
+        self.assertEqual(ticked['x_send_from_mailbox_id'], self.shared_mailbox.id)
+
         # `false` from the browser means "no rail selection": the user's default.
         nothing = Composer.with_context(default_x_send_from_mailbox_id=False).default_get(
             ['x_send_from_mailbox_id'])
@@ -67,9 +77,14 @@ class TestComposeResPartner(MailProTestCase):
 
         with_sender = Composer.new({'x_send_from_mailbox_id': self.shared_mailbox.id})
         self.assertFalse(with_sender.x_setup_warning)
+        # Without a default: the only mailbox of their own, the one the send
+        # would pick, and a question once there is none.
         self.salesperson.x_default_mailbox_id = False
-        without = Composer.new({})
-        self.assertIn('Pick a default mailbox', without.x_setup_warning)
+        own = Composer.default_get(['x_send_from_mailbox_id'])
+        self.assertEqual(own['x_send_from_mailbox_id'], self.personal_mailbox.id)
+        self.assertFalse(Composer.new({}).x_setup_warning)
+        self.personal_mailbox.active = False
+        self.assertIn('Send From', Composer.new({}).x_setup_warning)
 
     def test_composer_dialog_dropdown_wins(self):
         """Full composer with explicit personal_mailbox in the dropdown."""

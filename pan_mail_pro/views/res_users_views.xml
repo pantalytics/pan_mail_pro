@@ -50,10 +50,9 @@
                             <field name="x_pan_mail_connect_blocker" nolabel="1" readonly="1"
                                    class="text-muted" invisible="not x_pan_mail_connect_blocker"/>
                             <div invisible="x_pan_mail_connect_blocker">
-                                <div class="text-muted mb-3">Sign in so Odoo can send and read mail on your behalf</div>
                                 <button type="object"
                                         name="action_connect_mailbox"
-                                        string="Connect mailbox"
+                                        string="Connect Mailbox"
                                         class="btn-primary" icon="fa-sign-in"/>
                             </div>
                         </div>
@@ -104,7 +103,8 @@
         </field>
     </record>
 
-    <!-- Extend My Preferences popup (view_users_form_simple_modif) -->
+    <!-- My Preferences, Mail Pro tab (A4): two rows, each opening its level
+         over the dialog. Connect Mailbox only while there is nothing to show. -->
     <record id="view_users_preferences_inherit_mail_pro" model="ir.ui.view">
         <field name="name">res.users.preferences.inherit.microsoft.oauth</field>
         <field name="model">res.users</field>
@@ -117,6 +117,7 @@
             <xpath expr="//notebook" position="inside">
                 <page string="Mail Pro" name="mail_pro">
                     <field name="x_pan_mail_connected" invisible="1"/>
+                    <field name="x_pan_mail_personal_mailbox_id" invisible="1"/>
 
                     <group invisible="x_pan_mail_connected">
                         <div colspan="2">
@@ -128,57 +129,63 @@
                             <field name="x_pan_mail_connect_blocker" nolabel="1" readonly="1"
                                    class="text-muted" invisible="not x_pan_mail_connect_blocker"/>
                             <div invisible="x_pan_mail_connect_blocker">
-                                <div class="text-muted mb-3">Sign in so Odoo can send and read mail on your behalf</div>
                                 <button type="object"
                                         name="action_connect_mailbox"
-                                        string="Connect mailbox"
+                                        string="Connect Mailbox"
                                         class="btn-primary" icon="fa-sign-in"/>
                             </div>
                         </div>
                     </group>
 
-                    <!-- Three things a person owns here, in the order they
-                         matter: which sign-in this is, which address it sends
-                         from unless they pick another, and how much of their
-                         own mailbox Odoo reads back. Section headers, rows,
-                         the one destructive action red and confirmed: the
-                         shape the brand guide gives a settings page
-                         (brand.pantalytics.com/product-ui), in Odoo's own
-                         group markup. -->
-                    <group string="Connected account" invisible="not x_pan_mail_connected">
-                        <label for="x_pan_mail_connected_as" string="Connected as"/>
-                        <div>
-                            <field name="x_pan_mail_connected_as" nolabel="1" readonly="1"
-                                   class="d-inline-block"/>
-                            <div class="mt-1">
-                                <button type="object"
-                                        name="action_disconnect_mailbox"
-                                        string="Disconnect"
-                                        class="btn-link p-0 text-danger"
-                                        confirm="Odoo will stop sending and receiving mail for this account until you connect it again."/>
-                            </div>
-                        </div>
-                        <field name="x_default_mailbox_id"
-                               string="Default mailbox"
-                               domain="['|', ('mailbox_type', '=', 'shared'), '&amp;', ('mailbox_type', '=', 'personal'), ('owner_user_id', '=', id)]"
-                               options="{'no_create': True, 'no_open': True}"/>
-                    </group>
-
-                    <!-- The one mailbox setting that is the person's own.
-                         Absent until the connect flow has claimed their
-                         address, which it cannot before the internal domains
-                         are set. -->
-                    <group string="Personal mailbox"
-                           invisible="not x_pan_mail_connected or not x_pan_mail_personal_mailbox_id">
-                        <field name="x_pan_mail_personal_mailbox_id" string="Mailbox"
-                               readonly="1" options="{'no_open': True}"/>
-                        <label for="x_pan_mail_sync_level"/>
-                        <div>
-                            <field name="x_pan_mail_sync_level" widget="mailpro_sync_level" nolabel="1"/>
-                        </div>
-                    </group>
+                    <!-- Signed In As, My Mailbox, Sync and Last Run
+                         (`x_pan_mail_rows`), and above them the reason in red
+                         when the user's own sync stopped. Signed In As and
+                         Sync open their level over this dialog. The mailbox
+                         rows only once the connect flow has claimed the
+                         user's address, which it cannot before the internal
+                         domains are set. The level itself is read here, not
+                         set. -->
+                    <field name="x_pan_mail_sync_level" invisible="1" readonly="1"/>
+                    <field name="x_pan_mail_rows" widget="mailpro_rows" nolabel="1" readonly="1"
+                           invisible="not x_pan_mail_rows"/>
                 </page>
             </xpath>
+        </field>
+    </record>
+
+    <!-- Signed In As, a level of My Preferences: which sign-in this is,
+         with which provider and since when, and Disconnect, red and alone
+         at the end. -->
+    <record id="view_users_pan_mail_signed_in" model="ir.ui.view">
+        <field name="name">res.users.pan.mail.signed.in</field>
+        <field name="model">res.users</field>
+        <field name="priority">200</field>
+        <field name="arch" type="xml">
+            <form string="Signed In As" create="false" delete="false" duplicate="false" edit="1"
+                  class="o_mailpro_level">
+                <sheet>
+                    <field name="x_pan_mail_signed_in_rows" widget="mailpro_rows" nolabel="1"
+                           readonly="1"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- Sync Level, a level of My Preferences: the slider and its grid
+         (`mailpro_sync_level`), the same widget as the mailbox's own page.
+         `edit="1"` as on base's own preferences form: a plain user has no
+         write right on res.users, so Odoo would draw the form read-only;
+         what they may write is still SELF_WRITEABLE_FIELDS. -->
+    <record id="view_users_pan_mail_sync_level" model="ir.ui.view">
+        <field name="name">res.users.pan.mail.sync.level</field>
+        <field name="model">res.users</field>
+        <field name="priority">200</field>
+        <field name="arch" type="xml">
+            <form string="Sync Level" create="false" delete="false" duplicate="false" edit="1">
+                <sheet>
+                    <field name="x_pan_mail_sync_level" widget="mailpro_sync_level" nolabel="1"/>
+                </sheet>
+            </form>
         </field>
     </record>
 </odoo>

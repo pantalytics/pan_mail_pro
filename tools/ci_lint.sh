@@ -398,6 +398,10 @@ if [ -n "${BASE_REF:-}" ]; then
 
         step "Manifest version bumped (vs $BASE_REF)"
         tools/ci_version_bump.sh "$BASE_REF" || fail "Module code changed without a version bump."
+
+        step "New defaulted fields get their column in a pre-migrate (vs $BASE_REF)"
+        python3 tools/ci_upgrade_columns.py "$MERGE_BASE" \
+            || fail "A new stored field with a default has no pre-migrate; see pan_mail_pro/upgrade.py."
     fi
 else
     echo

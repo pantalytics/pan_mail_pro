@@ -99,6 +99,12 @@ Normalized send result (returned by send_message)
         'error_code': str or None,   # see ERROR_* constants
         'message_id': str or None,   # RFC 5322 Message-ID of the sent mail
         'thread_id':  str or None,
+        'not_sent':   bool,          # on a failure only. True: the mail did
+                                     # not leave (never offered, or refused in
+                                     # so many words). False: it was handed
+                                     # over and nobody answered, so it may
+                                     # have arrived. Absent reads as False
+                                     # for what may be tried again.
     }
 
 Normalized folder (returned by list_folders)
@@ -120,6 +126,10 @@ Normalized identity (returned by read_user_info / test_connection)
                                           # `userPrincipalName`); often not the address
         'tenant_id':        str or None,  # whose directory it is: Entra `tid`, the
                                           # Workspace domain (`hd`) on Google
+        'addresses':        list or None, # every address mail to this sign-in's own
+                                          # mailbox arrives at, lower case: Graph's
+                                          # SMTP `proxyAddresses`. None where the
+                                          # provider was not asked or cannot say
     }
 
 `identity_shape()` builds one; every key is present on every provider, and
@@ -133,6 +143,9 @@ Normalized access (returned by inspect_mailbox)
         'can_read': 'yes' | 'no' | 'unknown',
         'can_send': 'yes' | 'no' | 'unknown',
         'error':    str or None,            # the provider's own line, when it refused
+        'outage':   bool,                   # the provider was down or did not answer:
+                                            # what is `unknown` was not asked, and
+                                            # what was known about it stands
     }
 
 `access_shape()` builds one. `unknown` is an honest answer and the default:
@@ -141,7 +154,7 @@ send, and an SMTP server's 250 to MAIL FROM proves nothing.
 
 The account actions
 -------------------
-A sign-in is a `pan.mail.account`, and three things can be asked of one. They
+A sign-in is a `pan.mail.account`, and these things can be asked of one. They
 sit on the contract because the question is the same at every provider and
 only the call behind it differs, and a caller that asked the provider
 directly would be the second copy of that difference:
@@ -150,6 +163,7 @@ directly would be the second copy of that difference:
     identity_refusal      why this sign-in may not be stored, if it may not
     test_connection       does this sign-in still work
     inspect_mailbox       what an address is, and what this sign-in may do with it
+    account_addresses     every address this sign-in's own mailbox receives at
 
 `read_user_info` is what "Connected as" stores at consent: the address the
 provider reports, which is not necessarily the address on the Odoo user who
@@ -271,7 +285,13 @@ ERROR_THROTTLED = 'throttled'
 # the mail, so trying again cannot send it twice. `mail.mail` keeps the mail
 # outgoing and tries again later, up to `OUTAGE_GIVE_UP` after it was created.
 # A failure on the send call itself is never this code: whether that mail left
-# is unknown, and a duplicate to a customer is worse than a Retry click.
+# is unknown, and a duplicate to a customer is worse than a Retry click. Two
+# exceptions, because there it *is* known: a connection that never opened, and
+# an SMTP server that answered 4xx, which says "not taken, try again".
+#
+# A result with this code may carry `unreachable: True`: the server, or the
+# sign-in, could not be reached at all, whatever the mail. `mail.mail` then
+# does not knock again for the other mails of the batch on the same account.
 ERROR_UNAVAILABLE = 'unavailable'
 # The provider refused the send on *rights*: the sign-in may not send as the
 # address. Exchange says ErrorSendAsDenied / ErrorAccessDenied /
@@ -284,6 +304,10 @@ ERROR_ACCESS_DENIED = 'access_denied'
 # What a provider says an address is (`pan.mail.mailbox.address_kind`).
 ADDRESS_KINDS = [
     ('unknown', 'Not checked yet'),
+    # A mailbox answers at the address and the sign-in reads it, but the
+    # provider was not asked which kind: Microsoft says user or shared only
+    # to a grant with the optional inspection scope (19.0.28.1.0).
+    ('mailbox', 'Mailbox'),
     ('user', 'User mailbox'),
     ('shared', 'Shared mailbox'),
     ('alias', 'Alias'),
@@ -307,7 +331,8 @@ ACCESS_ANSWERS = [('unknown', 'Not checked'), ('yes', 'Yes'), ('no', 'No')]
 
 # The identity keys, in one place: the contract's docstring, every client and
 # `pan.mail.account._store_tokens` read the same tuple.
-IDENTITY_KEYS = ('email', 'name', 'provider_user_id', 'principal_name', 'tenant_id')
+IDENTITY_KEYS = ('email', 'name', 'provider_user_id', 'principal_name', 'tenant_id',
+                 'addresses')
 
 
 def identity_shape(**values):
@@ -318,7 +343,8 @@ def identity_shape(**values):
     return {key: values.get(key) for key in IDENTITY_KEYS}
 
 
-def access_shape(kind='unknown', can_read='unknown', can_send='unknown', error=None):
+def access_shape(kind='unknown', can_read='unknown', can_send='unknown', error=None,
+                 outage=False):
     """A normalized access answer with every key present (see the module docstring)."""
     kinds = dict(ADDRESS_KINDS)
     answers = dict(ACCESS_ANSWERS)
@@ -327,7 +353,8 @@ def access_shape(kind='unknown', can_read='unknown', can_send='unknown', error=N
     for answer in (can_read, can_send):
         if answer not in answers:
             raise ValueError(f'not an access answer: {answer!r}')
-    return {'kind': kind, 'can_read': can_read, 'can_send': can_send, 'error': error}
+    return {'kind': kind, 'can_read': can_read, 'can_send': can_send, 'error': error,
+            'outage': outage}
 
 
 def decode_jwt_claims(token):
@@ -374,6 +401,14 @@ class ThrottledError(UserError):
         super().__init__(message)
         self.wait = wait
 
+
+class UnavailableError(UserError):
+    """Raised by a client that could not reach its server, or a sign-in that
+    is down, *before* it handed over a mail. A `UserError` for the same reason
+    as `ThrottledError`; the type is what lets a send answer ERROR_UNAVAILABLE.
+    """
+
+
 # -----------------------------------------------------------------------------
 # A person is waiting
 #
@@ -405,6 +440,30 @@ def interactive():
 
 def is_interactive():
     return _interactive.get()
+
+
+# The same person, pressing Send. Only *reaching* the server is short for them:
+# a mail that could not be handed over is kept and the queue tries again with
+# the full timeout, so nothing is lost. The send itself keeps its time, because
+# a send cut short is one nobody knows the outcome of.
+_person_sends = contextvars.ContextVar('pan_mail_person_sends', default=False)
+
+
+@contextlib.contextmanager
+def person_sends(waits=True):
+    """Sends in this block are made while a person waits (when `waits`)."""
+    token = _person_sends.set(bool(waits))
+    try:
+        yield
+    finally:
+        _person_sends.reset(token)
+
+
+def connect_timeout(timeout):
+    """`timeout` for reaching a server: short while a person waits."""
+    if _person_sends.get() or is_interactive():
+        return min(timeout, INTERACTIVE_TIMEOUT_SECONDS)
+    return timeout
 
 
 def call_timeout(timeout):
@@ -506,7 +565,7 @@ PROVIDER_CLIENTS = {
 
 PROVIDER_SELECTION = [
     ('outlook', 'Microsoft 365'),
-    ('gmail', 'Gmail'),
+    ('gmail', 'Google Workspace'),
     ('imap', 'IMAP / SMTP'),
 ]
 
@@ -593,6 +652,10 @@ class MailProviderClient(models.AbstractModel):
     # Can the application registration be checked on its own, before anybody
     # has signed in? See `test_credentials()`.
     supports_credential_test = False
+    # Where an administrator creates a mailbox or grants rights on one, for
+    # the sentence that says a mailbox is missing or may not be read. False
+    # where there is no such console (a plain IMAP server).
+    admin_console_url = False
 
     @api.model
     def provider_code(self):
@@ -904,6 +967,18 @@ class MailProviderClient(models.AbstractModel):
         raise NotImplementedError
 
     @api.model
+    def tenant_domains(self, token):
+        """The mail domains the signed-in organization has verified, lower
+        case, as the provider names them, or `[]` when it cannot say.
+
+        Asked by the consent callback during the first run, to propose the
+        internal domains (`pan.mail.setup.propose_internal_domains`): what
+        the provider vouches for is a better first guess than the one
+        address that signed in. The default knows none; never raises.
+        """
+        return []
+
+    @api.model
     def identity_refusal(self, identity, registration=None):
         """Why this sign-in may not be stored, as one sentence, or None.
 
@@ -913,6 +988,22 @@ class MailProviderClient(models.AbstractModel):
         what its registration cannot serve: a Microsoft sign-in from a
         tenant other than the single-tenant registration's, a consumer
         Google account on a Workspace product.
+        """
+        return None
+
+    @api.model
+    def account_addresses(self, account):
+        """Every address `account`'s own mailbox receives at, lower case, or
+        None when the provider cannot say.
+
+        What tells a person's alias or second domain (fabio@x.nl on the
+        mailbox of fabio@x.com) from a shared mailbox their sign-in merely
+        reads (#506): the owner rule compares addresses, and only the
+        provider knows which addresses are one mailbox. Asked at consent
+        through `read_user_info`, and by the access check for a grant stored
+        before the question existed. The default knows nothing: a Gmail
+        send-as alias is a different question, and an IMAP login is one
+        address. Never raises.
         """
         return None
 

@@ -1108,6 +1108,21 @@ $mailpro-band-gutter: 3.5rem;
         text-transform: uppercase;
     }
 
+    // A reply that did not go out: the same tag as a note, in the colour the
+    // chatter's envelope wears, and the reason under the header once open.
+    .o_mailpro_failed_tag {
+        background: rgba($mailpro-warn, 0.1);
+        color: $mailpro-warn;
+    }
+
+    .o_mailpro_failed_reason {
+        margin: 0.25rem 0 0.5rem;
+        padding: 0.375rem 0.75rem;
+        background: rgba($mailpro-warn, 0.06);
+        border-left: 3px solid $mailpro-warn;
+        font-size: 0.8125rem;
+    }
+
     // The unsent answer, above the thread. Drawn as a strip and not as a
     // card, for the same reason a note is drawn apart: the cards in this pane
     // are messages somebody received, and a draft is the one thing here that

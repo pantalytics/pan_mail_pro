@@ -27,6 +27,62 @@ white screens come from.
 Reversing 2 and 3 gives you a module built for the new core running on
 the old one, or the other way round. Both look like a white screen.
 
+## Release with pan_apps (19.0.56.0.0 and later)
+
+From 19.0.56.0.0 Mail Pro depends on `pan_apps`, the module that connects an
+Odoo to Pantalytics (repository `pantalytics/odoo-pantalytics-app-store`, one
+branch per Odoo series). A dependency in another repository means the order
+between three deploys matters, on top of the order above:
+
+1. **The platform first.** `odoo-mcp-pro-admin` with the carried apps
+   (`claude/pan-apps-carries-apps`), so pan_apps' heartbeat can carry the
+   `mail_pro` section. Before it, Mail Pro keeps its own heartbeat: nothing
+   breaks, nothing is carried.
+2. **Then pan_apps on every instance**, before the Mail Pro version that
+   needs it: attached as a git addon on Cloudpepper (the branch of the
+   instance's series), a submodule on Odoo.sh, listed in the Apps store
+   next to Mail Pro for store installs. Attached is enough; the `-u` of step
+   3 installs it.
+3. **Then Mail Pro 19.0.56.0.0 or later**, with its `-u`. `-u pan_mail_pro`
+   installs `pan_apps` as a new dependency.
+4. **Check both.** `latest_version` of `pan_apps` and `pan_mail_pro` in
+   `ir_module_module` (`list_installed_modules`) equal their manifests, and
+   both are `installed`.
+
+**What breaks if the order is wrong.** Odoo builds its module graph from the
+manifests on disk. A Mail Pro whose manifest names `pan_apps`, on an
+instance where pan_apps is not installed, is *skipped from the graph*
+("some depends are not loaded, skipped"): its models, its mail routing and
+its views are gone from the registry while its tables and the views that
+other modules inherit from it are still in the database. That is the
+window between the pull and the `-u` (code ahead of the database), and it
+lasts for good when pan_apps is not on the addons path at all, because
+`-u pan_mail_pro` then refuses ("depends on pan_apps, but this module is not
+available"). So pan_apps is attached before the pull, never after, and a
+Mail Pro that did not upgrade is checked for a missing pan_apps first.
+Measured by `tools/ci_pan_apps_migration.sh` (19.0.54.0.0 to 19.0.57.0.0):
+`-u` exits 255 with "You try to upgrade the module pan_mail_pro that depends
+on the module: pan_apps. But this module is not available in your system."
+and leaves `latest_version` at the old one; a plain start then loads without
+Mail Pro, the forms still render, and every mail goes to the `[Mail Pro]
+SMTP Disabled` server and ends in `exception`, not sent.
+
+**How the 19.0.57.0.1 release went (2026-12-14).** pan_apps attached on all
+fourteen instances first, backups, then the merge into `19.0`. The webhook
+pulled on eight of them within a minute; six never got it and needed
+`update_module_branch`. On three, the `-u` started while Cloudpepper was
+restarting Odoo after its pull, and deadlocked on `ir_module_module` (`ALTER
+TABLE ... ADD COLUMN pan_rating_count`): the database stayed on the old
+version with the new code on disk, so Mail Pro was out of the registry until
+the second run. `tools/cloudpepper_upgrade.sh` is that release written down:
+it waits for the code, then for the restart, then stops the service before
+`-u`. Do not run it before the merge has pulled, and never next to a
+Cloudpepper `-u` on the same database.
+
+A database paired through Mail Pro's own key keeps working through all of
+this: nothing is migrated, and its own heartbeat stays until pan_apps is
+connected and answers for Mail Pro (ARCHITECTURE.md §9.17).
+
 ## Why the white screen
 
 Odoo only runs `-u` when `__manifest__.py`'s version is **higher** than
@@ -47,6 +103,27 @@ The other two causes, in order of how often they hit:
   ```
   then restart. Odoo regenerates them.
 - **A core update with no module upgrade after it.** Same fix as step 4.
+
+## Crons keep running during -u
+
+Cloudpepper runs `-u` next to the live service, and there is no setting to
+pause the crons (Cloudpepper support, 30-11-2026). The fetch cron writes
+`pan_mail_mailbox` every minute. A new stored field with a default makes the
+ORM fill every row inside the upgrade's repeatable-read transaction; a row the
+cron wrote meanwhile aborts the upgrade, and Cloudpepper restarts on the new
+code anyway. That was Juffermans prod on 26-11-2026: `column
+pan_mail_mailbox.sync_enabled does not exist` from 09:25 to 14:40 UTC.
+
+- **A new field with a default:** a pre-migrate in the new version's folder
+  makes the column with `pan_mail_pro/upgrade.py`'s `add_column`. No row is
+  written, and Odoo skips its own fill. `tools/ci_upgrade_columns.py` fails a
+  branch that forgets it.
+- **Anything that rewrites rows** of a table a cron writes (a data migration, a
+  rename, a new stored compute): switch the cron off on each instance first,
+  release, check `ir_module_module`, switch it back on.
+- **A failed upgrade** shows in the Cloudpepper dashboard's notification
+  center. After every release with a schema change, compare
+  `list_installed_modules` with the manifest anyway.
 
 ## Flags per instance
 

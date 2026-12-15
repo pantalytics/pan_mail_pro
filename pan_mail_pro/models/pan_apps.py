@@ -1,0 +1,45 @@
+# -*- coding: utf-8 -*-
+"""Mail Pro on pan_apps' heartbeat (docs/plans/pan-apps-as-base.md in
+pantalytics/odoo-pantalytics-app-store, step 3).
+
+pan_apps is the module that connects an Odoo to Pantalytics. While it is
+connected, its daily heartbeat carries Mail Pro's own heartbeat body as the
+`mail_pro` section, the platform answers it with Mail Pro's own heartbeat
+logic, and the signed answer lands on `pan.mail.license` the way Mail Pro's
+own heartbeat lands one. Mail Pro's own key and heartbeat stay as the way
+back while pan_apps is not connected or has no answer for it
+(`pan.mail.license.carried`). The two hooks below are the whole seam; the
+rest lives on the license.
+"""
+from odoo import api, models
+
+from .pan_mail_license import CARRIED_CODE
+
+
+class PanAppsCarried(models.AbstractModel):
+    _inherit = 'pan.apps.carried'
+
+    @api.model
+    def _pan_apps_sections(self):
+        sections = super()._pan_apps_sections()
+        # A savepoint of its own: pan_apps leaves a section out when the hook
+        # raises, but a failed query would still have broken its transaction.
+        with self.env.cr.savepoint():
+            body = self.env['pan.mail.license']._carried_section()
+        if body is not None:
+            sections[CARRIED_CODE] = body
+        return sections
+
+
+class PanAppsLink(models.Model):
+    _inherit = 'pan.apps.link'
+
+    def _heartbeat_answered(self, sent, answer):
+        super()._heartbeat_answered(sent, answer)
+        if CARRIED_CODE in (sent.get('apps') or {}):
+            self.env['pan.mail.license']._take_carried()
+
+    def action_disconnect(self):
+        result = super().action_disconnect()
+        self.env['pan.mail.license']._drop_carried()
+        return result

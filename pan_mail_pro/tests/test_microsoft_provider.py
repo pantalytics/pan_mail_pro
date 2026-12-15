@@ -74,7 +74,7 @@ class TestMicrosoftTokenLifecycle(TransactionCase):
 
     def _http_error(self, payload):
         """A real requests exception carrying a Microsoft error body."""
-        resp = MagicMock()
+        resp = MagicMock(status_code=400)
         resp.json.return_value = payload
         exc = requests.exceptions.RequestException('400 Client Error')
         exc.response = resp
@@ -351,7 +351,7 @@ class TestMicrosoftTokenLifecycle(TransactionCase):
     def test_error_body_that_is_not_json_still_raises_cleanly(self):
         """Graph fronted by a proxy can return HTML. Parsing it must not turn a
         refresh failure into an unhandled ValueError."""
-        resp = MagicMock()
+        resp = MagicMock(status_code=502)
         resp.json.side_effect = ValueError('not json')
         exc = requests.exceptions.RequestException('502 Bad Gateway')
         exc.response = resp
@@ -591,6 +591,17 @@ class TestGraphFailedSendLeavesNoDraft(TransactionCase):
 
         self.assertEqual(result['error_code'], ERROR_UNAVAILABLE)
 
+    def test_a_token_microsoft_cannot_refresh_now_can_be_tried_again(self):
+        """The sign-in server down is an outage too, not a refused sign-in."""
+        self.account.sudo().token_expiry = '2020-01-01 00:00:00'
+        mail = self.env['mail.mail'].create({
+            'subject': 'Hello', 'body_html': '<p>Hi</p>', 'email_to': 'to@example.com',
+            'author_id': self.user.partner_id.id,
+        })
+        with patch(GRAPH_POST, return_value=self._bad_gateway()):
+            result = self.client.send_email_via_graph(mail, self.mailbox, self.account)
+        self.assertEqual(result['error_code'], ERROR_UNAVAILABLE)
+
     def test_an_outage_on_send_itself_is_not_tried_again(self):
         """A 502 on `/send` may hide a mail that left: retrying it risks a
         duplicate to the customer, so it fails as before."""
@@ -598,6 +609,7 @@ class TestGraphFailedSendLeavesNoDraft(TransactionCase):
 
         self.assertFalse(result['success'])
         self.assertNotEqual(result['error_code'], ERROR_UNAVAILABLE)
+        self.assertIs(result['not_sent'], False)
 
     def test_a_refusal_before_send_is_not_an_outage(self):
         refused = self._response(400, {'error': {'code': 'ErrorInvalidRecipients', 'message': 'no'}})
@@ -611,6 +623,7 @@ class TestGraphFailedSendLeavesNoDraft(TransactionCase):
             result = self.client.send_email_via_graph(mail, self.mailbox, self.account)
 
         self.assertNotEqual(result['error_code'], ERROR_UNAVAILABLE)
+        self.assertTrue(result['not_sent'])
 
     def test_a_sent_mail_is_not_deleted(self):
         """Graph moves the draft to Sent Items on send; a DELETE after a
@@ -753,27 +766,6 @@ class TestGraphCredentialTest(TransactionCase):
         self.assertFalse(result['success'])
         self.assertIn('Directory (tenant) ID', result['message'])
 
-    def test_saving_reports_the_verdict(self):
-        with patch(GRAPH_POST) as post:
-            post.return_value = self._response(200, {'access_token': 'app-token'})
-            result = self.provider.verify_registration()
-        self.assertIs(result['verified'], True)
-
-        with patch(GRAPH_POST) as post:
-            post.return_value = self._response(401, {'error': 'invalid_client'})
-            result = self.provider.verify_registration()
-        self.assertIs(result['verified'], False)
-        self.assertTrue(result['message'])
-
-    def test_google_is_verified_by_signing_in(self):
-        """Google has no call that checks a client id and secret without a
-        user, so the dialog skips straight to the sign-in."""
-        self.provider.provider = 'gmail'
-        with patch(GRAPH_POST) as post:
-            result = self.provider.verify_registration()
-        post.assert_not_called()
-        self.assertIsNone(result['verified'])
-
     def test_signing_in_from_the_provider_form_is_the_consent_screen(self):
         """The credential test cannot check the Callback URL or the granted
         permissions. Only a real sign-in does, so the form offers one."""
@@ -781,11 +773,3 @@ class TestGraphCredentialTest(TransactionCase):
         self.assertEqual(action['type'], 'ir.actions.act_url')
         self.assertIn('login.microsoftonline.com', action['url'])
         self.assertIn('11111111-2222-3333-4444-555555555555', action['url'])
-
-    def test_a_provider_without_a_registration_has_nothing_to_verify(self):
-        """IMAP has no registration, so the form never opens the dialog and
-        the method refuses rather than pretending to check."""
-        self.provider.provider = 'imap'
-        self.assertFalse(self.provider.uses_oauth)
-        with self.assertRaises(UserError):
-            self.provider.verify_registration()

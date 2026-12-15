@@ -90,11 +90,17 @@ class TestMailboxesExistButUnusable(TransactionCase):
 
     @mute_logger('odoo.addons.pan_mail_pro.models.mail_mail')
     def test_unroutable_mail_fails_visibly_instead_of_reaching_smtp(self):
+        # Written by a colleague: mail with no internal user behind it waits
+        # for the notification mailbox instead (test_admin_notification_mailbox).
+        author = self.env['res.users'].sudo().create({
+            'name': 'Writer', 'login': 'writer@example.com', 'email': 'writer@example.com',
+            groups_field(self.env): [(6, 0, [self.env.ref('base.group_user').id])],
+        })
         mail = self.env['mail.mail'].sudo().create({
             'subject': 'X',
             'body_html': '<p>X</p>',
             'email_to': 'customer@example.com',
-            'author_id': self.env.user.partner_id.id,
+            'author_id': author.partner_id.id,
         })
         with patch('odoo.addons.mail.models.mail_mail.MailMail.send',
                    autospec=True, return_value=True) as super_send:

@@ -13,12 +13,14 @@ each of which would be a quiet regression rather than a failure: it must not
 subscribe anybody to the destination, it must not accept a caller who cannot
 write that destination, and it must not move a note.
 """
+import os
+import re
 import unittest.mock
 from datetime import timedelta
 
 from odoo import fields
 from odoo.exceptions import AccessError, UserError
-from odoo.tests import TransactionCase, tagged
+from odoo.tests import HttpCase, TransactionCase, new_test_user, tagged
 
 from odoo.addons.pan_mail_pro.models.pan_mail_matcher import RULE_THREAD_LINK_LEGACY
 from .common import groups_field
@@ -525,3 +527,58 @@ class TestLinkPicker(TransactionCase):
     def test_without_a_correspondent_a_new_record_starts_empty(self):
         scope = self.Conversation.link_scope('crm.lead')
         self.assertEqual(scope['defaults'], {})
+
+
+MODULE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestWhoMayLink(HttpCase):
+    """The Inbox offers linking to the people `link_to` lets link (#401).
+
+    The buttons used to show to every internal user, and a plain user who
+    pressed one got an access error. The rule is `_may_link`, asked by the
+    method and handed to the screen once, in the session.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.plain = new_test_user(cls.env, login='link_plain', groups='base.group_user')
+        cls.manager = new_test_user(
+            cls.env, login='link_manager',
+            groups='base.group_user,pan_mail_pro.group_mail_mailbox_manager')
+
+    def test_the_rule_is_the_mailbox_manager_group(self):
+        Log = self.env['pan.mail.routing.log']
+        self.assertFalse(Log.with_user(self.plain)._may_link())
+        self.assertTrue(Log.with_user(self.manager)._may_link())
+
+    def test_the_session_says_whether_this_user_may_link(self):
+        self.authenticate('link_plain', 'link_plain')
+        info = self.make_jsonrpc_request('/web/session/get_session_info', {})
+        self.assertIs(info['pan_mail_can_link'], False)
+
+        self.authenticate('link_manager', 'link_manager')
+        info = self.make_jsonrpc_request('/web/session/get_session_info', {})
+        self.assertIs(info['pan_mail_can_link'], True)
+
+    def test_every_button_that_links_asks_first(self):
+        """Change link, Link it there and Link to a record, each behind
+        `canLink`, and the row menu's Link to as well."""
+        with open(os.path.join(MODULE, 'static', 'src', 'xml', 'conversation_view.xml'),
+                  encoding='utf-8') as handle:
+            template = handle.read()
+        for label in ('Change link', 'Link it there', 'Link to a record'):
+            with self.subTest(button=label):
+                at = template.index(f'>{label}</button>')
+                # The nearest `t-if` above the label: on the button itself,
+                # or on the block that holds it.
+                guards = re.findall(r't-if="([^"]*)"', template[:at])
+                self.assertIn('this.state.canLink', guards[-1],
+                              f'{label} is drawn for people link_to refuses')
+        with open(os.path.join(MODULE, 'static', 'src', 'js', 'conversation_view',
+                               'conversation_view.js'), encoding='utf-8') as handle:
+            view = handle.read()
+        menu = view.split('buildRowMenuItems(conversation) {', 1)[1].split('\n    }\n', 1)[0]
+        self.assertLess(menu.index('if (this.state.canLink)'), menu.index('"Link to…"'))
