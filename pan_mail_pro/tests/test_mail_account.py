@@ -2,7 +2,7 @@
 from psycopg2 import IntegrityError
 
 from odoo.exceptions import UserError
-from odoo.tests import TransactionCase, tagged
+from odoo.tests import Form, TransactionCase, tagged
 from odoo.tools import mute_logger
 
 
@@ -83,6 +83,49 @@ class TestMailAccount(TransactionCase):
         self.assertNotIn('rotated-refresh', repr(as_admin.read(['refresh_token'])))
         self.assertEqual(account._get_refresh_token(), 'rotated-refresh')
         self.assertEqual(account._get_access_token(), 'secret-access')
+
+    def test_a_write_does_not_echo_any_of_the_three(self):
+        """Write and read back in one transaction, the way `web_save` does,
+        for each write-only field: the value is stored and not handed back."""
+        admin = self.env.ref('base.user_admin')
+        account = self.Account.create({
+            'email': 'echo@test.local', 'provider': 'imap',
+            'imap_host': 'imap.test.local', 'smtp_host': 'smtp.test.local',
+        })
+        as_admin = account.with_user(admin)
+        for name in ('access_token', 'refresh_token', 'password'):
+            with self.subTest(field=name):
+                value = f'written-{name}'
+                as_admin.write({name: value})
+                self.assertFalse(as_admin[name])
+                self.assertFalse(as_admin.read([name])[0][name])
+                self.assertFalse(as_admin.search_read(
+                    [('id', '=', account.id)], [name])[0][name])
+                saved = as_admin.web_save({name: value + '-2'}, {name: {}})
+                self.assertFalse(saved[0][name])
+                self.assertEqual(getattr(account, f'_get_{name}')(), value + '-2')
+
+    def test_an_imap_account_is_edited_without_retyping_its_password(self):
+        """The password reads as empty, so the form may ask for it only while
+        none is stored; a save of another field leaves the stored one."""
+        admin = self.env.ref('base.user_admin')
+        account = self.Account.create({
+            'email': 'edit@test.local', 'provider': 'imap',
+            'imap_host': 'imap.test.local', 'smtp_host': 'smtp.test.local',
+            'password': 'kept-password',
+        })
+        account.invalidate_recordset()
+        view = 'pan_mail_pro.view_pan_mail_account_form'
+        with Form(account.with_user(admin), view=view) as form:
+            self.assertFalse(form.password)
+            form.smtp_host = 'smtp2.test.local'
+        self.assertEqual(account.smtp_host, 'smtp2.test.local')
+        self.assertEqual(account._get_password(), 'kept-password')
+
+        account.password = False
+        with self.assertRaises(AssertionError):
+            with Form(account.with_user(admin), view=view) as form:
+                form.smtp_host = 'smtp3.test.local'
 
     def test_the_send_path_still_gets_the_token(self):
         """The provider client is the reader the fields used to serve."""
