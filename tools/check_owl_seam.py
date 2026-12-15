@@ -17,6 +17,10 @@ What this checks, in pan_mail_pro/static/src and the series overlays:
   files are where that import belongs)
 - every name in a template expression is `this.`-prefixed, a template local,
   an arrow parameter, a literal or a keyword
+- no `t-set` inside a `t-call`: Owl 3 reads a call's body only where the
+  called template says `t-out="0"`, so the variable is never set and the
+  template reads `undefined` (the held-images line took the whole Inbox down
+  on 20 that way). Set it on the line before the call
 
 Exit 1 with one `::error::` line per finding.
 """
@@ -98,6 +102,10 @@ def check_xml(path, errors):
     local_names = locals_of(root)
     for template in root:
         for element in template.iter():
+            if element.get('t-call') and element.find('.//*[@t-set]') is not None:
+                errors.append(
+                    f'{path}: {template.get("t-name") or template.get("t-inherit")}: a t-set inside '
+                    f't-call="{element.get("t-call")}" is never read on Owl 3; set it before the call')
             for attr, value in element.attrib.items():
                 if not attr.startswith('t-') or attr in NOT_EXPRESSIONS:
                     continue
