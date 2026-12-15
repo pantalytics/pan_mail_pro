@@ -251,6 +251,13 @@ step "Every component and template is on the Owl seam"
 python3 tools/check_owl_seam.py || fail "A component or template is off the Owl seam; see static/src/compat/owl.js."
 
 # ---------------------------------------------------------------------------
+# Odoo 20 keeps ACL rows and record rules in one file, laid over main's two by
+# the cut. Nothing in the suite compares them, and a rule that stays behind is
+# somebody's mail open to everybody on 20.
+step "Odoo 20's access file says what the ACL and the record rules say"
+python3 tools/check_series_access.py || fail "Update tools/series/20.0/pan_mail_pro/security/ir.access.csv."
+
+# ---------------------------------------------------------------------------
 # Odoo 20 ships no FontAwesome: tools/series/20.0's icons.scss draws each
 # `fa fa-<name>` the module uses as a Material Symbol, and a name missing
 # from that map is an invisible icon on 20 and a 0px button around it
@@ -258,8 +265,9 @@ python3 tools/check_owl_seam.py || fail "A component or template is off the Owl 
 # series; this is what keeps the map complete when main gains an icon.
 step "Every FontAwesome name has a 20 icon"
 ICON_MAP=tools/series/20.0/$M/static/src/compat/icons.scss
-UNMAPPED=$(grep -rhoE 'fa fa-[a-z0-9-]+' "$M/static/src" "$M/views" \
-           | sed 's/^fa fa-//' | grep -vxE 'fw|lg|spin|pulse|[0-9]x' | sort -u \
+# A row's icon is named in Python (`icon: 'fa-globe'`), so the models count too.
+UNMAPPED=$(grep -rhoE --exclude-dir=__pycache__ "\bfa-[a-z0-9][a-z0-9-]*" "$M/static/src" "$M/views" "$M/models" \
+           | sed 's/^fa-//' | grep -vxE 'fw|lg|spin|pulse|[0-9]x' | sort -u \
            | grep -vxF -f <(grep -oE '^    "[a-z0-9-]+"' "$ICON_MAP" | tr -d ' "') || true)
 if [ -n "$UNMAPPED" ]; then
     echo "$UNMAPPED" | while read -r name; do
