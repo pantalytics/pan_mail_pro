@@ -61,7 +61,8 @@ class TestComposeResPartner(MailProTestCase):
 
         # A team mailbox ticked for the notifications: its row is kept from a
         # plain user, who may send from it all the same.
-        self.shared_mailbox.is_notification_mailbox = True
+        self.shared_mailbox.write({
+            'owner_user_id': self.notif_owner.id, 'is_notification_mailbox': True})
         self.env.invalidate_all()
         ticked = Composer.with_context(
             default_x_send_from_mailbox_id=self.shared_mailbox.id).default_get(
