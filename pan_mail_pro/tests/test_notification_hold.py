@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""What waits for the notification mailbox, and what fails on its own (19.0.51.0.0).
+"""What waits for the notification mailbox, and what fails on its own (51.0.0).
 
 A mail is held in the queue under `NOTIFICATION_PENDING_REASON` only while
 nothing is ticked: no administrator's mailbox stands in, the one that does

@@ -3,15 +3,18 @@
 # Rehearse the move onto pan_apps on a database paired the old way.
 #
 #   tools/ci_pan_apps_migration.sh
-#   FROM_TAG=v19.0.54.0.0 PAN_APPS_SRC=~/odoo-pantalytics-app-store tools/ci_pan_apps_migration.sh
+#   # The series is the manifest's; PAN_CI_SUFFIX lets two run side by side.
+#   FROM_TAG=v19.0.42.2.0 PAN_APPS_SRC=~/odoo-pantalytics-app-store tools/ci_pan_apps_migration.sh
 #
 # 1. Install FROM_TAG (Mail Pro pairing to Pantalytics itself, no pan_apps),
-#    give it a Microsoft mailbox with an account (fake tokens), and pair it
-#    through its own Connect against a stand-in platform that signs with a
-#    key of its own (tools/pan_apps_migration/platform_stub.py).
+#    give it accounts and mailboxes on all three providers (fake
+#    credentials), and pair it through its own Connect against a stand-in
+#    platform that signs with a key of its own (tools/pan_apps_migration/platform_stub.py).
 # 2. `-u pan_mail_pro` to this checkout with pan_apps on the addons path, and
-#    check the database is still connected, still sends through its mailbox
-#    and still draws Settings, before pan_apps has paired.
+#    check every credential, mailbox and sync setting is as it was, the
+#    scripts in migrations/ ran, the database is still connected, still
+#    sends through its mailbox and still draws Settings, before pan_apps has
+#    paired.
 # 3. Pair pan_apps against the same stand-in, one heartbeat: Mail Pro's own
 #    heartbeat stops and the carried `mail_pro` answer lands on its row.
 # 4. On a copy of step 1's database, this checkout WITHOUT pan_apps on the
@@ -22,10 +25,16 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-FROM_TAG=${FROM_TAG:-v19.0.54.0.0}
+SERIES=$(python3 -c "import ast;print('.'.join(ast.literal_eval(open('$REPO/pan_mail_pro/__manifest__.py').read())['version'].split('.')[:2]))")
+# The last release of the series that paired to Pantalytics itself.
+case "$SERIES" in
+    19.0) DEFAULT_TAG=v19.0.54.0.0 ;;
+    *) DEFAULT_TAG=v${SERIES}.42.2.1 ;;
+esac
+FROM_TAG=${FROM_TAG:-$DEFAULT_TAG}
 LOG_DIR=${LOG_DIR:-$REPO}
-IMAGE="${ODOO_IMAGE:-odoo}:19.0"
-P=pan_pam
+IMAGE="${ODOO_IMAGE:-odoo}:${SERIES}"
+P=pan_pam${PAN_CI_SUFFIX:-}
 NET=${P}_net DB=${P}_db ODOO=${P}_odoo
 PORT=8999
 
@@ -41,7 +50,7 @@ trap cleanup EXIT
 
 mkdir -p "$WORK/old" "$WORK/pan-apps" "$WORK/out" "$LOG_DIR"
 git -C "$REPO" archive "$FROM_TAG" | tar -x -C "$WORK/old"
-"$REPO/tools/pan_apps_fetch.sh" "$WORK/pan-apps" 19.0
+"$REPO/tools/pan_apps_fetch.sh" "$WORK/pan-apps" "$SERIES"
 chmod -R a+rX "$WORK"
 chmod 777 "$WORK/out"
 

@@ -296,15 +296,22 @@ fi
 # ---------------------------------------------------------------------------
 step "Migration folder is not above the manifest version"
 VERSION=$(python3 -c "import ast,pathlib;print(ast.literal_eval(pathlib.Path('pan_mail_pro/__manifest__.py').read_text())['version'])")
-# Only this series' folders: a 19.0.x folder on the 18.0 or 20.0 branch is
-# a script Odoo never runs there (docs/plans/multi-version.md), not a mistake.
-SERIES=$(echo "$VERSION" | cut -d. -f1,2)
-LATEST=$(ls "$M/migrations" 2>/dev/null | grep "^$SERIES\." | sort -V | tail -1)
+# A folder carries the module's own three numbers (58.0.0), which Odoo runs on
+# every series. One named after a series (19.0.58.0.0) runs on that series
+# only, and the 18.0 and 20.0 branches then upgrade without it, silently: the
+# 19.0.43 to 19.0.58 scripts were on their way to exactly that. The ones up to
+# 19.0.32.0.0 predate the first 18 and 20 release and keep their name.
+OWN=${VERSION#*.*.}
+PINNED=$(ls "$M/migrations" 2>/dev/null | grep -E '^[0-9]+\.0\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+if [ -n "$PINNED" ] && [ "$(printf '%s\n19.0.32.0.0\n' "$PINNED" | sort -V | tail -1)" != "19.0.32.0.0" ]; then
+    fail "migrations/$PINNED runs on one Odoo series only. Name it ${PINNED#*.*.}."
+fi
+LATEST=$(ls "$M/migrations" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
 if [ -n "$LATEST" ]; then
-    HIGHEST=$(printf '%s\n%s\n' "$VERSION" "$LATEST" | sort -V | tail -1)
-    if [ "$HIGHEST" != "$VERSION" ]; then
+    HIGHEST=$(printf '%s\n%s\n' "$OWN" "$LATEST" | sort -V | tail -1)
+    if [ "$HIGHEST" != "$OWN" ]; then
         fail "migrations/$LATEST is above manifest version $VERSION."
-    elif [ "$LATEST" = "$VERSION" ]; then
+    elif [ "$LATEST" = "$OWN" ]; then
         echo "OK: migrations/$LATEST runs on upgrade to $VERSION."
     else
         echo "OK: latest migration $LATEST is below $VERSION (already applied)."
