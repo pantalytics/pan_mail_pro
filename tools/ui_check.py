@@ -2355,6 +2355,11 @@ class Checks:
             if labels != ['Retry']:
                 self.fail(f'the failed mail offers {labels}, not one Retry')
                 return
+            # Odoo's popover says "Connection failed" by itself; ours is the
+            # sentence after it, over the store, whose method 20 renamed (#501).
+            said = page.inner_text('.o-mail-MessageNotificationPopover')
+            if 'The mailbox is full' not in said:
+                self.fail(f'the popover of a failed mail gives no reason: {said!r}')
             self.shot('retry-button.png')
             buttons[0].click()
             page.wait_for_timeout(2000)
