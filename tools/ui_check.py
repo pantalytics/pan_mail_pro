@@ -2960,6 +2960,23 @@ class Checks:
                 return answer
             self.page.wait_for_timeout(100)
 
+    def settled(self, timeout=10):
+        """The panes after a click: a fold is a render and a 0.28s slide, and
+        on a busy machine the render alone took longer than the fixed 400ms
+        these checks gave it. Waits until no pane moved for two looks."""
+        def shape():
+            return self.page.evaluate(
+                """() => [...document.querySelectorAll('.o_mailpro_panes > *')].map(
+                       el => Object.values(el.getBoundingClientRect().toJSON()).join())""")
+        self.page.wait_for_timeout(900)
+        end, last = time.monotonic() + timeout, shape()
+        while time.monotonic() < end:
+            self.page.wait_for_timeout(250)
+            now = shape()
+            if now == last:
+                return
+            last = now
+
     def visible(self, selector):
         el = self.page.query_selector(selector)
         return bool(el and el.is_visible())
@@ -3693,7 +3710,7 @@ class Checks:
         page.mouse.down()
         page.mouse.move(grab[0] + 90, grab[1], steps=8)
         page.mouse.up()
-        page.wait_for_timeout(400)
+        self.settled()
 
         widened = page.query_selector('.o_mailpro_conversation_list').bounding_box()['width']
         if widened - before < 40:
@@ -3741,7 +3758,7 @@ class Checks:
             self.fail('the record pane cannot be folded away')
             return
         fold.click()
-        page.wait_for_timeout(400)
+        self.settled()
         record = page.query_selector('.o_mailpro_odoo_record')
         if record and record.is_visible():
             self.fail('the record pane did not fold away')
@@ -3797,7 +3814,7 @@ class Checks:
         divider = page.query_selector('.o_mailpro_split_conversation_list')
         if divider:
             divider.dblclick(position={'x': 2, 'y': 200})
-        page.wait_for_timeout(500)
+        self.settled()
         if not self.visible('.o_mailpro_odoo_record'):
             self.fail('the record pane did not come back when unfolded')
 
@@ -3811,7 +3828,7 @@ class Checks:
             self.fail('the conversation list cannot be folded away')
             return
         fold.click()
-        page.wait_for_timeout(400)
+        self.settled()
         if not self.until(lambda: not self.visible('.o_mailpro_conversation_list')):
             self.fail('the conversation list did not fold away')
         record_after = page.query_selector('.o_mailpro_odoo_record').bounding_box()['width']
@@ -3831,7 +3848,7 @@ class Checks:
         # starts beside it rather than under it. The mailbox list's divider
         # goes with the pane: it has no width to offer and no button to hold.
         page.query_selector('.o_mailpro_pane_toggle_mailbox_list').click()
-        page.wait_for_timeout(400)
+        self.settled()
         if self.visible('.o_mailpro_mailbox_list'):
             self.fail('the mailbox list did not fold away')
         if page.query_selector('.o_mailpro_split_mailbox_list'):
@@ -3862,12 +3879,12 @@ class Checks:
         else:
             self.shot('inbox-two-folded.png')
             mailbox_list_btn.click()
-            page.wait_for_timeout(400)
+            self.settled()
             if not self.visible('.o_mailpro_mailbox_list'):
                 self.fail('the menu button did not bring the mailbox list back')
             page.query_selector(
                 '.o_mailpro_split_conversation_list .o_mailpro_split_toggle').click()
-            page.wait_for_timeout(400)
+            self.settled()
             if not self.visible('.o_mailpro_conversation_list'):
                 self.fail('the button did not bring the list back')
 
@@ -3908,7 +3925,7 @@ class Checks:
             self.fail('the icon-only Expand button has no accessible name')
 
         button.click()
-        page.wait_for_timeout(500)
+        self.settled()
 
         for selector, name in (('.o_mailpro_conversation_list', 'the conversation list'),
                                ('.o_mailpro_conversation', 'the conversation'),
@@ -3954,7 +3971,7 @@ class Checks:
         self.shot('inbox-zoom.png')
 
         page.query_selector('.o_mailpro_odoo_record_zoom').click()
-        page.wait_for_timeout(500)
+        self.settled()
         for selector, name in (('.o_mailpro_conversation_list', 'the conversation list'),
                                ('.o_mailpro_conversation', 'the conversation')):
             pane = page.query_selector(selector)
@@ -3963,7 +3980,7 @@ class Checks:
 
         # A reading mode, not a preference: the reload lands on the Inbox.
         page.query_selector('.o_mailpro_odoo_record_zoom').click()
-        page.wait_for_timeout(400)
+        self.settled()
         page.reload(wait_until='domcontentloaded')
         try:
             page.wait_for_selector('.o_mailpro_item', timeout=30000)
@@ -5276,8 +5293,8 @@ class Checks:
         # Back: Lead is the top row under the contact, and the facet leaves
         # the customer's one lead as the only row in step two.
         page.click('.o_mailpro_relink_toggle')
-        page.wait_for_timeout(800)
-        row = page.query_selector('.o_mailpro_link_dialog .o_mailpro_link_row:has-text("Lead")')
+        row = self.until(lambda: page.query_selector(
+            '.o_mailpro_link_dialog .o_mailpro_link_row:has-text("Lead")'))
         if not row:
             self.fail('step one offers no Lead to link back to')
             page.keyboard.press('Escape')
