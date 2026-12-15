@@ -252,11 +252,14 @@ class TestSystemNotifications(MailProTestCase):
         "has not connected an email account yet" in thirty days.
         """
         employee = self._unconnected_employee()
+        subject = 'Security Update: Login Changed'
         with self.mock_graph() as calls:
-            mails = employee.with_user(employee)._notify_security_setting_update(
-                'Security Update: Login Changed', 'Your login was changed.')
+            # 19.0 returns the mail, 18.0 returns nothing: look it up instead.
+            employee.with_user(employee)._notify_security_setting_update(
+                subject, 'Your login was changed.')
         # Sent and `auto_delete`: a mail still there is one that failed.
-        self.assertFalse(mails.exists(), mails.exists().failure_reason)
+        left = self.env['mail.mail'].sudo().search([('subject', '=', subject)])
+        self.assertFalse(left, left.mapped('failure_reason'))
         self.assertEqual(calls['draft']['from']['emailAddress']['address'],
                          self.notification_mailbox.email)
 
