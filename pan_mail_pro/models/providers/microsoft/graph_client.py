@@ -19,7 +19,7 @@ from ...mail_provider_client import (
     FOLDER_ROLES, FOLDER_SENT, FOLDER_TRASH, UNREAD_CAP,
     MAX_INCOMING_ATTACHMENT_BYTES,
     ERROR_ACCESS_DENIED, ERROR_THROTTLED, ERROR_UNAVAILABLE,
-    ThrottledError,
+    ThrottledError, UnavailableError,
     access_shape, decode_jwt_claims, identity_shape, no_recipients_result,
 )
 from .. import mime_utils
@@ -143,17 +143,6 @@ def _send_result(success, error=None, error_code=None, message_id=None,
         'draft_id': draft_id,
         **extra,
     }
-
-
-def _provider_down(error):
-    """Microsoft did not answer, or answered that it is down: a 5xx, a
-    timeout, a connection that never opened. Not a refusal (4xx), which says
-    something about this mail and will say it again."""
-    response = getattr(error, 'response', None)
-    if response is not None:
-        return response.status_code >= 500
-    return isinstance(error, (requests.exceptions.ConnectionError,
-                              requests.exceptions.Timeout))
 
 
 class MicrosoftGraphClient(models.AbstractModel):
@@ -555,7 +544,9 @@ class MicrosoftGraphClient(models.AbstractModel):
                     'Please reconnect your Microsoft account.'
                 ))
 
-            raise UserError(_('Failed to refresh Microsoft token: %s') % error_description)
+            # Microsoft down is not a refused sign-in: a send waits for it.
+            refused = UnavailableError if http_utils.provider_down(e) else UserError
+            raise refused(_('Failed to refresh Microsoft token: %s') % error_description)
 
     @api.model
     def get_valid_token(self, account):
@@ -1259,6 +1250,9 @@ class MicrosoftGraphClient(models.AbstractModel):
             # Not a failure: the mail waits for the pause Microsoft asked for.
             return _send_result(False, error=str(e), error_code=ERROR_THROTTLED,
                                 retry_after=e.wait)
+        except UnavailableError as e:
+            return _send_result(False, error=str(e), error_code=ERROR_UNAVAILABLE,
+                                unreachable=True)
         except requests.exceptions.RequestException as e:
             denied = self._delegation_denied_reason(e, account, mailbox)
             if denied:
@@ -1274,8 +1268,9 @@ class MicrosoftGraphClient(models.AbstractModel):
                     pass
 
             _logger.error(f"Failed to send email via Graph API: {error_detail}")
-            if not sending and _provider_down(e):
-                return _send_result(False, error=error_detail, error_code=ERROR_UNAVAILABLE)
+            if not sending and http_utils.provider_down(e):
+                return _send_result(False, error=error_detail, error_code=ERROR_UNAVAILABLE,
+                                    unreachable=http_utils.never_connected(e))
             return _send_result(False, error=error_detail)
         except Exception as e:
             _logger.exception("Unexpected error sending email via Graph API")

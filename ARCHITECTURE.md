@@ -2042,6 +2042,19 @@ What still raises there is logged and recorded as
 AccessError on the chatter write after the send rolled `sent` back and the
 customer got two copies.
 
+**An outage waits on the queue; a doubt does not.** A client answers
+`ERROR_UNAVAILABLE` only for a mail that cannot have left: Microsoft before
+`/send`, Gmail when the connection never opened (its send is one call), SMTP
+when the server could not be reached or logged in to, or answered 4xx. The
+mail stays `outgoing`, is tried again after 5 minutes, 10, 20, 40 and then
+every hour (`_keep_for_later` triggers Odoo's hourly queue for it), and fails
+after `OUTAGE_GIVE_UP`, four hours. A connection lost once the mail was handed
+over is a failure: the customer reading it twice is worse than a Retry. A
+refused password or a failing certificate fails at once, because waiting does
+not fix it. Where the server could not be reached at all (`unreachable`), the
+other mails of the batch on that account wait without knocking again, and
+while a person waits reaching it takes 10 seconds at most (`person_sends`).
+
 `internetMessageId` prevents the Sent Items sync from re-importing our own mail,
 and `conversationId` is the thread handle. For a reply, step 1 becomes
 `createReply` on the parent's provider id, then a PATCH — see §6.

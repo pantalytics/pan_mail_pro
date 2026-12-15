@@ -12,6 +12,7 @@ from odoo.exceptions import AccessError, UserError
 
 from .mail_provider_client import (
     ERROR_ACCESS_DENIED, ERROR_NO_RECIPIENTS, ERROR_THROTTLED, ERROR_UNAVAILABLE,
+    person_sends,
 )
 from ..compat import notification_status, postprocess_sent_message
 from .ir_http import warn_if_schema_behind
@@ -344,7 +345,11 @@ class MailMail(models.Model):
         # rows every copy would write alike are written once
         # (`_index_sent_message`). Per batch, never longer: the next batch
         # starts from the database again.
-        batch = {'reply_contexts': {}, 'indexed': set()}
+        # `unreachable` is the answer of an account whose server could not be
+        # reached: the next mail through it is kept without knocking again.
+        # `waits`: a person is behind this send, not the queue.
+        batch = {'reply_contexts': {}, 'indexed': set(), 'unreachable': {},
+                 'triggers': set(), 'waits': not auto_commit}
         failures = []
         failed_messages = set()
         for mail in mails:
@@ -732,13 +737,17 @@ class MailMail(models.Model):
             if invalid:
                 return self._fail(self._invalid_recipients_reason(invalid),
                                   code='outgoing.invalid_recipient', mailbox=mailbox)
+            known = (batch or {}).get('unreachable', {}).get(account.id)
+            if known:
+                return self._provider_unavailable(known, mailbox, account, batch, repeat=True)
             reply_context = self._reply_context_for(mailbox, batch)
-            result = mailbox._get_client().send_message(
-                mail_record=self,
-                mailbox=mailbox,
-                account=account,
-                reply_context=reply_context,
-            )
+            with person_sends((batch or {}).get('waits')):
+                result = mailbox._get_client().send_message(
+                    mail_record=self,
+                    mailbox=mailbox,
+                    account=account,
+                    reply_context=reply_context,
+                )
         except RoutingError as e:
             return self._fail(str(e), code='outgoing.no_route', error=e)
         except Exception as e:
@@ -759,10 +768,7 @@ class MailMail(models.Model):
             # state the queue never picks up again, and a burst of invitations
             # that met a Retry-After used to end there, one Retry click each.
             wait = int(result.get('retry_after') or 60)
-            self.write({
-                'failure_reason': result.get('error'),
-                'scheduled_date': fields.Datetime.now() + timedelta(seconds=wait),
-            })
+            self._keep_for_later(result.get('error'), timedelta(seconds=wait), batch)
             _logger.warning("[Outgoing Mail] Mail %s waits %ss: provider throttled", self.id, wait)
             self.env['pan.mail.error']._record(
                 'outgoing.throttled', level='warning', mailbox=mailbox, account=account,
@@ -770,28 +776,12 @@ class MailMail(models.Model):
             return None
 
         if result.get('error_code') == ERROR_UNAVAILABLE:
-            # The provider was down before it took the mail. Wait it out on
-            # the queue, like a throttle, until OUTAGE_GIVE_UP; after that the
-            # author has to know, so it fails the ordinary way.
-            age = fields.Datetime.now() - (self.create_date or fields.Datetime.now())
-            if age < OUTAGE_GIVE_UP:
-                wait = min(max(age, OUTAGE_FIRST_WAIT), OUTAGE_MAX_WAIT)
-                self.write({
-                    'failure_reason': result.get('error'),
-                    'scheduled_date': fields.Datetime.now() + wait,
-                })
-                _logger.warning("[Outgoing Mail] Mail %s waits %s: provider unavailable",
-                                self.id, wait)
-                self.env['pan.mail.error']._record(
-                    'outgoing.provider_unavailable', level='warning', mailbox=mailbox,
-                    account=account, detail=result.get('error'))
-                return None
-            hours = int(OUTAGE_GIVE_UP.total_seconds() // 3600)
-            return self._fail(
-                _('The mail provider was unavailable for %(hours)s hours; the mail was '
-                  'not sent. It can be retried from the chatter. (%(error)s)',
-                  hours=hours, error=self._readable_reason(result.get('error') or '')),
-                mailbox=mailbox)
+            # Only a server nobody could reach answers for the next mail: a
+            # 5xx may be about this one, and first in line it would hold the
+            # others back every time.
+            if batch is not None and result.get('unreachable'):
+                batch['unreachable'][account.id] = result
+            return self._provider_unavailable(result, mailbox, account, batch)
 
         if result.get('error_code') == ERROR_NO_RECIPIENTS:
             # Almost always an internal notification to a partner without an
@@ -817,6 +807,46 @@ class MailMail(models.Model):
         # text: the same sentence-making applies as to one that escaped.
         return self._fail(self._readable_reason(result.get('error') or _('Failed to send email.')),
                           mailbox=mailbox)
+
+    def _provider_unavailable(self, result, mailbox, account, batch=None, repeat=False):
+        """The provider was down before it took the mail. Wait it out on the
+        queue, like a throttle, until OUTAGE_GIVE_UP; after that the author has
+        to know, so it fails the ordinary way. `repeat` for the next mails of
+        a batch: one outage, one issue."""
+        self.ensure_one()
+        age = fields.Datetime.now() - (self.create_date or fields.Datetime.now())
+        if age < OUTAGE_GIVE_UP:
+            wait = min(max(age, OUTAGE_FIRST_WAIT), OUTAGE_MAX_WAIT)
+            self._keep_for_later(result.get('error'), wait, batch)
+            _logger.warning("[Outgoing Mail] Mail %s waits %s: provider unavailable",
+                            self.id, wait)
+            if not repeat:
+                self.env['pan.mail.error']._record(
+                    'outgoing.provider_unavailable', level='warning', mailbox=mailbox,
+                    account=account, detail=result.get('error'))
+            return None
+        hours = int(OUTAGE_GIVE_UP.total_seconds() // 3600)
+        return self._fail(
+            _('The mail provider was unavailable for %(hours)s hours; the mail was '
+              'not sent. It can be retried from the chatter. (%(error)s)',
+              hours=hours, error=self._readable_reason(result.get('error') or '')),
+            mailbox=mailbox)
+
+    def _keep_for_later(self, reason, wait, batch=None):
+        """Leave this mail on the queue, and have the queue run when it is due.
+
+        Odoo's queue runs once an hour; without the trigger a wait of five
+        minutes was one of up to an hour. One trigger per minute in a batch.
+        """
+        self.ensure_one()
+        due = fields.Datetime.now() + wait
+        self.write({'failure_reason': reason, 'scheduled_date': due})
+        minute = due.replace(second=0, microsecond=0) + timedelta(minutes=1)
+        triggers = batch['triggers'] if batch is not None else set()
+        cron = self.env.ref('mail.ir_cron_mail_scheduler_action', raise_if_not_found=False)
+        if cron and minute not in triggers:
+            triggers.add(minute)
+            cron.sudo()._trigger(minute)
 
     def _invalid_recipients(self):
         """`(name, address)` of every recipient that is not an email address.

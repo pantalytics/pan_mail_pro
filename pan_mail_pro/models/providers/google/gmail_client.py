@@ -31,7 +31,8 @@ from ...mail_provider_client import (
     FOLDER_ARCHIVE, FOLDER_DRAFTS, FOLDER_INBOX, FOLDER_JUNK,
     FOLDER_SENT, FOLDER_TRASH, UNREAD_CAP,
     MAX_INCOMING_ATTACHMENT_BYTES,
-    ERROR_ACCESS_DENIED, ERROR_THROTTLED,
+    ERROR_ACCESS_DENIED, ERROR_THROTTLED, ERROR_UNAVAILABLE,
+    UnavailableError,
     ThrottledError,
     access_shape, decode_jwt_claims, identity_shape, interactive, no_recipients_result,
 )
@@ -334,7 +335,9 @@ class GoogleGmailClient(models.AbstractModel):
                     'Your Google connection has expired or been revoked. '
                     'Please reconnect your Google account.'
                 ))
-            raise UserError(_('Failed to refresh Google token: %s') % self._error_detail(e))
+            # Google down is not a refused sign-in: a send waits for it.
+            refused = UnavailableError if http_utils.provider_down(e) else UserError
+            raise refused(_('Failed to refresh Google token: %s') % self._error_detail(e))
 
     @api.model
     def get_valid_token(self, account):
@@ -366,7 +369,11 @@ class GoogleGmailClient(models.AbstractModel):
         Returns the normalized send result from the contract, so this client
         and the Graph one are interchangeable to the caller.
         """
-        token = self.get_valid_token(account)
+        try:
+            token = self.get_valid_token(account)
+        except UnavailableError as e:
+            return {'success': False, 'error': str(e), 'error_code': ERROR_UNAVAILABLE,
+                    'unreachable': True}
 
         # The same message a draft stores: the send endpoint takes the inner
         # `message` of a draft write as its whole body.
@@ -393,6 +400,12 @@ class GoogleGmailClient(models.AbstractModel):
             if denied:
                 _logger.warning('[Gmail API] %s', denied)
                 return {'success': False, 'error': denied, 'error_code': ERROR_ACCESS_DENIED}
+            # Gmail's send is one call, so a lost answer or a 5xx leaves open
+            # whether the mail went: only a connection that never opened is
+            # safe to try again (ERROR_UNAVAILABLE).
+            if http_utils.never_connected(e):
+                return {'success': False, 'error': self._error_detail(e),
+                        'error_code': ERROR_UNAVAILABLE, 'unreachable': True}
             return {'success': False, 'error': self._error_detail(e),
                     'error_code': self._error_code(e)}
 
