@@ -18,14 +18,21 @@ Pantalytics Apps is public on GitHub:
 `https://github.com/pantalytics/odoo-pantalytics-app-store`. Use the branch
 `19.0`. It is not on the Odoo Apps Store.
 
-### Cloudpepper or your own server
+### Cloudpepper
 
-**Cloudpepper:** open your instance, go to the **Addons** tab and click
-**Add Git repository**. Paste the URL above, pick your **Branch**, keep copy
-method **All addons (recommended)** and click **Add module**.
+Open your instance, go to the **Addons** tab and click **Add Git repository**.
+Do this twice, both times with **Branch** `19.0` and copy method **All addons
+(recommended)**:
 
-**Your own server or Docker:** clone the repository and add it to your
-addons path:
+- `https://github.com/pantalytics/odoo-pantalytics-app-store`
+- `https://github.com/pantalytics/pan_mail_pro`
+
+Then **Apps > Update Apps List**, search "Pantalytics Apps" and click
+**Activate**.
+
+### Your own server or Docker
+
+Clone the repository and add it to your addons path:
 
 ```bash
 cd /opt/odoo
@@ -33,13 +40,13 @@ git clone -b 19.0 https://github.com/pantalytics/odoo-pantalytics-app-store
 # odoo.conf: addons_path = ...,/opt/odoo/odoo-pantalytics-app-store
 ```
 
-**Several Odoo instances on one server**, such as production next to its
-staging copy? An app you activate on one is loaded by all of them, unless each
-has its own `data_dir` in `odoo.conf`. Ask whoever runs the server to set that
-first.
-
 Restart Odoo. Then **Apps > Update Apps List**, search "Pantalytics Apps" and
 click **Activate**.
+
+**Several Odoo instances on one server**, such as production next to its
+staging copy? Add `https://github.com/pantalytics/pan_mail_pro` the same way on
+each of them. An app that Pantalytics Apps downloads itself would be loaded by
+every instance that shares the same `data_dir`.
 
 ### Odoo.sh
 
@@ -65,8 +72,9 @@ your branch. Do the same for `git@github.com:pantalytics/pan_mail_pro.git`.
 4. You land back in Odoo. Mail Pro installs by itself; this takes a few
    minutes and Odoo restarts once
 
-On Odoo.sh the code is already there, so **Activate** installs Mail Pro at
-once, and you connect in step 3.
+Did you add the Mail Pro repository yourself (Odoo.sh, Cloudpepper)? Then the
+code is already there: **Activate** installs Mail Pro at once, and you connect
+in step 3.
 
 > ⚠️ On Odoo.sh, merging into production does not install the module there.
 > Open **Apps** on production and activate Mail Pro once more.
@@ -76,7 +84,7 @@ once, and you connect in step 3.
 Open **Settings > Mail Pro**.
 
 1. **Pantalytics Account** shows your workspace name: it is already
-   connected. On Odoo.sh it reads **Set Up**: click it and approve. See
+   connected. If it reads **Set Up**, click it and approve. See
    [Connect to Pantalytics](connect-pantalytics.md)
 2. **Email Provider**: for Microsoft 365, click **Sign In with Microsoft**.
    It uses the Pantalytics app, so you do not need the Azure portal. Then
@@ -100,12 +108,15 @@ far as Mail Pro is concerned. The **Pantalytics Account** row reads
 - **Connecting to Pantalytics** works: the copy is linked as staging of your
   production and is never billed.
 
-On Cloudpepper or your own server, **Activate** does not install on a copy.
+On your own server, **Activate** does not install on a copy.
 Install on production, then make the copy.
 
 ## Updating to a new release
 
-- **Cloudpepper or your own server:** with **Automatic updates** on
+- **Cloudpepper:** open the instance's **Addons** tab and update both
+  repositories. If **Apps > Mail Pro** still shows the old version afterwards,
+  click **Upgrade** there.
+- **Your own server:** with **Automatic updates** on
   (**Settings > General Settings > Pantalytics Apps**), a new version installs by itself once a
   day. With it off, Mail Pro shows **Update** in Apps.
 - **Odoo.sh:** `git submodule update --remote`, commit, push. A submodule
