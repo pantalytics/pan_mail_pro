@@ -7,6 +7,7 @@ from . import test_google_provider
 from . import test_gmail_address_sign_in
 from . import test_imap_provider
 from . import test_outage
+from . import test_failed_mail
 from . import test_menus
 from . import test_microsoft_provider
 from . import test_incoming_mail

@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import requests
 
-from odoo import fields, models, api, tools, _
+from odoo import fields, models, modules, api, tools, _
 from odoo.addons.base.models.ir_mail_server import MailDeliveryException
 from odoo.addons.mail.tools.discuss import Store
 from odoo.exceptions import AccessError, UserError
@@ -17,7 +17,6 @@ from .mail_provider_client import (
 from ..compat import notification_status, postprocess_sent_message
 from .ir_http import warn_if_schema_behind
 from .neutralization import COPY_FROM_HEADER, database_is_copy
-from .pan_mail_error import SEND_FLOWS
 from .providers.mime_utils import collect_recipient_pairs, odoo_headers
 
 # Set by the composer around its send: this batch is the thing the person did.
@@ -25,6 +24,9 @@ INTERACTIVE_SEND = 'pan_mail_interactive_send'
 # Set by `_send_on_staging` around Odoo's own send: this batch is a copy's
 # mail, routed by us and shown by the host's catcher.
 ON_COPY = 'pan_mail_on_copy'
+# Set by `send_after_commit`: the mails are committed and this send has a cursor
+# to itself, so what it records can be kept before the person is told.
+AFTER_COMMIT = 'pan_mail_after_commit'
 # Set around Odoo's own send of an Email Marketing batch: the server it picks
 # is a real one, never the takeover's placeholder (models/ir_mail_server.py).
 MARKETING = 'pan_mail_marketing'
@@ -78,6 +80,13 @@ NOTIFICATION_PENDING_REASON = (
 )
 
 
+def retry_hint(env):
+    """Where a failed mail is sent again. The envelope in the chatter shows a
+    failure and, since Odoo 19, offers no resend; the one Retry there is sits
+    on the mail itself, and only an administrator can open that."""
+    return env._('An administrator can retry it under Settings → Technical → Email → Emails.')
+
+
 class RoutingError(Exception):
     """No mailbox can send this mail, and here is the sentence that says why.
 
@@ -119,13 +128,44 @@ class MailMail(models.Model):
                     vals['x_send_from_mailbox_id'] = mailbox_id
         for vals in vals_list:
             self._check_mailbox_permission(vals.get('x_send_from_mailbox_id'))
+        if 'mail.resend.message' in self.env:
+            self._keep_sender_on_resend(vals_list)
         return super().create(vals_list)
 
+    @api.model
+    def _keep_sender_on_resend(self, vals_list):
+        """Odoo 18's Resend makes a new mail of a failed message and knows
+        nothing of Send From: it keeps the sender the first one had. After the
+        permission check, which that sender passed; the route asks again."""
+        for vals in vals_list:
+            if vals.get('mail_message_id') and not vals.get('x_send_from_mailbox_id'):
+                failed = self.sudo().search([
+                    ('mail_message_id', '=', vals['mail_message_id']),
+                    ('state', '=', 'exception')], order='id desc', limit=1)
+                if failed.x_send_from_mailbox_id:
+                    vals['x_send_from_mailbox_id'] = failed.x_send_from_mailbox_id.id
+
     def write(self, vals):
-        """Guard the sender mailbox on write as well as on create."""
+        """Guard the sender mailbox on write as well as on create, and settle
+        what is open about a mail somebody cancels."""
         if 'x_send_from_mailbox_id' in vals:
             self._check_mailbox_permission(vals['x_send_from_mailbox_id'])
-        return super().write(vals)
+        result = super().write(vals)
+        if vals.get('state') == 'cancel' and self.ids:
+            self.env['pan.mail.error']._answered(self.ids)
+        return result
+
+    def mark_outgoing(self):
+        """Odoo's Retry, which left the mail for the hourly queue: the queue
+        runs now."""
+        result = super().mark_outgoing()
+        cron = self.env.ref('mail.ir_cron_mail_scheduler_action', raise_if_not_found=False)
+        if cron:
+            cron.sudo()._trigger()
+        return result
+
+    def send_after_commit(self):
+        return super(MailMail, self.with_context(**{AFTER_COMMIT: True})).send_after_commit()
 
     @api.model
     def _check_mailbox_permission(self, mailbox_id):
@@ -251,10 +291,15 @@ class MailMail(models.Model):
         Being told and being recorded cannot both happen in one transaction, and
         it is worth being explicit about which you get where:
 
-        - Interactively, the raise unwinds the request and rolls the reason back
-          with it. The user sees the error; the mail stays `outgoing`. The next
-          mail-queue run hits the same failure and records it for good, because
-          the cron passes `auto_commit` and each mail is committed as it goes.
+        - A chatter post sends after its commit, on a cursor of its own
+          (`AFTER_COMMIT`), so there both happen: the failure is committed and
+          then raised. The person is told, and the red envelope and Retry are
+          there at once.
+        - Inside somebody's transaction the raise unwinds the request and rolls
+          the reason back with it. The user sees the error; the mail stays
+          `outgoing`. The next mail-queue run hits the same failure and records
+          it for good, because the cron passes `auto_commit` and each mail is
+          committed as it goes.
         - In the queue, therefore, the reasons survive and the raise only ends
           up in the cron log.
 
@@ -376,10 +421,7 @@ class MailMail(models.Model):
         # affordable while there is nothing to roll back — or when the caller
         # asked for the exception explicitly and owns that trade-off, which is
         # what `raise_exception` means in Odoo's own signature. Either way the
-        # chatter already carries the failure; see `_fail`. (A chatter reply
-        # sends after the commit, on a cursor of its own: the raise reaches
-        # the browser, the message stays, and the queue records the reason a
-        # minute later.)
+        # chatter already carries the failure; see `_fail`.
         #
         # And only when the mail *is* the action. A notification is a side
         # effect of something else: creating a user, posting a note, a stage
@@ -397,6 +439,8 @@ class MailMail(models.Model):
         Shared with `_send_on_staging`, so a copy refuses exactly the mails
         production would, with the same sentence, in the same cases.
         """
+        if failures:
+            self._keep_failures()
         if failures and raise_exception:
             # The exception Odoo's own SMTP path raises, because that is the
             # one the callers who ask for it know how to catch: auth_signup
@@ -405,6 +449,16 @@ class MailMail(models.Model):
             raise MailDeliveryException(self._batch_failure_message(failures))
         if failures and (auto_commit or (not delivered and self._is_the_action())):
             raise UserError(self._batch_failure_message(failures))
+
+    def _keep_failures(self):
+        """Commit what `_fail` wrote, where that commits nothing else.
+
+        The raise that follows used to roll it back: the mail read as queued,
+        without a red envelope, until Odoo's hourly queue sent it again --
+        after the person had read "not sent" and written another one.
+        """
+        if self.env.context.get(AFTER_COMMIT) and not modules.module.current_test:
+            self.env.cr.commit()
 
     def _is_the_action(self):
         """Is sending these mails what the person just did, rather than a side
@@ -524,8 +578,8 @@ class MailMail(models.Model):
             result |= mail
         return result
 
-    @staticmethod
-    def _readable_reason(error):
+    @api.model
+    def _readable_reason(self, error):
         """What the person sees for an exception on the way to the provider.
 
         A `requests` failure prints as a connection pool, a host, a port and
@@ -543,9 +597,8 @@ class MailMail(models.Model):
                          'its outgoing connections. (%s)') % first_line
             if 'HTTPSConnectionPool' in error or 'Max retries exceeded' in error \
                     or 'Connection refused' in error or 'timed out' in error:
-                return _('The mail provider could not be reached from this server. The '
-                         'mail can be retried from the chatter once the connection is '
-                         'back. (%s)') % first_line
+                return _('The mail provider could not be reached from this server. '
+                         '%(retry)s (%(error)s)', retry=retry_hint(self.env), error=first_line)
             return error
         text = str(error) or error.__class__.__name__
         first_line = text.splitlines()[0][:200] if text.strip() else text
@@ -560,9 +613,8 @@ class MailMail(models.Model):
                               requests.exceptions.Timeout, OSError)):
             # OSError covers the sockets IMAP/SMTP speak over: refused,
             # unreachable, name not known, timed out.
-            return _('The mail provider could not be reached from this server. The '
-                     'mail can be retried from the chatter once the connection is '
-                     'back. (%s)') % first_line
+            return _('The mail provider could not be reached from this server. '
+                     '%(retry)s (%(error)s)', retry=retry_hint(self.env), error=first_line)
         return first_line
 
     @staticmethod
@@ -645,6 +697,7 @@ class MailMail(models.Model):
             )
             caught = shown.filtered(lambda m: not m.exists() or m.state == 'sent')
             delivered = len(caught)
+            self.env['pan.mail.error']._resolve_mails(caught.ids)
             # The Inbox's Sent shows what the catcher got, under the mailbox
             # production would have sent it from (docs/plans/staging.md).
             # No account and no thread index: nothing carried the mail.
@@ -772,7 +825,7 @@ class MailMail(models.Model):
             _logger.warning("[Outgoing Mail] Mail %s waits %ss: provider throttled", self.id, wait)
             self.env['pan.mail.error']._record(
                 'outgoing.throttled', level='warning', mailbox=mailbox, account=account,
-                detail=result.get('error'))
+                detail=result.get('error'), mail=self)
             return None
 
         if result.get('error_code') == ERROR_UNAVAILABLE:
@@ -801,7 +854,8 @@ class MailMail(models.Model):
             # mailbox nobody can send from" from a bounce.
             reason = self._readable_reason(result.get('error'))
             self.env['pan.mail.mailbox.access'].note_send(mailbox, account, False, error=reason)
-            return self._fail(reason, code='access.send_denied', mailbox=mailbox)
+            return self._fail(reason, code='access.send_denied', mailbox=mailbox,
+                              account=account)
 
         # The client caught the transport error itself and handed back its
         # text: the same sentence-making applies as to one that escaped.
@@ -823,13 +877,13 @@ class MailMail(models.Model):
             if not repeat:
                 self.env['pan.mail.error']._record(
                     'outgoing.provider_unavailable', level='warning', mailbox=mailbox,
-                    account=account, detail=result.get('error'))
+                    account=account, detail=result.get('error'), mail=self)
             return None
         hours = int(OUTAGE_GIVE_UP.total_seconds() // 3600)
         return self._fail(
             _('The mail provider was unavailable for %(hours)s hours; the mail was '
-              'not sent. It can be retried from the chatter. (%(error)s)',
-              hours=hours, error=self._readable_reason(result.get('error') or '')),
+              'not sent. %(retry)s (%(error)s)', hours=hours, retry=retry_hint(self.env),
+              error=(result.get('error') or '').partition('\n')[0][:200]),
             mailbox=mailbox)
 
     def _keep_for_later(self, reason, wait, batch=None):
@@ -873,8 +927,8 @@ class MailMail(models.Model):
         who = ', '.join('%s ("%s")' % (name, address) if name else '"%s"' % address
                         for name, address in invalid)
         return _('Not sent: the email address of %(who)s is not an email address. '
-                 'Correct it on the contact, then resend the mail from the chatter.',
-                 who=who)
+                 'Correct it on the contact. %(retry)s',
+                 who=who, retry=retry_hint(self.env))
 
     def _sync_notifications(self):
         """Bring the `mail.notification` rows in line with the mail's state.
@@ -895,12 +949,19 @@ class MailMail(models.Model):
             ('mail_mail_id', 'in', self.ids),
             ('notification_status', 'not in', ('sent', 'canceled')),
         ])
-        if notifications:
-            notifications.write({
-                'notification_status': notification_status(self),
-            })
+        if not notifications:
+            return
+        failed = notifications.filtered(
+            lambda n: n.notification_status in ('exception', 'bounce'))
+        notifications.write({'notification_status': notification_status(self)})
+        # A retry that got through: the author's red envelope goes, the way
+        # Odoo made it appear (`_postprocess_sent_message`).
+        messages = failed.mail_message_id.filtered(lambda m: m.model and m.res_id)
+        if messages:
+            messages._notify_message_notification_update()
 
-    def _fail(self, reason, code='outgoing.send_failed', error=None, mailbox=None):
+    def _fail(self, reason, code='outgoing.send_failed', error=None, mailbox=None,
+              account=None):
         """Record why this mail did not go out, and hand the reason back.
 
         The reason goes onto the mail for its author; the `code` goes into
@@ -909,10 +970,11 @@ class MailMail(models.Model):
 
         The `mail.notification` rows are marked failed too, through Odoo's own
         `_postprocess_sent_message`. That is what puts the red "message not
-        sent" marker and its retry button in the chatter, and it is the reason
+        sent" marker in the chatter, and it is the reason
         `send()` can afford not to raise on a mixed batch: the author still sees
         that something failed, on the record it failed on, without a rollback
-        that would resend the mails which did go out. The marker's headline is
+        that would resend the mails which did go out. (Since Odoo 19 the marker
+        only shows; Retry is on the mail itself, `retry_hint`.) The marker's headline is
         `FAILURE_TYPES`' pick for the code, and the reason follows it.
         """
         self.ensure_one()
@@ -927,7 +989,8 @@ class MailMail(models.Model):
             failure_type=failure_type,
         )
         _logger.error(f"[Outgoing Mail] Mail {self.id} not sent: {reason}")
-        self.env['pan.mail.error']._record(code, error, mailbox=mailbox, detail=reason)
+        self.env['pan.mail.error']._record(code, error, mailbox=mailbox, account=account,
+                                           detail=reason, mail=self)
         return reason
 
     def _after_acceptance(self, result, mailbox, account, reply_context=None, batch=None,
@@ -950,6 +1013,7 @@ class MailMail(models.Model):
         """
         self.ensure_one()
         self.sudo().write({'state': 'sent'})
+        mail_ids = self.ids
         # Asked before the bookkeeping, which may delete this mail.
         starts_sync = self._may_start_sync(mailbox, account)
         try:
@@ -958,8 +1022,9 @@ class MailMail(models.Model):
                 # A delivered mail is the one proof of Send As on Microsoft and
                 # SMTP: the access row for this pair learns it here.
                 self.env['pan.mail.mailbox.access'].sudo().note_send(mailbox, account, True)
-                # Delivered: what was open about sending from it is resolved.
-                self.env['pan.mail.error']._resolve(mailbox, SEND_FLOWS)
+                # Delivered: what was open about this mail is resolved, and not
+                # what is open about another one that is still unsent.
+                self.env['pan.mail.error']._resolve_mails(mail_ids, mailbox)
         except Exception as e:  # noqa: BLE001 - the mail went out; this must not undo it
             self._after_send_failed(e, mailbox, account)
         if starts_sync:
@@ -1620,6 +1685,25 @@ class MailMail(models.Model):
 
 class MailNotification(models.Model):
     _inherit = 'mail.notification'
+
+    def write(self, vals):
+        """What the author does with a failure settles its issue.
+
+        Dismissing it (Odoo's bell menu) cancels the notification and leaves
+        the mail failed, and the Resend of Odoo 18 moves it to a mail of its
+        own. Either way the first mail is settled once nobody on it is left
+        waiting."""
+        answered = self.env['mail.mail']
+        if 'mail_mail_id' in vals or vals.get('notification_status') == 'canceled':
+            answered = self.sudo().filtered(
+                lambda n: n.notification_status in ('exception', 'bounce')).mail_mail_id
+        result = super().write(vals)
+        if answered:
+            waiting = self.sudo().search([
+                ('mail_mail_id', 'in', answered.ids),
+                ('notification_status', 'in', ('exception', 'bounce'))]).mail_mail_id
+            self.env['pan.mail.error']._answered((answered - waiting).ids)
+        return result
 
     def _to_store_defaults(self, target):
         """The failed envelope's own sentence, beside Odoo's headline.

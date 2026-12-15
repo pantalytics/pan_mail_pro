@@ -71,8 +71,14 @@ what to press. Existing accounts can still reconnect meanwhile.
 - Microsoft 365 and Google Workspace: disconnect and reconnect the account
 - IMAP/SMTP: open the account, re-enter the password, press **Test Connection**
 
-If the mail failed rather than waited, it carries its own reason. Open it under
-**Settings > Technical > Email > Emails** and read **Failure Reason**.
+A mail that meets a mail server or provider that is down waits too: it is
+tried again after 5 minutes, then less often, for four hours.
+
+### A mail was not sent
+
+The message has a red envelope; click it for the reason. An administrator
+sends the mail again with **Retry** under **Settings > Technical > Email >
+Emails**. It stays under **Issues** until it is sent or cancelled.
 
 ### Gmail: "Request had insufficient authentication scopes"
 
