@@ -17,7 +17,9 @@ from .mail_provider_client import (
 from ..compat import notification_status, postprocess_sent_message
 from .ir_http import warn_if_schema_behind
 from .neutralization import COPY_FROM_HEADER, database_is_copy
-from .providers.mime_utils import collect_recipient_pairs, odoo_headers
+from .providers.mime_utils import (
+    collect_recipient_pairs, dropped_recipients, is_malformed, odoo_headers,
+)
 
 # Set by the composer around its send: this batch is the thing the person did.
 INTERACTIVE_SEND = 'pan_mail_interactive_send'
@@ -912,14 +914,16 @@ class MailMail(models.Model):
         not resolved", four times, in words nobody could act on. Odoo's own
         SMTP path refuses such an address before it connects
         (`mail_email_invalid`), and so does this one now, for every provider.
-        Deliberately lenient: anything with an @ passes, and the provider
-        stays the judge of the rest.
+        Deliberately lenient: what reads as one address passes
+        (`is_malformed`), and the provider stays the judge of the rest.
         """
         self.ensure_one()
         pairs = (collect_recipient_pairs(self.email_to, self.recipient_ids)
                  + collect_recipient_pairs(self.email_cc))
+        dropped = dropped_recipients(self.email_to) + dropped_recipients(self.email_cc)
         return [(name, address) for name, address in pairs
-                if not tools.email_normalize(address)]
+                if not tools.email_normalize(address) or is_malformed(address)
+                ] + [('', address) for address in dropped]
 
     def _invalid_recipients_reason(self, invalid):
         """The sentence on the mail: who, what is in their email field, and
