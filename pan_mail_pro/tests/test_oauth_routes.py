@@ -479,6 +479,26 @@ class TestOAuthCallback(HttpCase):
             [('email', '=ilike', 'nora@company.test')])
         self.assertEqual(mailbox.owner_user_id, self.user)
 
+    def test_a_sign_in_after_a_provider_change_adds_its_domain_and_says_so(self):
+        """The list still names the old provider's domains only: the new one
+        joins it, the notice names it, and a reconnect never puts back a
+        domain the admin took off afterwards."""
+        Domain = self.env['pan.mail.domain'].sudo()
+        Domain.set_domains(['old-tenant.test'])
+        self.user.sudo().write({groups_field(self.env): [
+            (4, self.env.ref('pan_mail_pro.group_mail_mailbox_manager').id)]})
+        exchange, me = self._grant('nora@company.test')
+        with exchange, me:
+            self._arm_state()
+            self._callback(code='authcode', state='nonce-123')
+            self.assertEqual(sorted(Domain.get_domains()), ['company.test', 'old-tenant.test'])
+            self.assertIn('company.test was added to the internal domains',
+                          self._stored()[SIGN_IN_NOTICE_KEY]['message'])
+            Domain.set_domains(['old-tenant.test'])
+            self._arm_state()
+            self._callback(code='authcode', state='nonce-123')
+        self.assertEqual(Domain.get_domains(), ['old-tenant.test'])
+
     def test_a_portal_user_is_refused_at_the_callback(self):
         """A customer with a portal login and the callback URL: no account."""
         portal = self.env['res.users'].create({

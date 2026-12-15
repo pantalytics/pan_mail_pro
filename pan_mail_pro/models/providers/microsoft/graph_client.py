@@ -97,7 +97,7 @@ AADSTS_HINTS = {
     'AADSTS900023': 'That is not a Directory (tenant) ID. Copy it from the app '
                     "registration's Overview page -- it is a GUID, not the "
                     'client secret.',
-    'AADSTS50011': 'The Callback URL on this form is not one of the redirect '
+    'AADSTS50011': 'The Redirect URI on this form is not one of the redirect '
                    'URIs of the app registration. Paste it into Azure exactly '
                    'as it is shown here.',
 }

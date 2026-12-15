@@ -1600,6 +1600,13 @@ ever suggested (`_is_hosting_domain`): Odoo.sh puts the alias domain on
 `<database>.odoo.com`, and a fresh database offered exactly that as the
 company's domain (3 Nov, #382).
 
+**One domain is added without asking.** The list outlives a change of provider,
+so a move from Microsoft to Google left it with the old tenant's domains only.
+A manager's first sign-in adds its own domain when no sign-in on the current
+provider is on a listed one, and the sign-in notice says so
+(`pan.mail.setup.add_new_provider_domain`). It never removes one, and it leaves
+a list that fits the provider alone.
+
 **The filter has no off switch.** Not globally and not per mailbox -- see
 §9.12. The one exception is not a switch: the mailbox owner may add a single
 internal mail by hand, from the live read of their own mailbox (§1,
@@ -2201,6 +2208,12 @@ names messages the recipient never saw.
 
 The Message-ID we emit is the one the *recipient saw* — Graph mints its own
 `internetMessageId` on send, so `pan.mail.message.ref` is consulted first.
+Gmail does the same to the id we set on the MIME: the mail leaves as
+`<...@mail.gmail.com>`, so `_sent_message_id()` reads it back after every send
+and that is what gets indexed. Until 19.0.58.2.0 ours was indexed instead.
+Replies still matched, on the thread and on older ancestors, but a second mail
+from Odoo in a row answered an id nobody had received. A failed read falls
+back to our id; the mail is out either way.
 Gmail refuses a `threadId` whose message is not a valid RFC reply, so the handle
 is only claimed when `In-Reply-To` is there to justify it.
 

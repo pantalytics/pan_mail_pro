@@ -44,7 +44,7 @@
  * true}` goes back one level, the way a choice in a picker does.
  */
 
-import { Component, markup } from "@odoo/owl";
+import { Component, markup, onWillDestroy } from "@odoo/owl";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
@@ -70,6 +70,10 @@ export class MailProRows extends Component {
         this.dialog = useService("dialog");
         this.state = useState({ busy: false });
         this.fieldInfos = {};
+        this.gone = false;
+        onWillDestroy(() => {
+            this.gone = true;
+        });
         // A setting in a row is saved the moment it changes, the toggle
         // and the pop-up alike. Odoo's boolean_toggle saves by itself; a
         // many2one or a date does not, so the change is caught here.
@@ -211,6 +215,15 @@ export class MailProRows extends Component {
         }
     }
 
+    /** Read the rows again, unless the action replaced this screen: after
+     *  Disconnect's `soft_reload` the record belongs to a destroyed form, and
+     *  loading it raised Odoo's "Component is destroyed" dialog. */
+    async reload(record) {
+        if (!this.gone) {
+            await record.load();
+        }
+    }
+
     async execute(row) {
         const record = this.props.record;
         // A settings page is not saved for a click; a level is, if it changed
@@ -270,15 +283,15 @@ export class MailProRows extends Component {
                 viewId: action.views[0][0],
                 title: action.name,
                 context: action.context || {},
-            }, { onClose: () => record.load() });
+            }, { onClose: () => this.reload(record) });
         } else if (action && action.type === "ir.actions.act_window") {
-            await this.action.doAction(action, { onClose: () => record.load() });
+            await this.action.doAction(action, { onClose: () => this.reload(record) });
         } else if (action) {
             // A notification, a URL: the rows behind it may have changed.
             await this.action.doAction(action);
-            await record.load();
+            await this.reload(record);
         } else {
-            await record.load();
+            await this.reload(record);
         }
     }
 }

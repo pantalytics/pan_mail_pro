@@ -280,6 +280,38 @@ class PanMailSetup(models.AbstractModel):
         return Domain.create({'name': names[0]})
 
     @api.model
+    def add_new_provider_domain(self, user, email):
+        """The signed-in address's domain, added to a list made for another
+        provider. Returns the domain it added, or ''.
+
+        The list survives a change of provider: after a move from Microsoft to
+        Google it still held the Microsoft tenant's domains only, the new one
+        was missing and nothing said so, and mail between colleagues on it
+        would have come in (15 Dec). Only adds, and only where the list
+        cannot have been about this provider: no sign-in on the current one
+        is on a listed domain. So a domain the admin left off stays off, and
+        an outsider's own address next to the company's adds nothing. A
+        manager's sign-in only, never a public mail domain or the Odoo host,
+        for the reasons `propose_internal_domain` gives.
+        """
+        Domain = self.env['pan.mail.domain'].sudo()
+        listed = set(Domain.get_domains())
+        if not listed or not user.has_group('pan_mail_pro.group_mail_mailbox_manager'):
+            return ''
+        provider = self.env['pan.mail.provider'].current().provider
+        signed_in = self._provider_accounts(provider).filtered('connected').mapped('email')
+        if any(Domain.is_internal(address, domains=listed) for address in signed_in):
+            return ''
+        names = [name for name in Domain._parse(email)
+                 if name not in listed and name not in PUBLIC_MAIL_DOMAINS
+                 and not Domain._is_hosting_domain(name)]
+        if not names:
+            return ''
+        Domain.create({'name': names[0]})
+        _logger.info('[OAuth] Added %s to the internal domains', names[0])
+        return names[0]
+
+    @api.model
     def propose_notification_mailbox(self, user, email):
         """The admin's own mailbox as the one system mail goes out from.
 
