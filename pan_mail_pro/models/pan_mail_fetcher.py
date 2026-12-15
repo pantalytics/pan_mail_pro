@@ -9,7 +9,7 @@ Provider-neutral: everything here reads the normalized message shape documented
 in `mail_provider_client.py`. No Graph, Gmail or other wire-specific key should
 ever appear below this line.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import NamedTuple
 from markupsafe import Markup
@@ -45,6 +45,10 @@ FOLDER_CURSOR_FIELDS = {
 # Messages read per folder per run. Ascending, so a backlog is worked oldest
 # first over several runs; the cursor is what makes that terminate.
 FETCH_BATCH_SIZE = 200
+
+# How far behind now() an empty folder's cursor stays (`_idle_cursor`): a mail
+# may be listed this long after the time the provider stamped on it.
+LATE_LISTING_MINUTES = 10
 
 # The context key `_process_mailbox` carries the internal domain list under,
 # read once per run, so the gate does set membership per party instead of a
@@ -435,15 +439,12 @@ class PanMailFetcher(models.AbstractModel):
                 if throttled is not None:
                     throttles.append(throttled)
                 # Each folder advances on its own progress only. An empty
-                # folder is caught up, so it jumps to now() -- but not when it
-                # stalled on its first message: that jump is exactly the skip
-                # the stall prevents, and `_fetch_folder` hands back the cursor
-                # it was holding instead. And only once its own cursor is
-                # IDLE_WRITE_EVERY_MINUTES old (#471): the jump is a write on
-                # the mailbox row, and the cron runs every minute.
-                if cursor is None and stalled_on is None and idle_write_due(
-                        mailbox[FOLDER_CURSOR_FIELDS[folder]]):
-                    cursor = fields.Datetime.now()
+                # folder is caught up and moves up behind now() -- but not
+                # when it stalled: that move is exactly the skip the stall
+                # prevents, and `_fetch_folder` hands back the cursor it was
+                # holding instead.
+                if cursor is None and stalled_on is None:
+                    cursor = self._idle_cursor(mailbox, folder)
                 cursors[folder] = cursor
 
         self._write_folder_cursors(mailbox, cursors)
@@ -490,6 +491,27 @@ class PanMailFetcher(models.AbstractModel):
         free.
         """
         return mailbox[FOLDER_CURSOR_FIELDS[folder]] or mailbox.last_sync_date
+
+    def _idle_cursor(self, mailbox, folder):
+        """Where an empty folder's cursor goes, or None to leave it.
+
+        Not to now(): a provider lists a mail seconds after the time it
+        stamps on it, and its clock is its own, so a mail listed after this
+        run can carry a time before it. `LATE_LISTING_MINUTES` behind now()
+        leaves room for that, and costs nothing: the folder is empty, so
+        there is nothing in the margin to read again.
+
+        Written once the cursor is IDLE_WRITE_EVERY_MINUTES behind that point
+        (#471), and never backwards: Skip Missed Mail put it where it is.
+        """
+        margin = timedelta(minutes=LATE_LISTING_MINUTES)
+        own = mailbox[FOLDER_CURSOR_FIELDS[folder]]
+        caught_up = fields.Datetime.now() - margin
+        if not own:
+            # Its own from here on, or it would follow the inbox's cursor
+            # over mail of its own that is still to be listed.
+            return max(self._folder_cursor(mailbox, folder) or caught_up, caught_up)
+        return caught_up if idle_write_due(own + margin) else None
 
     @staticmethod
     def _write_folder_cursors(mailbox, cursors):

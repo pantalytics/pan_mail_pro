@@ -2141,9 +2141,12 @@ Stripe webhooks use:
 3. A folder's progress is the last message that was actually **processed**,
    and it stops at the first one that raised — the rest of the batch is still
    read, but the cursor does not pass the failure
-4. If a folder came back empty, *its* cursor jumps to `now()` — caught up. Not
-   when it stalled: that jump is exactly the skip the stall prevents. And
-   only once its cursor is `IDLE_WRITE_EVERY_MINUTES` (5) old: the jump is a
+4. If a folder came back empty, *its* cursor moves up to
+   `LATE_LISTING_MINUTES` (10) behind `now()` — caught up, with room for a mail
+   the provider lists some time after the moment it stamped on it. Never
+   backwards, and not when it stalled: that move is exactly the skip the stall
+   prevents. And only once the cursor is `IDLE_WRITE_EVERY_MINUTES` (5) behind
+   that point: the move is a
    write on the mailbox row, and a write on every mailbox every minute
    collided with Cloudpepper's `-u`, which runs next to the live Odoo, and
    rolled the upgrade back (#471). A cursor that did not move is not written
