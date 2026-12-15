@@ -2016,7 +2016,7 @@ class Checks:
                 self.fail('with the record open its divider does not offer the '
                           'conversation back: %r' % toggle.get_attribute('aria-label'))
             toggle.click()
-            page.wait_for_timeout(600)
+            self.settled()
             if not self.visible('.o_mailpro_conversation'):
                 self.fail('tapping the button again did not bring the conversation back')
             if self.visible('.o_mailpro_odoo_record'):
@@ -3028,7 +3028,7 @@ class Checks:
         back = page.query_selector('.o_mailpro_back')
         if back:
             back.click()
-            page.wait_for_timeout(400)
+            self.settled()
         if not self.until(lambda: self.visible('.o_mailpro_conversation_list')):
             self.fail('a phone does not open on the conversation list')
             return
@@ -3107,7 +3107,7 @@ class Checks:
             self.fail('a phone has no button for the mailbox list')
             return
         button.click()
-        page.wait_for_timeout(400)
+        self.settled()
         if not self.visible('.o_mailpro_mailbox_list'):
             self.fail('the mailbox list button opened nothing on a phone')
         else:
@@ -3125,7 +3125,7 @@ class Checks:
             # Escape is the way out from the keyboard, and it lands back on
             # the button that opened the drawer.
             page.keyboard.press('Escape')
-            page.wait_for_timeout(400)
+            self.settled()
             if self.visible('.o_mailpro_mailbox_list'):
                 self.fail('Escape did not close the mailbox list drawer')
             if not page.evaluate(
@@ -3134,7 +3134,7 @@ class Checks:
                 self.fail('closing the drawer with Escape did not put the keyboard '
                           'back on its button')
             page.query_selector('.o_mailpro_pane_toggle_mailbox_list').click()
-            page.wait_for_timeout(400)
+            self.settled()
             if not self.visible('.o_mailpro_mailbox_list'):
                 self.fail('the mailbox list button did not open the drawer a second time')
             drawer = page.query_selector('.o_mailpro_mailbox_list').bounding_box()
@@ -3253,7 +3253,7 @@ class Checks:
                 back_to_inbox = page.query_selector(
                     '.o_mailpro_odoo_record_zoom, .o_mailpro_odoo_record .o_mailpro_empty button')
                 back_to_inbox.click()
-                page.wait_for_timeout(500)
+                self.settled()
                 if not self.visible('.o_mailpro_conversation'):
                     self.fail('Back to the Inbox did not bring the conversation back on a phone')
 
@@ -3308,7 +3308,7 @@ class Checks:
                     self.fail('the back arrow offers to drop the draft on a phone')
                 self.shot('inbox-phone-compose.png')
                 page.click('.o_mailpro_conversation_head button:has-text("Discard")')
-                page.wait_for_timeout(500)
+                self.settled()
             except Exception as exc:
                 self.fail(f'Reply on a phone opened no composer: {exc}')
 
@@ -3324,7 +3324,7 @@ class Checks:
             self.fail('the phone way back does not point at the list')
 
         back.click()
-        page.wait_for_timeout(400)
+        self.settled()
         if not self.visible('.o_mailpro_conversation_list'):
             self.fail('Back did not bring the list back on a phone')
             return
