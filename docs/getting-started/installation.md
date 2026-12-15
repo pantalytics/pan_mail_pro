@@ -5,8 +5,8 @@ that adds our apps to Odoo's own Apps menu. Activate Mail Pro there, approve
 the connection to your Pantalytics account, and Mail Pro installs itself.
 About ten minutes.
 
-> 💡 You need Odoo 18.0, 19.0 or 20.0, Community or Enterprise, on Odoo.sh,
-> Cloudpepper or your own server. Odoo Online does not allow extra modules.
+> 💡 You need Odoo 19.0, Community or Enterprise, on Odoo.sh, Cloudpepper or
+> your own server. Odoo Online does not allow extra modules.
 
 **Someone else manages your Odoo, such as an Odoo partner?** Send them this
 page. They add Pantalytics Apps (step 1). Approving the connection is yours,
@@ -16,8 +16,7 @@ because it signs in with your Pantalytics account.
 
 Pantalytics Apps is public on GitHub:
 `https://github.com/pantalytics/odoo-pantalytics-app-store`. Use the branch
-that matches your Odoo version: `18.0`, `19.0` or `20.0`. It is not on the
-Odoo Apps Store.
+`19.0`. It is not on the Odoo Apps Store.
 
 ### Cloudpepper or your own server
 
@@ -33,6 +32,11 @@ cd /opt/odoo
 git clone -b 19.0 https://github.com/pantalytics/odoo-pantalytics-app-store
 # odoo.conf: addons_path = ...,/opt/odoo/odoo-pantalytics-app-store
 ```
+
+**Several Odoo instances on one server**, such as production next to its
+staging copy? An app you activate on one is loaded by all of them, unless each
+has its own `data_dir` in `odoo.conf`. Ask whoever runs the server to set that
+first.
 
 Restart Odoo. Then **Apps > Update Apps List**, search "Pantalytics Apps" and
 click **Activate**.
