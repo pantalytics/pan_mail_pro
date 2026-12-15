@@ -137,6 +137,9 @@ Normalized access (returned by inspect_mailbox)
         'can_read': 'yes' | 'no' | 'unknown',
         'can_send': 'yes' | 'no' | 'unknown',
         'error':    str or None,            # the provider's own line, when it refused
+        'outage':   bool,                   # the provider was down or did not answer:
+                                            # what is `unknown` was not asked, and
+                                            # what was known about it stands
     }
 
 `access_shape()` builds one. `unknown` is an honest answer and the default:
@@ -328,7 +331,8 @@ def identity_shape(**values):
     return {key: values.get(key) for key in IDENTITY_KEYS}
 
 
-def access_shape(kind='unknown', can_read='unknown', can_send='unknown', error=None):
+def access_shape(kind='unknown', can_read='unknown', can_send='unknown', error=None,
+                 outage=False):
     """A normalized access answer with every key present (see the module docstring)."""
     kinds = dict(ADDRESS_KINDS)
     answers = dict(ACCESS_ANSWERS)
@@ -337,7 +341,8 @@ def access_shape(kind='unknown', can_read='unknown', can_send='unknown', error=N
     for answer in (can_read, can_send):
         if answer not in answers:
             raise ValueError(f'not an access answer: {answer!r}')
-    return {'kind': kind, 'can_read': can_read, 'can_send': can_send, 'error': error}
+    return {'kind': kind, 'can_read': can_read, 'can_send': can_send, 'error': error,
+            'outage': outage}
 
 
 def decode_jwt_claims(token):

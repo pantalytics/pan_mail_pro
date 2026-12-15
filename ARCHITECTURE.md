@@ -1422,6 +1422,12 @@ FROM` and `RSET`: a 5xx is a refusal with the server's line. The response
 matrix, with every cell's status (documented, observed, unverified), is
 `docs/research/provider-probes.md`.
 
+**An outage is not a refusal.** A 5xx, a 429, a name that does not resolve or
+a dropped connection leaves the question unanswered (`outage` on the answer,
+every provider): the row keeps what it last said, the ledger gets
+`access.check_failed`, and the next hour asks again. Only a refusal the
+provider spoke writes a no.
+
 **Who reads it.** `health_status` (`_access_problem`: a `none`, `resource`
 or `alias` kind, a reader refused, a system or personal sender refused, are
 errors; a refused sender on a shared mailbox, the Emovr shape, a grant to

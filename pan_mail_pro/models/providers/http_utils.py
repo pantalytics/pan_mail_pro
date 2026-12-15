@@ -137,3 +137,20 @@ def request_with_retry(method, url, *, label, log_tag, headers=None, timeout=30,
     if last_exception:
         raise last_exception
     raise requests.exceptions.RequestException('Max retries exceeded')
+
+
+def provider_down(error):
+    """Did this call fail because the provider was down (a 5xx, "slow down",
+    no answer at all) rather than because it refused? Read off the chain: a
+    client raises its own error from inside the `except` that caught it."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        response = getattr(error, 'response', None)
+        if response is not None:
+            return response.status_code >= 500 or response.status_code == 429
+        if isinstance(error, (requests.exceptions.ConnectionError,
+                              requests.exceptions.Timeout)):
+            return True
+        error = error.__cause__ or error.__context__
+    return False

@@ -835,7 +835,7 @@ class GoogleGmailClient(models.AbstractModel):
             profile = self._probe_get(
                 account, 'https://gmail.googleapis.com/gmail/v1/users/me/profile')
         except UserError as e:
-            answer['error'] = str(e)
+            answer.update(error=str(e), outage=http_utils.provider_down(e))
             return answer
         own = (profile.get('emailAddress') or '').strip().lower()
         if own == wanted:
@@ -850,7 +850,8 @@ class GoogleGmailClient(models.AbstractModel):
             listing = self._probe_get(
                 account, 'https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs')
         except UserError as e:
-            answer['error'] = answer['error'] or str(e)
+            answer.update(error=answer['error'] or str(e),
+                          outage=http_utils.provider_down(e))
             return answer
         entry = next((item for item in listing.get('sendAs') or []
                       if (item.get('sendAsEmail') or '').strip().lower() == wanted), None)

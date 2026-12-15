@@ -401,7 +401,8 @@ class PanMailMailbox(models.Model):
                           mailbox=self, account=account, run=run)
             run._finish(error=exception)
             return None
-        run._finish(error=answer.get('error') if answer['can_read'] == 'no'
+        outage = answer.get('outage')
+        run._finish(error=answer.get('error') if answer['can_read'] == 'no' or outage
                     or answer['kind'] in ('none', 'resource') else None)
 
         now = fields.Datetime.now()
@@ -416,7 +417,8 @@ class PanMailMailbox(models.Model):
                 or (answer['kind'] == 'mailbox' and self.address_kind == 'none')):
             vals['address_kind'] = answer['kind']
         self.sudo().write(vals)
-        account.sudo().write({'verified_date': now})
+        if not outage:
+            account.sudo().write({'verified_date': now})
         row = Access.note_check(self, account, answer)
 
         if answer['kind'] in ('none', 'resource'):
@@ -425,6 +427,9 @@ class PanMailMailbox(models.Model):
         elif answer['can_read'] == 'no':
             Error._record('access.read_denied', mailbox=self, account=account,
                           detail=answer.get('error'), run=run)
+        elif outage:
+            Error._record('access.check_failed', level='warning', mailbox=self,
+                          account=account, detail=answer.get('error'), run=run)
         _logger.info('[Access] %s with %s: kind=%s read=%s send=%s',
                      self.email, account.email, answer['kind'],
                      answer['can_read'], answer['can_send'])

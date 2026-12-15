@@ -677,6 +677,7 @@ class MicrosoftGraphClient(models.AbstractModel):
             answer['error'] = _('Microsoft 365 answered %(status)s (%(code)s) when asked '
                                 'about %(mailbox)s.', status=status, code=code or '-',
                                 mailbox=address)
+            answer['outage'] = status >= 500 or status == 429
             return answer
 
         # Rung 3: what the mailbox is. Needs a scope the grant carries only

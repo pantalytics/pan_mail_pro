@@ -151,6 +151,29 @@ class _ImapSession:
         self.drops += 1
 
 
+def _server_down(error):
+    """Did the server not answer, rather than answer no? Read off the chain:
+    the client raises its own UserError from inside the `except`."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        # A dropped connection is imaplib's `abort`; RFC 5530's UNAVAILABLE is
+        # a login that cannot be checked right now, not a wrong one.
+        if isinstance(error, (imaplib.IMAP4.abort, smtplib.SMTPServerDisconnected,
+                              smtplib.SMTPConnectError)) or '[UNAVAILABLE]' in str(error):
+            return True
+        if isinstance(error, smtplib.SMTPResponseException):
+            return 400 <= error.smtp_code < 500
+        # Before OSError: every smtplib error is one. A certificate that does
+        # not verify is an answer about the server, and stays one.
+        if isinstance(error, (smtplib.SMTPException, ssl.SSLCertVerificationError)):
+            return False
+        if isinstance(error, OSError):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
 class ImapSmtpClient(models.AbstractModel):
     """IMAP/SMTP implementation of the `mail.provider.client` contract."""
 
@@ -275,6 +298,9 @@ class ImapSmtpClient(models.AbstractModel):
         the sender and is written as such, with its own line; a 250 proves
         nothing, since most servers accept any MAIL FROM and bounce later,
         and stays `unknown` until a real send says otherwise.
+
+        A server that is down refused nobody: what it did not answer stays
+        `unknown`, marked `outage`.
         """
         answer = access_shape(kind='account')
         try:
@@ -282,7 +308,11 @@ class ImapSmtpClient(models.AbstractModel):
                 conn.select('INBOX', readonly=True)
             answer['can_read'] = 'yes'
         except Exception as e:  # noqa: BLE001 - the server's refusal is the answer
-            answer.update(can_read='no', error=_('IMAP: %s') % self._error_text(e))
+            answer['error'] = _('IMAP: %s') % self._error_text(e)
+            if _server_down(e):
+                answer.update(kind='unknown', outage=True)
+            else:
+                answer['can_read'] = 'no'
         try:
             with self._smtp(account) as conn:
                 code, line = conn.mail(parseaddr(address)[1] or address)
@@ -297,6 +327,7 @@ class ImapSmtpClient(models.AbstractModel):
                     line=self._error_text(smtplib.SMTPResponseException(code, line))))
         except Exception as e:  # noqa: BLE001 - said on the row, not raised at the cron
             answer['error'] = answer['error'] or _('SMTP: %s') % self._error_text(e)
+            answer['outage'] = answer['outage'] or _server_down(e)
         return answer
 
     @api.model
