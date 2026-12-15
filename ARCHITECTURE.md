@@ -1815,7 +1815,8 @@ copy sends from Outlook.
 ### Block list
 
 `res.partner.x_email_sync_blocked` excludes a contact from all mailbox sync,
-regardless of routing settings. It is treated as an objection to processing:
+regardless of routing settings. It holds for the address: one blocked contact
+at it, archived or not, is enough, and an unblocked duplicate does not lift it. It is treated as an objection to processing:
 blocked mail is skipped and leaves no record anywhere.
 
 ---

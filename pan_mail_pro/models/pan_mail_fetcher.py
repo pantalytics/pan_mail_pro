@@ -998,10 +998,19 @@ class PanMailFetcher(models.AbstractModel):
         Resolves the partner for the gates after it. Deliberately leaves no
         trace: a block list is an objection to processing, and a queue entry
         naming the person would be processing.
+
+        The objection is the person's, so it holds for the address: one
+        blocked contact at it is enough, whatever other contact carries the
+        same address and whether or not the blocked one is archived. Asked
+        in the one search that also finds the contact.
         """
-        ctx['partner'] = self._find_partner(ctx['contact_email'])
-        if ctx['partner'] and ctx['partner'].x_email_sync_blocked:
+        email = ctx['contact_email']
+        Partner = self.env['res.partner']
+        at_address = Partner.with_context(active_test=False).search(
+            self._partner_domain(email)) if email else Partner
+        if any(at_address.mapped('x_email_sync_blocked')):
             return Skip('blocked_contact', _('This contact is blocked from sync.'))
+        ctx['partner'] = Partner.browse(at_address.filtered('active')[:1].ids)
         return None
 
     def _gate_wanted(self, ctx):
