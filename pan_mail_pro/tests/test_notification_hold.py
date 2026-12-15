@@ -21,7 +21,7 @@ from odoo.addons.pan_mail_pro.models.mail_mail import NOTIFICATION_PENDING_REASO
 from .common import MailProTestCase, groups_field
 
 MIGRATION = (Path(__file__).resolve().parent.parent
-             / 'migrations' / '19.0.51.0.0' / 'post-migrate.py')
+             / 'migrations' / '51.0.0' / 'post-migrate.py')
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
