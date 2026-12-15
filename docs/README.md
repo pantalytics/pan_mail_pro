@@ -59,8 +59,8 @@ account. See [Connect to Pantalytics](getting-started/connect-pantalytics.md).
 
 ## Getting Started
 
-1. [Installation](getting-started/installation.md): add Mail Pro and
-   Pantalytics Apps to your Odoo instance and install Mail Pro
+1. [Installation](getting-started/installation.md): add Pantalytics Apps to
+   your Odoo instance and activate Mail Pro from Apps
 2. [Connect to Pantalytics](getting-started/connect-pantalytics.md): the first
    row of **Settings > Mail Pro**
 3. Set up your provider: [Microsoft 365](getting-started/azure-setup.md),

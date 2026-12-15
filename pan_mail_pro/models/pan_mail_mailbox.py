@@ -573,11 +573,18 @@ class PanMailMailbox(models.Model):
     # that touches it. Read and edited here as before; the cron writes them
     # with `_write_sync_state`, which never touches this row.
     cursor_ids = fields.One2many('pan.mail.mailbox.cursor', 'mailbox_id')
+    # The inbox fetch cursor: it moves only when mail is read, so on a quiet
+    # mailbox it stands still for days while every run succeeds. "When did a
+    # run last succeed" is `last_check_date`; the Runs level reads
+    # `pan.mail.sync.run`. Labelled for what it is, because its old label
+    # ("Last synced") was read as the second question in the database.
     last_sync_date = fields.Datetime(
-        string='Last synced',
+        string='Newest mail read',
         readonly=True,
         compute='_compute_sync_state', inverse='_inverse_sync_state',
-        help='Timestamp of last successful sync'
+        help='Date of the newest message read from the inbox: the point the '
+             'next run reads from. It does not move on a run that finds no '
+             "new mail; see 'Last checked' for that."
     )
     # One cursor per folder. A single cursor across both had to be the minimum
     # of the two so the quieter folder was never skipped, which meant a mailbox
@@ -590,7 +597,7 @@ class PanMailMailbox(models.Model):
         readonly=True,
         compute='_compute_sync_state', inverse='_inverse_sync_state',
         help="Timestamp of the last message read from the Sent folder. Kept "
-             "apart from 'Last synced' so a quiet folder cannot hold the "
+             "apart from 'Newest mail read' so a quiet folder cannot hold the "
              "other one back."
     )
     # The heartbeat, and the only field on this model that means "we looked".
@@ -606,7 +613,7 @@ class PanMailMailbox(models.Model):
         copy=False,
         compute='_compute_sync_state', inverse='_inverse_sync_state',
         help="When this mailbox last completed a sync run, whether or not "
-             "there was anything to read. Kept apart from 'Last synced', "
+             "there was anything to read. Kept apart from 'Newest mail read', "
              "which is the date of the newest message read."
     )
     alias_id = fields.Many2one(
@@ -786,7 +793,7 @@ class PanMailMailbox(models.Model):
         """
         self.ensure_one()
         Access = self.env['pan.mail.mailbox.access']
-        rows = self.access_ids.sudo()
+        rows = self._live_access_rows()
         # `is not None`, never truthiness: the client is an AbstractModel
         # recordset, and an empty recordset is falsy -- the same trap the
         # connect route fell into, which sent every provider to the settings
@@ -842,11 +849,29 @@ class PanMailMailbox(models.Model):
             return 'warning', own.error
         return None
 
+    def _live_access_rows(self):
+        """The access rows that still describe this mailbox.
+
+        On a provider that lends tokens (Microsoft 365 shared mailboxes)
+        every sender's row counts: each one sends with its own sign-in. On
+        the others (Gmail, IMAP) one sign-in reads and sends, so a row left
+        by a sign-in that once read the mailbox and no longer does is
+        history: its old no must not turn the mailbox red after its own
+        sign-in has been seen to read and send.
+        """
+        self.ensure_one()
+        rows = self.access_ids.sudo()
+        client = self._get_client() if self.provider else None
+        if client is None or client.supports_shared_mailbox:
+            return rows
+        receiving = client.resolve_receiving_account(self)
+        return rows.filtered(lambda row: row.account_id == receiving)
+
     def _access_fix_hint(self):
         """What to do about a refusal, when the provider's own sentence only
         says what went wrong. Phrased for whoever runs the mail system, since
         the right is granted there and never in Odoo."""
-        rows = self.access_ids.sudo()
+        rows = self._live_access_rows()
         if self.address_kind == 'none':
             # The usual case while adding a team mailbox: the address is
             # planned in Odoo before it exists at the provider.
@@ -1506,7 +1531,7 @@ class PanMailMailbox(models.Model):
                  'alias': _('Alias Only')}
         if self.address_kind in words:
             return words[self.address_kind]
-        rows = self.access_ids.sudo()
+        rows = self._live_access_rows()
         if any(row.can_read == 'no' for row in rows):
             return _('No Access')
         if any(row.can_send == 'no' for row in rows):

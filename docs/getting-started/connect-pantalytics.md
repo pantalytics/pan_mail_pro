@@ -1,9 +1,9 @@
 # Connect to Pantalytics
 
 Mail Pro works on an Odoo instance that is connected to a Pantalytics account.
-The connection is made by Pantalytics Apps, the module that installs with Mail
-Pro, and it is the first row of **Settings > Mail Pro**: **Pantalytics
-Account**. Until it is connected, the Settings page shows only that row and
+The connection is made by Pantalytics Apps, and it is the first row of
+**Settings > Mail Pro**: **Pantalytics Account**. If you activated Mail Pro
+from **Apps**, you approved it then and the row is already connected. Until it is connected, the Settings page shows only that row and
 the Inbox shows only **Connect to Pantalytics**. Sending through Odoo's own
 mail server keeps working; no mailbox can be connected yet.
 

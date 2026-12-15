@@ -4215,7 +4215,7 @@ class Checks:
             guide = page.query_selector(
                 '.o_form_view a.o_mailpro_help[aria-label="How to create a Google app"]')
             if not guide or guide.get_attribute('target') != '_blank' \
-                    or 'knowledge/article/116' not in (guide.get_attribute('href') or ''):
+                    or 'knowledge/article/128' not in (guide.get_attribute('href') or ''):
                 self.fail('Client ID has no (?) opening the guide in a new tab')
             if self.sheet_buttons():
                 self.fail(f'the Google level has a button {self.sheet_buttons()}; '

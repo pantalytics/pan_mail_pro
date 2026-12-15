@@ -1,96 +1,84 @@
 # Installation
 
-Three steps and about ten minutes: add the code to your Odoo, install Mail
-Pro, and connect it to your Pantalytics account.
+You install Mail Pro through **Pantalytics Apps** (`pan_apps`), a free module
+that adds our apps to Odoo's own Apps menu. Activate Mail Pro there, approve
+the connection to your Pantalytics account, and Mail Pro installs itself.
+About ten minutes.
 
-> 💡 You need Odoo 19.0, Community or Enterprise, on Odoo.sh, Cloudpepper or
-> your own server. Odoo Online does not allow extra modules.
+> 💡 You need Odoo 18.0, 19.0 or 20.0, Community or Enterprise, on Odoo.sh,
+> Cloudpepper or your own server. Odoo Online does not allow extra modules.
 
 **Someone else manages your Odoo, such as an Odoo partner?** Send them this
-page. They do steps 1 and 2. Step 3 is yours, because it signs in with your
-Pantalytics account.
+page. They add Pantalytics Apps (step 1). Approving the connection is yours,
+because it signs in with your Pantalytics account.
 
-## Step 1: Add the code
+## Step 1: Add Pantalytics Apps
 
-Mail Pro needs two repositories, both public on GitHub, both on branch `19.0`:
+Pantalytics Apps is public on GitHub:
+`https://github.com/pantalytics/odoo-pantalytics-app-store`. Use the branch
+that matches your Odoo version: `18.0`, `19.0` or `20.0`. It is not on the
+Odoo Apps Store.
 
-| Repository | Module |
-|------------|--------|
-| `https://github.com/pantalytics/pan_mail_pro` | Mail Pro (`pan_mail_pro`) |
-| `https://github.com/pantalytics/odoo-pantalytics-app-store` | Pantalytics Apps (`pan_apps`), which connects your Odoo to Pantalytics |
+### Cloudpepper or your own server
 
-Add both. Mail Pro does not install without Pantalytics Apps next to it.
+**Cloudpepper:** open your instance, go to the **Addons** tab and click
+**Add Git repository**. Paste the URL above, pick your **Branch**, keep copy
+method **All addons (recommended)** and click **Add module**.
 
-Mail Pro is also listed on the
-<a href="https://apps.odoo.com/apps/modules/19.0/pan_mail_pro" target="_blank">Odoo Apps Store</a>
-for 19.0. The steps below use GitHub, so updates reach you without a new
-download.
-
-### Odoo.sh
-
-Start on a staging branch, not on production. Do this once per repository:
-
-1. Open the branch, click **Submodule** at the top right, then **Run on
-   Odoo.sh**
-2. Repository URL: `git@github.com:pantalytics/pan_mail_pro.git` (Odoo.sh
-   only takes this form, not `https://`). The second time:
-   `git@github.com:pantalytics/odoo-pantalytics-app-store.git`
-3. Branch: `19.0`. Path: leave what Odoo.sh fills in
-4. Click **Add a submodule**. Odoo.sh commits it and builds the branch
-
-Or from the command line:
-
-```bash
-git submodule add -b 19.0 https://github.com/pantalytics/pan_mail_pro pantalytics/pan_mail_pro
-git submodule add -b 19.0 https://github.com/pantalytics/odoo-pantalytics-app-store pantalytics/odoo-pantalytics-app-store
-git commit -m "Add Mail Pro" && git push
-```
-
-### Cloudpepper
-
-Do this once per repository:
-
-1. Open your instance and go to the **Addons** tab
-2. Click **Add Git repository**, not **Add from GitHub** or **Upload to
-   GitHub** beside it
-3. In the **Add module** dialog: the repository URL, **Branch** `19.0`, copy
-   method **All addons (recommended)**. Click **Add module**
-4. Click **Settings** on the new row, switch on **Install Python requirements
-   on update** and **Auto upgrade module(s) on update**, then click **Close**
-
-Keep both switches on, on production too, so Cloudpepper keeps Mail Pro up to
-date.
-
-### Your own server or Docker
+**Your own server or Docker:** clone the repository and add it to your
+addons path:
 
 ```bash
 cd /opt/odoo
-git clone -b 19.0 https://github.com/pantalytics/pan_mail_pro
 git clone -b 19.0 https://github.com/pantalytics/odoo-pantalytics-app-store
-# odoo.conf: addons_path = ...,/opt/odoo/pan_mail_pro,/opt/odoo/odoo-pantalytics-app-store
+# odoo.conf: addons_path = ...,/opt/odoo/odoo-pantalytics-app-store
 ```
 
-Restart Odoo. Odoo's Python needs `cryptography` and `requests`; the official
-`odoo:19.0` image has both.
+Restart Odoo. Then **Apps > Update Apps List**, search "Pantalytics Apps" and
+click **Activate**.
 
-## Step 2: Install Mail Pro
+### Odoo.sh
 
-**Apps > Update Apps List**, search "Mail Pro", click **Install**. Pantalytics
-Apps installs with it. This takes a few minutes.
+Odoo.sh rebuilds every branch from your git repository, so an app has to be
+in it. Add **both** repositories as submodules, on a staging branch first:
+
+```bash
+git submodule add -b 19.0 https://github.com/pantalytics/odoo-pantalytics-app-store pantalytics/odoo-pantalytics-app-store
+git submodule add -b 19.0 https://github.com/pantalytics/pan_mail_pro pantalytics/pan_mail_pro
+git commit -m "Add Mail Pro" && git push
+```
+
+Or in Odoo.sh: open the branch, click **Submodule**, then **Run on Odoo.sh**,
+and enter `git@github.com:pantalytics/odoo-pantalytics-app-store.git` with
+your branch. Do the same for `git@github.com:pantalytics/pan_mail_pro.git`.
+
+## Step 2: Activate Mail Pro
+
+1. Go to **Apps**, open the filter and choose **Pantalytics Apps**
+2. Click **Activate** on Mail Pro
+3. Odoo opens the Pantalytics page. Sign in, or create an account with your
+   work email address. Check that the page names this Odoo, and approve
+4. You land back in Odoo. Mail Pro installs by itself; this takes a few
+   minutes and Odoo restarts once
+
+On Odoo.sh the code is already there, so **Activate** installs Mail Pro at
+once, and you connect in step 3.
 
 > ⚠️ On Odoo.sh, merging into production does not install the module there.
-> Open **Apps** on production and install Mail Pro once more.
+> Open **Apps** on production and activate Mail Pro once more.
 
-## Step 3: Connect to Pantalytics
+## Step 3: Set up Mail Pro
 
-Open **Settings > Mail Pro** and click the **Pantalytics Account** row, which
-reads **Set Up**. Sign in to Pantalytics, check the page names this Odoo, and
-approve. You land back in Odoo, connected. No account yet? You create one on
-that same page. Details in [Connect to Pantalytics](connect-pantalytics.md).
+Open **Settings > Mail Pro**.
 
-> ✅ The Settings page now shows the next row, **Email Provider**. Continue
-> with [Microsoft 365](azure-setup.md), [Google Workspace](google-setup.md)
-> or [IMAP/SMTP](imap-setup.md).
+1. **Pantalytics Account** shows your workspace name: it is already
+   connected. On Odoo.sh it reads **Set Up**: click it and approve. See
+   [Connect to Pantalytics](connect-pantalytics.md)
+2. **Email Provider**: for Microsoft 365, click **Sign In with Microsoft**.
+   It uses the Pantalytics app, so you do not need the Azure portal. Then
+   confirm your **Internal Domains**. See [Microsoft 365](azure-setup.md),
+   [Google Workspace](google-setup.md) or [IMAP/SMTP](imap-setup.md)
+3. **Mailboxes**: send a test mail and start the sync
 
 ## On a staging copy
 
@@ -108,15 +96,14 @@ far as Mail Pro is concerned. The **Pantalytics Account** row reads
 - **Connecting to Pantalytics** works: the copy is linked as staging of your
   production and is never billed.
 
-The screens show what production set up, without red counts and without
-buttons a copy cannot use.
+On Cloudpepper or your own server, **Activate** does not install on a copy.
+Install on production, then make the copy.
 
 ## Updating to a new release
 
-- **Odoo.sh or git:** `git submodule update --remote`, commit, push. A
-  submodule never moves on its own, so you decide when.
-- **Cloudpepper:** with the two switches from step 1 on, it pulls the release
-  and restarts by itself.
-
-If **Apps > Mail Pro** still shows the old version afterwards, click
-**Upgrade** there. A release that adds fields or screens needs it.
+- **Cloudpepper or your own server:** with **Automatic updates** on
+  (**Settings > General Settings > Pantalytics Apps**), a new version installs by itself once a
+  day. With it off, Mail Pro shows **Update** in Apps.
+- **Odoo.sh:** `git submodule update --remote`, commit, push. A submodule
+  never moves on its own, so you decide when. If **Apps > Mail Pro** still
+  shows the old version afterwards, click **Upgrade** there.

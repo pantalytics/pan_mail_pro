@@ -21,6 +21,10 @@ Account** row of **Settings > Mail Pro**.
 3. Copy the **Redirect URI** it shows. It looks like
    `https://your-odoo-domain.com/google_oauth/callback`
 
+Google refuses a Redirect URI that starts with `http://`. It comes from
+Odoo's `web.base.url` (**Settings > Technical > System Parameters**), so set
+that to your `https://` address first.
+
 Leave this tab open; you come back to it in Step 5.
 
 ## Step 2: Create a Google Cloud project
@@ -47,6 +51,8 @@ afterwards fails.
    **User support email**
 3. **Audience:** choose **Internal**. Only accounts in your Workspace can then
    sign in, which is what Mail Pro needs, and Google does not review the app
+   **Internal** greyed out? The project is not under your Workspace
+   organization. Create it again with your organization as its location
 4. **Contact information:** your address. Agree to the policy and press **Create**
 5. Go to **Clients** and press **Create client**
 6. **Application type:** *Web application*. Name: `Odoo Mail Pro`
