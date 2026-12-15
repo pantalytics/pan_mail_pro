@@ -121,7 +121,9 @@ class MailComposeMessage(models.TransientModel):
             candidates.append(user._pan_mail_default_sender())
             result.pop('x_send_from_mailbox_id', None)
             for mailbox in candidates:
-                if mailbox and mailbox.exists() and mailbox.active \
+                # As sudo: a team mailbox ticked for the notifications reads as
+                # personal to a plain user, who may still send from it.
+                if mailbox and mailbox.exists() and mailbox.sudo().active \
                         and mailbox.sudo()._is_sendable_by(user):
                     result['x_send_from_mailbox_id'] = mailbox.id
                     break

@@ -59,6 +59,15 @@ class TestComposeResPartner(MailProTestCase):
         self.assertEqual(not_mine['x_send_from_mailbox_id'],
                          self.salesperson.x_default_mailbox_id.id)
 
+        # A team mailbox ticked for the notifications: its row is kept from a
+        # plain user, who may send from it all the same.
+        self.shared_mailbox.is_notification_mailbox = True
+        self.env.invalidate_all()
+        ticked = Composer.with_context(
+            default_x_send_from_mailbox_id=self.shared_mailbox.id).default_get(
+            ['x_send_from_mailbox_id'])
+        self.assertEqual(ticked['x_send_from_mailbox_id'], self.shared_mailbox.id)
+
         # `false` from the browser means "no rail selection": the user's default.
         nothing = Composer.with_context(default_x_send_from_mailbox_id=False).default_get(
             ['x_send_from_mailbox_id'])

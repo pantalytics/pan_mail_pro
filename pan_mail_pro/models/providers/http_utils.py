@@ -172,8 +172,8 @@ def request_with_retry(method, url, *, label, log_tag, headers=None, timeout=30,
     raise requests.exceptions.RequestException('Max retries exceeded')
 
 
-def provider_down(error):
-    """Did this call fail because the provider was down (a 5xx, "slow down",
+def check_unanswered(error):
+    """For an access check: did it fail because the provider was down (a 5xx, "slow down",
     no answer at all) rather than because it refused? Read off the chain: a
     client raises its own error from inside the `except` that caught it."""
     seen = set()
