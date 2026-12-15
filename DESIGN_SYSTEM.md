@@ -307,7 +307,10 @@ logic. The same widget draws the Email Provider level, from
   starts. The step whose turn it is has the link colour; one that has to wait
   is grey (`disabled`), without a reason. A step that is done is a fact: Test
   Mail and the address it went to. The list is short and the end is worth
-  seeing, which is where it differs from the settings card above.
+  seeing, which is where it differs from the settings card above. A mailbox
+  made with New syncs from Save, so it keeps its ordinary rows and has Send
+  Test Mail and Reply in a card of their own above Advanced, without Start
+  Sync. The card leaves once mail is seen to come in.
 - **The card is three rows**: Pantalytics Account, Email Provider,
   Mailboxes. Internal Domains is a row of the Email Provider level: which
   addresses are the company's own is a question about where its mail is.

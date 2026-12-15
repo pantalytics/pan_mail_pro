@@ -50,6 +50,13 @@ sends from it, the page is the ordinary one. A mailbox without a working
 sign-in, or one only a colleague may send from, has the ordinary page
 throughout; a copy keeps its own rows.
 
+A mailbox made with New (19.0.58.3.0) keeps its sync on from Save, so nothing
+that comes in is missed. Its page is the ordinary one plus a card above
+Advanced with Send Test Mail and Reply (`first_steps`), no Start Sync. The card
+is gone once Open Record is pressed on the reply, or once any other mail came
+in through the mailbox. Mailboxes from before this version have no mark and
+never show it.
+
 ## Decisions
 
 - One rows widget (`mailpro_rows`, a field widget over a JSON Text compute),

@@ -648,6 +648,10 @@ class PanMailMailbox(models.Model):
     # was never on. No default: a mailbox from before 19.0.58.2.0 has none,
     # which is how an upgrade starts nothing.
     sync_starts_on_send = fields.Boolean(readonly=True, copy=False)
+    # Made with New: it syncs from Save, and its page also offers the test
+    # mail until mail is seen to come in (`_shows_mail_steps`). No default,
+    # for the same reason as above.
+    first_steps = fields.Boolean(readonly=True, copy=False)
     # The first run's test mail (the Mail Pro canvas, V12 to V17): the outside
     # address it goes to, and the message it is on the contact of that
     # address. The reply is a later message on the same contact
@@ -1565,7 +1569,7 @@ class PanMailMailbox(models.Model):
 
     @api.depends('owner_user_id', 'is_notification_mailbox', 'alias_id', 'sync_enabled',
                  'active', 'email', 'sync_level', 'test_mail_message_id',
-                 'sync_starts_on_send')
+                 'sync_starts_on_send', 'first_steps')
     @api.depends_context('uid')
     def _compute_rows_main(self):
         """The mailbox page: Owner, Sync and Routing; the Mail Log; Advanced
@@ -1573,7 +1577,9 @@ class PanMailMailbox(models.Model):
         new mailbox picks its owner and nothing else until it is saved.
         The admin's own mailbox during the first run, and any other whose sync
         was never on, is the steps to a syncing mailbox instead
-        (`_first_run_groups`)."""
+        (`_first_run_groups`). One made with New has both: its ordinary rows,
+        and Send Test Mail and Reply in a card above Advanced until mail came
+        in."""
         logs = self._today_counts('pan.mail.routing.log', 'create_date')
         first = self.env['pan.mail.setup'].first_run_mailbox()
         for record in self:
@@ -1611,10 +1617,12 @@ class PanMailMailbox(models.Model):
                                         record.email or _('this mailbox'))}
             else:
                 archive = record._action_row('unarchive', _('Unarchive'))
+            steps = record._mail_step_rows() if record._shows_mail_steps() else []
             record.rows_main = json.dumps({'groups': [
                 {'rows': main},
                 {'rows': [record._row('mail_log', _('Mail Log'),
                                       _('%s Today', logs.get(record._origin.id, 0)))]},
+                *([{'rows': steps}] if steps else []),
                 {'section': 'advanced', 'rows': advanced},
                 {'rows': [archive]},
             ]})
@@ -1746,9 +1754,27 @@ class PanMailMailbox(models.Model):
         when only its owner may send from it, every step would be grey: the
         ordinary page then, which says what is wrong and has the switch."""
         self.ensure_one()
+        return self.sync_starts_on_send and not self.sync_enabled \
+            and self._can_take_steps()
+
+    def _shows_mail_steps(self):
+        """A mailbox made with New that has not shown yet that mail comes in.
+
+        Over when Open Record was pressed on the reply (`_open_test_record`),
+        or when any other mail came in: either way there is nothing left to
+        prove. The reply itself does not count, or Open Record would never be
+        there to press."""
+        self.ensure_one()
+        if not self.first_steps or not self.sync_enabled or not self._can_take_steps():
+            return False
+        return not self.env['mail.message'].sudo().search_count([
+            ('x_mailbox_id', '=', self._origin.id), ('x_direction', '=', 'incoming'),
+            ('id', '!=', self._test_mail_reply().id)], limit=1)
+
+    def _can_take_steps(self):
+        self.ensure_one()
         return bool(
             self._origin.id and self.active and not self.is_copy
-            and self.sync_starts_on_send and not self.sync_enabled
             and self.env.user.has_group('pan_mail_pro.group_mail_mailbox_manager')
             and self._is_sendable_by(self.env.user)
             and self._has_working_credentials())
@@ -1769,9 +1795,8 @@ class PanMailMailbox(models.Model):
         ]}]
         sent = self.test_mail_message_id
         start = self._action_row('start_sync', _('Start Sync'))
-        send = self._action_row('send_test', _('Send Test Mail'))
         if self.is_copy and not sent:
-            groups.append({'rows': [send]})
+            groups.append({'rows': [self._action_row('send_test', _('Send Test Mail'))]})
             return groups
         if self.is_copy:
             rows = [self._row('test_inbox', _('Test Mail'), _('Test Inbox'), chevron=False)]
@@ -1780,35 +1805,40 @@ class PanMailMailbox(models.Model):
             groups.append({'rows': rows})
             groups.append({'rows': [start]})
             return groups
-        later = self._row('start_sync', start['label'], chevron=False, disabled=True)
+        rows = self._mail_step_rows()
+        keys = [row['key'] for row in rows]
+        if 'no_reply' in keys:
+            rows.append(self._row('mail_log', _('Mail Log'),
+                                  _('%s sent', self._test_mails_sent())))
+        if not {'no_reply', 'open_record'} & set(keys):
+            start = self._row('start_sync', start['label'], chevron=False, disabled=True)
+        groups.append({'rows': rows + [start]})
+        return groups
+
+    def _mail_step_rows(self):
+        """Send Test Mail and Reply, as far as they are."""
+        sent = self.test_mail_message_id
         if not sent:
-            groups.append({'rows': [
-                send, self._row('reply', _('Reply'), chevron=False, disabled=True), later]})
-            return groups
+            return [self._action_row('send_test', _('Send Test Mail')),
+                    self._row('reply', _('Reply'), chevron=False, disabled=True)]
         rows = [self._row('test_mail', _('Test Mail'), self.test_mail_to, chevron=False)]
-        groups.append({'rows': rows})
         reply = self._test_mail_reply()
         if reply:
-            rows += [
+            return rows + [
                 self._row('reply', _('Reply from %s', self.test_mail_to),
                           _('On %s', reply.author_id.name or reply.email_from),
                           chevron=False),
-                self._action_row('open_record', _('Open Record')), start]
-            return groups
+                self._action_row('open_record', _('Open Record'))]
         if fields.Datetime.now() - sent.date < REPLY_WAIT:
             rows.append(self._row('reply_waiting', _('Reply from %s', self.test_mail_to),
                                   _('Waiting'), chevron=False))
             webmail = self._webmail_row()
             if webmail:
                 rows.append(webmail)
-            rows += [self._action_row('check_now', _('Check Now')), later]
-            return groups
-        rows += [
+            return rows + [self._action_row('check_now', _('Check Now'))]
+        return rows + [
             self._row('no_reply', _('No Reply Yet'), count=1, chevron=False),
-            self._action_row('send_test', _('Send Again')),
-            self._row('mail_log', _('Mail Log'), _('%s sent', self._test_mails_sent())),
-            start]
-        return groups
+            self._action_row('send_test', _('Send Again'))]
 
     # Webmail the test address is read in, by its domain: Open Gmail / Open
     # Outlook beside Check Now (V13). Anything else has no row.
@@ -1956,7 +1986,10 @@ class PanMailMailbox(models.Model):
         return False
 
     def _open_test_record(self):
-        reply = self._test_mail_reply() or self.test_mail_message_id
+        reply = self._test_mail_reply()
+        if reply and self.first_steps:
+            self.sudo().first_steps = False
+        reply = reply or self.test_mail_message_id
         return {'type': 'ir.actions.act_window', 'res_model': reply.model,
                 'res_id': reply.res_id, 'view_mode': 'form', 'views': [(False, 'form')],
                 'target': 'current'}
@@ -2372,6 +2405,9 @@ class PanMailMailbox(models.Model):
                 raise AccessError(_(
                     'Only the owner or an administrator can create the mailbox '
                     'of %(email)s.', email=vals.get('email')))
+        if self.env.context.get('pan_mail_verify_on_save'):
+            # New on the Mailboxes list, the one place that sets the key.
+            vals_list = [dict(vals, first_steps=True) for vals in vals_list]
         is_first = not self.sudo().with_context(active_test=False).search_count([])
         if any(vals.get('is_notification_mailbox') for vals in vals_list):
             self._hand_over_notifications()
