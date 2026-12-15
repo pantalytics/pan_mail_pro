@@ -12,6 +12,7 @@ key made here; Mail Pro's own door (`requests.post`) is patched to fail the
 test, or to answer, per case. Signatures are real Ed25519.
 """
 import base64
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -224,13 +225,64 @@ class TestPanAppsCarried(TransactionCase):
         self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
         self.assertEqual(len(self.platform.heartbeats()), beats)
 
+    def account_row(self):
+        settings = self.env['res.config.settings'].with_context(**REAL).create({})
+        rows = json.loads(settings.x_setup_rows)['groups'][0]['rows']
+        return {row['key']: row for row in rows}['account']
+
+    def level_rows(self, link):
+        link.invalidate_recordset(['rows'])
+        return {row['key']: row for group in json.loads(link.rows)['groups']
+                for row in group['rows']}
+
+    def test_a_transient_answer_is_asked_again_in_minutes_and_says_so(self):
+        """The platform answered Mail Pro's first section with too_soon
+        inside a 200 (an installation it adopted had just reported itself).
+        pan_apps keeps the row, so nothing used to ask again before its
+        daily heartbeat: the sign-in refused for a day, a red count with no
+        reason under it. Now one line says when it is asked, and the fetch
+        cron asks on that clock."""
+        self.platform.apps = {'mail_pro': {'status': 'too_soon'}}
+        self.connect_pan_apps()
+        link = self.License.current()
+        self.assertFalse(self.License.sync_allowed())
+        self.assertTrue(self.License._pan_apps_waiting())
+        self.assertIn('asked again automatically at', self.License.not_allowed_error())
+        self.assertNotIn('Connect this Odoo', self.License.not_allowed_error())
+        row = self.account_row()
+        self.assertEqual(row.get('value'), 'Waiting for Pantalytics')
+        self.assertNotIn('count', row)
+        waiting = self.level_rows(link)['waiting']
+        self.assertIn('asked again automatically at', waiting['label'])
+        # Within the clock: nothing more is asked of the platform.
+        beats = len(self.platform.heartbeats())
+        self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
+        self.assertEqual(len(self.platform.heartbeats()), beats)
+        # Past it: pan_apps asks again, and the answer lands.
+        link.write({'last_check': datetime.now() - timedelta(minutes=11)})
+        self.carry()
+        self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
+        self.assertEqual(len(self.platform.heartbeats()), beats + 1)
+        self.assertTrue(self.License.sync_allowed())
+        self.assertFalse(self.License._pan_apps_waiting())
+        self.assertNotIn('waiting', self.level_rows(link))
+        self.assertEqual(self.own_calls, [])
+
     def test_a_refusal_shows_only_without_a_key_of_its_own(self):
+        """Refused through pan_apps: the reason in words on the account
+        level and in the sign-in refusal, not a key that was never there."""
         self.platform.apps = {'mail_pro': {'status': 'owned_elsewhere'}}
         self.connect_pan_apps()
         link = self.License.current()
         self.assertEqual(link.status, 'invalid')
-        self.assertIn('owned_elsewhere', link.last_error)
+        self.assertIn('another Pantalytics workspace', link.last_error)
         self.assertFalse(self.License.sync_allowed())
+        self.assertFalse(self.License._pan_apps_waiting())
+        self.assertEqual(self.level_rows(link)['last_error']['label'], link.last_error)
+        self.assertEqual(self.account_row().get('count'), 1)
+        error = self.License.not_allowed_error()
+        self.assertIn('another Pantalytics workspace', error)
+        self.assertNotIn('no longer recognises', error)
 
     def test_a_refusal_leaves_a_mail_pro_key_to_its_own_heartbeat(self):
         link = self.paired_through_mail_pro()
