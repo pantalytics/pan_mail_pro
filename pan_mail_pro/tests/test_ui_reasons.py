@@ -39,6 +39,11 @@ class TestFailureKinds(MailProTestCase):
                 (UNREACHABLE, 'Provider Unreachable', 'run_now'),
                 ('503 Service Unavailable', 'Provider Busy', 'run_now'),
                 ('ErrorAccessDenied: Access is denied.', 'Access Denied', 'check_access'),
+                ('ErrorItemNotFound: The specified object was not found in the store., '
+                 'Default folder Inbox not found.', 'No Mailbox at This Address',
+                 'check_access'),
+                ('ErrorItemNotFound: The specified object was not found in the store.',
+                 'Access Denied', 'check_access'),
                 ('invalid_grant: AADSTS70043 token expired', 'Sign-In Expired', 'sign_in'),
                 ('Owner "X" has no connected Microsoft 365 account.',
                  'No Sign-In for This Address', 'sign_in'),
@@ -274,7 +279,7 @@ class TestNotificationPicker(MailProTestCase):
         self.assertTrue(self.notification_mailbox.is_notification_mailbox)
 
     def test_unticking_the_last_one_says_where_to_pick(self):
-        with self.assertRaisesRegex(UserError, 'Email Provider, Notification Mailbox'):
+        with self.assertRaisesRegex(UserError, 'switch on Notification Mailbox under Advanced'):
             self.notification_mailbox.write({'is_notification_mailbox': False})
 
     def test_a_broken_ticked_one_is_red_on_the_mailboxes_row(self):

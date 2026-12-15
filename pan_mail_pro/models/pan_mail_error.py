@@ -60,6 +60,7 @@ from odoo import SUPERUSER_ID, _, api, fields, models
 
 from .mail_provider_client import PROVIDER_SELECTION
 from .pan_mail_sync_run import RUN_CTX, failure_kind, short_stamp
+from .ir_http import warn_if_schema_behind
 
 _logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ CODES = {
     'incoming.sync_stale': 'A mailbox has not finished a sync run in 15 minutes; its cron is not getting through',
     'outgoing.no_route': 'No mailbox could send this mail',
     'outgoing.send_failed': 'The provider refused the send or the send raised',
+    'outgoing.invalid_recipient': 'A recipient address is not an email address; nothing was sent',
     'outgoing.throttled': 'The provider asked the send to wait',
     'outgoing.provider_unavailable': 'The provider was down before it accepted the mail; the send is tried again later',
     'outgoing.sent_copy_failed': 'The mail went out but its copy could not be filed in the Sent folder',
@@ -320,6 +322,8 @@ class PanMailError(models.Model):
 
     @api.autovacuum
     def _gc_errors(self):
+        if warn_if_schema_behind(self.env, _logger, 'Housekeeping'):
+            return
         cutoff = fields.Datetime.subtract(fields.Datetime.now(), days=RETENTION_DAYS)
         stale = self.sudo().search([('create_date', '<', cutoff)])
         if stale:
@@ -330,6 +334,8 @@ class PanMailError(models.Model):
     @api.autovacuum
     def _gc_settle_issues(self):
         """An issue nothing resolved in a week is history, not a task."""
+        if warn_if_schema_behind(self.env, _logger, 'Housekeeping'):
+            return
         cutoff = fields.Datetime.subtract(fields.Datetime.now(), days=OPEN_DAYS)
         settled = self.sudo().search([('state', '=', 'open'), ('create_date', '<', cutoff)])
         if settled:
@@ -381,6 +387,8 @@ def code_problem(env, code, address):
                                         'mail_log'),
         'incoming.sync_stale': (_t('The sync of %s is not running', address), 'run_now'),
         'outgoing.no_route': (_t('No mailbox could send a mail'), 'notification'),
+        'outgoing.invalid_recipient': (_t('A mail was addressed to something that is not '
+                                          'an email address'), 'outgoing'),
         'outgoing.throttled': (_t('The provider asked a send to wait'), 'outgoing'),
         'outgoing.provider_unavailable': (_t('The provider was down for a send'), 'outgoing'),
         'outgoing.sent_copy_failed': (_t('A sent mail is missing from Sent'), 'check_access'),

@@ -231,3 +231,53 @@ class TestSystemNotifications(MailProTestCase):
             calls['draft']['from']['emailAddress']['address'],
             self.notification_mailbox.email,
         )
+
+    def _unconnected_employee(self):
+        return self._silent('res.users').create({
+            'name': 'Never Connected',
+            'login': 'never@test.local',
+            'email': 'never@test.local',
+            'notification_type': 'email',
+            groups_field(self.env): [(6, 0, [self.env.ref('base.group_user').id])],
+        })
+
+    def test_account_alert_to_an_employee_uses_notification_mailbox(self):
+        """Odoo's own account alert, through Odoo's own code.
+
+        `_notify_security_setting_update` (a new device signed in, two-factor
+        switched on, the login changed) creates a `mail.mail` by hand:
+        `email_outgoing`, no recipient partner, the employee in `email_to`,
+        and the logged-in user as author. At Juffermans that author was the
+        employee, who had not connected a mailbox, and 22 of these failed
+        "has not connected an email account yet" in thirty days.
+        """
+        employee = self._unconnected_employee()
+        subject = 'Security Update: Login Changed'
+        with self.mock_graph() as calls:
+            # 19.0 returns the mail, 18.0 returns nothing: look it up instead.
+            employee.with_user(employee)._notify_security_setting_update(
+                subject, 'Your login was changed.')
+            # 19.0 sends at once, 18.0 queues it: send what is queued.
+            Mail = self.env['mail.mail'].sudo()
+            Mail.search([('subject', '=', subject), ('state', '=', 'outgoing')]).send()
+        # Sent and `auto_delete`: a mail still there is one that failed.
+        left = Mail.search([('subject', '=', subject)])
+        self.assertFalse(left, left.mapped('failure_reason'))
+        self.assertEqual(calls['draft']['from']['emailAddress']['address'],
+                         self.notification_mailbox.email)
+
+    def test_mail_by_address_to_a_customer_stays_with_its_author(self):
+        """The same shape to anyone who is not an employee is the author's
+        mail, and refused the author's way: one outside address is enough."""
+        employee = self._unconnected_employee()
+        mail = self.env['mail.mail'].sudo().create({
+            'subject': 'Offer',
+            'body_html': '<p>hi</p>',
+            'author_id': employee.partner_id.id,
+            'email_to': '%s, %s' % (self.other_user.email, self.external_partner.email),
+        })
+        with self.mock_graph() as calls:
+            mail.send()
+        self.assertEqual(mail.state, 'exception')
+        self.assertIn('has not connected', mail.failure_reason)
+        self.assertIsNone(calls['draft'])

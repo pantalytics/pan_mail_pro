@@ -76,9 +76,9 @@ if [ -n "$WANT_SERIES" ] && [ "$WANT_SERIES" != "$SERIES" ]; then
 fi
 echo "Testing against Odoo ${SERIES} (mode: ${MODE})"
 
-NET=pan_ci_net
-DB=pan_ci_db
-MAIL=pan_ci_mail
+NET=pan_ci_net${PAN_CI_SUFFIX:-}
+DB=pan_ci_db${PAN_CI_SUFFIX:-}
+MAIL=pan_ci_mail${PAN_CI_SUFFIX:-}
 # GreenMail speaks real IMAP4 and SMTP, so tests/test_imap_live.py exercises the
 # protocols instead of a fake imaplib. The test users are declared here because
 # GreenMail takes them on the command line; login is the local part.

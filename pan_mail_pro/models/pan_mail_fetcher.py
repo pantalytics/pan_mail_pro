@@ -26,7 +26,7 @@ from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .ir_http import warn_if_schema_behind
 from .pan_mail_mailbox import idle_write_due
-from .pan_mail_sync_run import RUN_CTX, error_text
+from .pan_mail_sync_run import CONCURRENCY_ERRORS, RUN_CTX, error_text
 
 _logger = logging.getLogger(__name__)
 
@@ -287,6 +287,16 @@ class PanMailFetcher(models.AbstractModel):
                 # The listing itself was refused, before anything landed.
                 run._finish()
                 self._note_throttle(mailbox, e, run)
+            except CONCURRENCY_ERRORS as e:
+                # Another transaction wrote a row this run wrote too. The
+                # savepoint took the whole pass back, the cursors included,
+                # so the next run reads the same mail again on a fresh
+                # snapshot. Not a failure of the mailbox: no count, no
+                # backoff, no ledger row, one line in the log.
+                _logger.info("[Incoming Mail] Mailbox %s met a concurrent update (%s); "
+                             "the next run reads the same mail again",
+                             mailbox.email, type(e).__name__)
+                run._finish()
             except Exception as e:
                 # Savepoint rolled back: the cursor is usable again, so the
                 # error write below won't hit "current transaction is aborted".
@@ -572,6 +582,12 @@ class PanMailFetcher(models.AbstractModel):
                 # writes the wait on the mailbox without counting a failure.
                 throttled = error
                 break
+            except CONCURRENCY_ERRORS:
+                # Not this message's fault, and not one to step over: the
+                # snapshot is stale, so every later write in this transaction
+                # may meet the same row. Up to the caller, which takes the
+                # whole pass back, cursor and all (`_cron_fetch_incoming_mail`).
+                raise
             except Exception as error:
                 # Without the savepoint, one DB error would leave the whole
                 # transaction in `aborted` state and every later message in

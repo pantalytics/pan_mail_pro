@@ -570,6 +570,34 @@ class TestMailMatcher(TransactionCase):
         })
         self.assertEqual(ids, ['<c@x>', '<b@x>', '<a@x>'])
 
+    def test_encoded_in_reply_to_is_decoded_before_matching(self):
+        """#526: a client that RFC 2047-encodes its msg-ids is still a reply.
+
+        The header is the one seen on 2026-12-14: read as written it holds no
+        `<...@...>` at all, and the reply was refused as `not_a_reply`.
+        """
+        parent = self._post_on(self.lead, '<WA4PR09MB1234@eur.prod.outlook.com>')
+
+        decision = self.matcher._match(self._message(headers={
+            'In-Reply-To': '=?utf-8?q?=3CWA4PR09MB1234=40eur.prod.outlook.com=3E?=',
+        }), mailbox=self.mailbox)
+
+        self.assertEqual(decision['rule'], RULE_REFERENCES)
+        self.assertEqual(decision['res_id'], self.lead.id)
+        self.assertEqual(decision['parent_message_id'], parent.id)
+
+    def test_encoded_references_keep_their_order(self):
+        ids = self.matcher._reference_ids({
+            'references': '<a@x> =?utf-8?q?=3Cb=40x=3E?= =?utf-8?q?=3Cc=40x=3E?=',
+        })
+        self.assertEqual(ids, ['<c@x>', '<b@x>', '<a@x>'])
+
+    def test_an_undecodable_header_is_read_as_written(self):
+        ids = self.matcher._reference_ids({
+            'in-reply-to': '<a@x> =?no-such-charset?q?=3Cb=40x=3E?=',
+        })
+        self.assertEqual(ids, ['<a@x>'])
+
     # ------------------------------------------------------------------ #
     # No match
     # ------------------------------------------------------------------ #
