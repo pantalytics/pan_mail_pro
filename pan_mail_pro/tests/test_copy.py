@@ -227,13 +227,13 @@ class TestCopyOutgoing(MailProTestCase):
 
     def test_a_mail_production_would_refuse_is_refused_here_too(self):
         """A copy that sent what production refuses would test nothing. No
-        default mailbox: the same sentence, and nothing reaches the catcher."""
+        mailbox of their own: the same sentence, and nothing reaches the catcher."""
         mail = self._mail(author_id=self.other_user.partner_id.id)
         stack, sent, provider_sends, _transports = self._watched()
         with stack:
             error = send_and_capture(mail)
         self.assertTrue(error, 'the person was not told')
-        self.assertIn('default mailbox', str(error))
+        self.assertIn('no mailbox to send from', str(error))
         self.assertFalse(sent)
         self.assertFalse(provider_sends)
         self.assertEqual(mail.state, 'exception')

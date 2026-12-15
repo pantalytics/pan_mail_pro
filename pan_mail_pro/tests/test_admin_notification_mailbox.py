@@ -13,6 +13,7 @@ from unittest.mock import patch
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.pan_mail_pro.models.mail_mail import NOTIFICATION_PENDING_REASON, RoutingError
+from odoo.addons.pan_mail_pro.models.pan_mail_sync_run import failure_kind, failure_text
 
 from .common import groups_field
 
@@ -104,6 +105,36 @@ class TestAdminNotificationMailbox(TransactionCase):
         mailbox, account = self.invitation()._resolve_route(on_copy=True)
         self.assertEqual(mailbox, self.admin_mailbox)
         self.assertIsNone(account)
+
+    def test_the_admin_signed_out_is_what_a_healthy_mailbox_says(self):
+        """The admin's revoked sign-in stopped everyone's sync under "still
+        being set up (Step 5 of 5)", and anna@ read "Provider Refused" with
+        Check Access, which changes nothing (explored 15 Dec)."""
+        healthy = self.colleague_mailbox
+        healthy.write({'state': 'active', 'sync_enabled': True})
+        Provider = self.env['pan.mail.provider']
+        if not Provider.current():
+            Provider.create({'provider': 'outlook'})
+        self.env['pan.mail.account'].sudo().search(
+            [('user_id', '=', self.admin.id)]).write(
+            {'refresh_token': False, 'access_token': False})
+        with patch.object(type(self.env['pan.mail.setup']), 'credentials_set', return_value=True):
+            self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
+        self.assertEqual(healthy.state, 'error')
+        self.assertIn('admin@fallback.test', healthy.error_message)
+        self.assertNotIn('set up', healthy.error_message)
+        kind = failure_kind(healthy.error_message)
+        self.assertEqual(kind, 'system_signed_out')
+        words, sentence, fix = failure_text(kind)
+        self.assertEqual(words, 'Notification Mailbox Signed Out')
+        self.assertEqual(healthy.status_message, sentence)
+        self.assertEqual(fix, 'provider')
+
+    def test_setup_that_is_open_says_so(self):
+        self.env['pan.mail.domain'].set_domains([])
+        reason = self.env['pan.mail.setup'].not_ready_error()
+        self.assertIn('still being set up', reason)
+        self.assertEqual(failure_kind(reason), 'setup_open')
 
     # -- which mail it may send ---------------------------------------------
 

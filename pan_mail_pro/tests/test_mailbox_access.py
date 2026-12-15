@@ -214,6 +214,7 @@ class TestMicrosoftLadder(TransactionCase):
         answer = self._inspect(GraphFake(graph_refusal('ErrorServerBusy', 503)))
         self.assertEqual(answer['can_read'], 'unknown')
         self.assertIn('503', answer['error'])
+        self.assertTrue(answer['outage'])
         self.assertIn('ErrorServerBusy', answer['error'])
 
     def test_a_denied_send_carries_the_rights_code(self):
@@ -284,6 +285,18 @@ class TestGmailSendAs(TransactionCase):
         self.assertEqual((answer['kind'], answer['can_read'], answer['can_send']),
                          ('unknown', 'no', 'no'))
         self.assertIn('signed in as sales@workspace.test', answer['error'])
+
+    def test_google_being_down_is_an_outage_and_a_refusal_is_not(self):
+        for response, outage in ((graph_response(503), True), (graph_response(429), True),
+                                 (graph_response(403), False),
+                                 (requests.exceptions.ConnectionError('no route'), True)):
+            side = {'side_effect': response} if isinstance(response, Exception) \
+                else {'return_value': response}
+            with self.subTest(response=response), \
+                    patch.object(type(self.client), 'get_valid_token', return_value='t'), \
+                    patch(f'{GMAIL}.requests.get', **side):
+                answer = self.client.inspect_mailbox(self.account, 'sales@workspace.test')
+            self.assertEqual((answer['can_read'], answer['outage']), ('unknown', outage))
 
     def test_a_delegation_denied_send_carries_the_rights_code(self):
         self.env['pan.mail.domain'].set_domains(['gate-fixture.test'])
@@ -372,6 +385,37 @@ class TestImapProbe(TransactionCase):
         answer = self._inspect(FakeImap(select_ok=False), FakeSmtp())
         self.assertEqual(answer['can_read'], 'no')
         self.assertIn('IMAP:', answer['error'])
+
+    def test_a_server_that_is_down_refused_nobody(self):
+        """A name that does not resolve, a dropped socket, a busy login
+        backend: none of them is "this sign-in may not read"."""
+        import imaplib
+        import socket
+        import ssl
+        downs = (socket.gaierror(-3, 'Temporary failure in name resolution'),
+                 TimeoutError('timed out'), ConnectionRefusedError(111, 'Connection refused'),
+                 imaplib.IMAP4.abort('socket error: EOF'),
+                 imaplib.IMAP4.error('[UNAVAILABLE] Temporary authentication failure'))
+        for error in downs:
+            with self.subTest(error=error), \
+                    patch(f'{IMAP}.imaplib.IMAP4_SSL', side_effect=error), \
+                    patch(f'{IMAP}.smtplib.SMTP_SSL', side_effect=socket.gaierror(-3, 'x')):
+                answer = self.client.inspect_mailbox(self.account, 'info@company.test')
+                self.assertEqual((answer['kind'], answer['can_read'], answer['outage']),
+                                 ('unknown', 'unknown', True))
+                self.assertIn('IMAP:', answer['error'])
+        for error in (imaplib.IMAP4.error('LOGIN failed'),
+                      ssl.SSLCertVerificationError('self-signed certificate')):
+            with self.subTest(error=error), \
+                    patch(f'{IMAP}.imaplib.IMAP4_SSL', side_effect=error), \
+                    patch(f'{IMAP}.smtplib.SMTP_SSL', return_value=FakeSmtp()):
+                answer = self.client.inspect_mailbox(self.account, 'info@company.test')
+                self.assertEqual((answer['can_read'], answer['outage']), ('no', False))
+        busy = smtplib.SMTPAuthenticationError(454, b'4.7.0 Temporary authentication failure')
+        with patch(f'{IMAP}.imaplib.IMAP4_SSL', return_value=FakeImap()), \
+                patch(f'{IMAP}.smtplib.SMTP_SSL', side_effect=busy):
+            answer = self.client.inspect_mailbox(self.account, 'info@company.test')
+        self.assertEqual((answer['can_read'], answer['outage']), ('yes', True))
 
     def test_a_refused_sender_on_a_real_send_carries_the_rights_code(self):
         self.env['pan.mail.domain'].set_domains(['gate-fixture.test'])
@@ -469,6 +513,37 @@ class TestAccessTable(MailProTestCase):
             self.env['pan.mail.mailbox']._verify_for_account(account)
         checked = {call.args[1] for call in inspect.call_args_list}
         self.assertEqual(checked, {self.notification_mailbox.email, self.shared_mailbox.email})
+
+    def test_an_outage_leaves_the_last_answer_standing(self):
+        """The check meets a provider that is down: the mailbox stays what it
+        was, healthy or refused, and the hour's check is spent."""
+        mailbox = self.personal_mailbox
+        down = self._answer(error='Microsoft 365 answered 503', outage=True)
+        refusal = self._answer(can_read='no', error='cannot read')
+
+        def check(answer):
+            with patch(f'{GRAPH_CLIENT}.inspect_mailbox', return_value=answer):
+                return mailbox._verify_access()
+
+        row = check(self._answer(kind='user', can_read='yes'))
+        check(down)
+        self.assertEqual((row.can_read, row.error, mailbox.address_kind), ('yes', False, 'user'))
+        self.assertFalse(mailbox.access_message_level)
+        self.assertFalse(mailbox._access_check_due())
+        self.assertTrue(self.env['pan.mail.error'].search_count(
+            [('code', '=', 'access.check_failed'), ('mailbox_id', '=', mailbox.id)]))
+
+        check(refusal)
+        check(down)
+        self.assertEqual((row.can_read, row.error), ('no', 'cannot read'))
+
+        # The mailbox answers again while the send half is down.
+        check(self._answer(kind='user', can_read='yes', error='SMTP: timed out', outage=True))
+        self.assertEqual((row.can_read, row.error), ('yes', False))
+
+        row.unlink()
+        self.assertEqual(check(down).error, 'Microsoft 365 answered 503',
+                         'never checked before: the outage is all there is to show')
 
     def test_the_cron_checks_once_an_hour(self):
         mailbox = self.personal_mailbox

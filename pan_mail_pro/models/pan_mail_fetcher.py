@@ -9,7 +9,7 @@ Provider-neutral: everything here reads the normalized message shape documented
 in `mail_provider_client.py`. No Graph, Gmail or other wire-specific key should
 ever appear below this line.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import NamedTuple
 from markupsafe import Markup
@@ -25,8 +25,10 @@ from .mail_provider_client import (
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .ir_http import warn_if_schema_behind
+from .pan_mail_domain import address_domain, address_key
 from .pan_mail_mailbox import idle_write_due
-from .pan_mail_sync_run import CONCURRENCY_ERRORS, RUN_CTX, error_text
+from .pan_mail_sync_run import (
+    CONCURRENCY_ERRORS, RUN_CTX, SENT_FOLDER_MARK, error_text, failure_kind)
 
 _logger = logging.getLogger(__name__)
 
@@ -43,6 +45,10 @@ FOLDER_CURSOR_FIELDS = {
 # Messages read per folder per run. Ascending, so a backlog is worked oldest
 # first over several runs; the cursor is what makes that terminate.
 FETCH_BATCH_SIZE = 200
+
+# How far behind now() an empty folder's cursor stays (`_idle_cursor`): a mail
+# may be listed this long after the time the provider stamped on it.
+LATE_LISTING_MINUTES = 10
 
 # The context key `_process_mailbox` carries the internal domain list under,
 # read once per run, so the gate does set membership per party instead of a
@@ -280,7 +286,10 @@ class PanMailFetcher(models.AbstractModel):
                     # the reason it stopped there is on the mailbox. A stall is
                     # a message this mailbox cannot process, not a bad minute
                     # at the provider, so it goes straight to `error`.
-                    mailbox.write({'state': 'error', 'error_message': stall})
+                    # Only when it says something new: this one may repeat every
+                    # minute, and the row is not written that often (#471).
+                    if (mailbox.state, mailbox.error_message) != ('error', stall):
+                        mailbox.write({'state': 'error', 'error_message': stall})
                 else:
                     mailbox._record_sync_success()
             except ThrottledError as e:
@@ -398,6 +407,7 @@ class PanMailFetcher(models.AbstractModel):
         cursors = {}
         stalls = []
         throttles = []
+        sent_error = None
         # One session for the run: on IMAP that is one login and one SELECT
         # per folder for the whole mailbox, where every read used to dial in
         # on its own -- the listing, each body, each message's attachments.
@@ -405,22 +415,36 @@ class PanMailFetcher(models.AbstractModel):
         client = mailbox._get_client()
         with client.receiving_session(client.resolve_receiving_account(mailbox)):
             for folder in self._folders_to_sync(mailbox):
-                count, cursor, stalled_on, throttled = self._fetch_folder(mailbox, folder)
+                try:
+                    with self.env.cr.savepoint():
+                        count, cursor, stalled_on, throttled = self._fetch_folder(
+                            mailbox, folder)
+                except CONCURRENCY_ERRORS:
+                    raise
+                except Exception as error:  # noqa: BLE001 - the inbox's is raised again
+                    # The inbox is the mailbox: without it there is nothing to
+                    # keep. The Sent folder comes after it, and what the inbox
+                    # brought in stays whatever happens here. Its own cursor
+                    # holds.
+                    if folder == FOLDER_INBOX:
+                        raise
+                    if isinstance(error, ThrottledError):
+                        throttles.append(error)
+                    else:
+                        sent_error = self._sent_folder_failed(mailbox, error)
+                    continue
                 processed_count += count
                 if stalled_on is not None:
                     stalls.append((folder, stalled_on))
                 if throttled is not None:
                     throttles.append(throttled)
                 # Each folder advances on its own progress only. An empty
-                # folder is caught up, so it jumps to now() -- but not when it
-                # stalled on its first message: that jump is exactly the skip
-                # the stall prevents, and `_fetch_folder` hands back the cursor
-                # it was holding instead. And only once its own cursor is
-                # IDLE_WRITE_EVERY_MINUTES old (#471): the jump is a write on
-                # the mailbox row, and the cron runs every minute.
-                if cursor is None and stalled_on is None and idle_write_due(
-                        mailbox[FOLDER_CURSOR_FIELDS[folder]]):
-                    cursor = fields.Datetime.now()
+                # folder is caught up and moves up behind now() -- but not
+                # when it stalled: that move is exactly the skip the stall
+                # prevents, and `_fetch_folder` hands back the cursor it was
+                # holding instead.
+                if cursor is None and stalled_on is None:
+                    cursor = self._idle_cursor(mailbox, folder)
                 cursors[folder] = cursor
 
         self._write_folder_cursors(mailbox, cursors)
@@ -433,7 +457,27 @@ class PanMailFetcher(models.AbstractModel):
         # mail that landed this run, and the cursors just written, with it.
         if stalls:
             return self._stall_error(stalls)
-        return throttles[0] if throttles else None
+        return sent_error or (throttles[0] if throttles else None)
+
+    def _sent_folder_failed(self, mailbox, error):
+        """What the mailbox shows after its Sent folder could not be read and
+        its inbox was: the text of `failure_kind`'s `sent_folder`, or None for
+        an outage, which the next read of the inbox meets and says itself.
+
+        No backoff and no failure count: those slow the inbox down, and
+        nothing is wrong with it. One open issue per mailbox, not one a
+        minute.
+        """
+        text = error_text(error)
+        _logger.warning('[Incoming Mail] Sent folder of %s: %s', mailbox.email, text)
+        if failure_kind(text) in ('unreachable', 'busy'):
+            return None
+        Error = self.env['pan.mail.error']
+        if not Error.sudo().search_count([
+                ('code', '=', 'incoming.sent_folder_failed'), ('state', '=', 'open'),
+                ('mailbox_id', '=', mailbox.id)], limit=1):
+            Error._record('incoming.sent_folder_failed', error, mailbox=mailbox)
+        return '%s: %s' % (SENT_FOLDER_MARK, text)
 
     @staticmethod
     def _folder_cursor(mailbox, folder):
@@ -447,6 +491,27 @@ class PanMailFetcher(models.AbstractModel):
         free.
         """
         return mailbox[FOLDER_CURSOR_FIELDS[folder]] or mailbox.last_sync_date
+
+    def _idle_cursor(self, mailbox, folder):
+        """Where an empty folder's cursor goes, or None to leave it.
+
+        Not to now(): a provider lists a mail seconds after the time it
+        stamps on it, and its clock is its own, so a mail listed after this
+        run can carry a time before it. `LATE_LISTING_MINUTES` behind now()
+        leaves room for that, and costs nothing: the folder is empty, so
+        there is nothing in the margin to read again.
+
+        Written once the cursor is IDLE_WRITE_EVERY_MINUTES behind that point
+        (#471), and never backwards: Skip Missed Mail put it where it is.
+        """
+        margin = timedelta(minutes=LATE_LISTING_MINUTES)
+        own = mailbox[FOLDER_CURSOR_FIELDS[folder]]
+        caught_up = fields.Datetime.now() - margin
+        if not own:
+            # Its own from here on, or it would follow the inbox's cursor
+            # over mail of its own that is still to be listed.
+            return max(self._folder_cursor(mailbox, folder) or caught_up, caught_up)
+        return caught_up if idle_write_due(own + margin) else None
 
     @staticmethod
     def _write_folder_cursors(mailbox, cursors):
@@ -997,10 +1062,19 @@ class PanMailFetcher(models.AbstractModel):
         Resolves the partner for the gates after it. Deliberately leaves no
         trace: a block list is an objection to processing, and a queue entry
         naming the person would be processing.
+
+        The objection is the person's, so it holds for the address: one
+        blocked contact at it is enough, whatever other contact carries the
+        same address and whether or not the blocked one is archived. Asked
+        in the one search that also finds the contact.
         """
-        ctx['partner'] = self._find_partner(ctx['contact_email'])
-        if ctx['partner'] and ctx['partner'].x_email_sync_blocked:
+        email = ctx['contact_email']
+        Partner = self.env['res.partner']
+        at_address = Partner.with_context(active_test=False).search(
+            self._partner_domain(email)) if email else Partner
+        if any(at_address.mapped('x_email_sync_blocked')):
             return Skip('blocked_contact', _('This contact is blocked from sync.'))
+        ctx['partner'] = Partner.browse(at_address.filtered('active')[:1].ids)
         return None
 
     def _gate_wanted(self, ctx):
@@ -1477,14 +1551,14 @@ class PanMailFetcher(models.AbstractModel):
         if not email:
             return False
 
-        Partner = self.env['res.partner']
-        email_normalized = email.lower().strip()
+        return self.env['res.partner'].search(self._partner_domain(email), limit=1)
 
-        return Partner.search([
-            '|',
-            ('email', '=ilike', email_normalized),
-            ('email_normalized', '=', email_normalized),
-        ], limit=1)
+    @api.model
+    def _partner_domain(self, email):
+        """The contacts at exactly this address: the stored value in any
+        spelling, or Odoo's own normalized form of it (`"Jan" <jan@x>`)."""
+        return ['|', ('email_normalized', '=', address_key(email))] \
+            + address_domain('email', email)
 
     def _find_or_create_partner(self, email, name=None):
         """

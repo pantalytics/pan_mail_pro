@@ -160,12 +160,53 @@ class TestMailboxRouting(MailProTestCase):
         self.assertEqual(mailbox, self.salesperson.x_default_mailbox_id)
         self.assertEqual(account.user_id, self.salesperson)
 
-    def test_author_without_a_default_mailbox_refuses(self):
+    def _no_sender(self):
+        """The salesperson without a default and without a mailbox of their own."""
         self.salesperson.x_default_mailbox_id = False
+        self.personal_mailbox.active = False
+
+    def test_author_without_any_mailbox_refuses(self):
+        self._no_sender()
         mail = self._make_mail()
         with self.assertRaises(RoutingError) as ctx:
             mail._resolve_route()
-        self.assertIn('default mailbox', str(ctx.exception))
+        self.assertIn('has no mailbox to send from', str(ctx.exception))
+        self.assertNotIn('My Preferences', str(ctx.exception),
+                         'there is no such setting in My Preferences')
+
+    def test_without_a_default_the_only_own_mailbox_sends(self):
+        """Every plain chatter mail failed on IMAP, where nothing sets a
+        default (explored 15 Dec). One mailbox of their own is no question."""
+        self.salesperson.x_default_mailbox_id = False
+        mailbox, account = self._make_mail()._resolve_route()
+        self.assertEqual(mailbox, self.personal_mailbox)
+        self.assertEqual(account.user_id, self.salesperson)
+
+    def test_without_a_default_a_shared_mailbox_is_never_picked(self):
+        """Also not one they are the Owner of, nor a notifications@ they own."""
+        self._no_sender()
+        self.env['pan.mail.mailbox'].create({
+            'email': 'team@company.test', 'owner_user_id': self.salesperson.id})
+        self.notification_mailbox.owner_user_id = self.salesperson
+        self.assertEqual(self.notification_mailbox.mailbox_type, 'personal')
+        with self.assertRaises(RoutingError):
+            self._make_mail()._resolve_route()
+
+    def test_two_own_mailboxes_are_a_question(self):
+        self.salesperson.x_default_mailbox_id = False
+        self.env['pan.mail.mailbox'].create({
+            'email': self.salesperson.login, 'owner_user_id': self.salesperson.id})
+        with self.assertRaises(RoutingError) as ctx:
+            self._make_mail()._resolve_route()
+        self.assertIn('Send From', str(ctx.exception))
+
+    def test_a_copy_picks_the_same_own_mailbox(self):
+        """A copy has every mailbox archived and no credentials."""
+        self.salesperson.x_default_mailbox_id = False
+        self.personal_mailbox.active = False
+        mailbox, account = self._make_mail()._resolve_route(on_copy=True)
+        self.assertEqual(mailbox, self.personal_mailbox)
+        self.assertIsNone(account)
 
     def test_disconnected_author_refuses(self):
         self.disconnect(self.salesperson)
@@ -280,7 +321,7 @@ class TestMailboxRouting(MailProTestCase):
     @mute_logger('odoo.addons.pan_mail_pro.models.mail_mail')
     def test_unroutable_mail_does_not_stop_the_ones_behind_it(self):
         """The batch runs to the end, and the failure lands on its own mail."""
-        self.salesperson.x_default_mailbox_id = False
+        self._no_sender()
         broken = self._make_mail()
         fine = self._make_mail(x_send_from_mailbox_id=self.shared_mailbox.id)
 
@@ -288,7 +329,7 @@ class TestMailboxRouting(MailProTestCase):
             send_and_capture(broken | fine)
 
         self.assertEqual(broken.state, 'exception')
-        self.assertIn('default mailbox', broken.failure_reason)
+        self.assertIn('no mailbox to send from', broken.failure_reason)
         self.assertEqual(fine.state, 'sent',
                          'One unroutable mail must not stop the ones behind it')
 
@@ -303,7 +344,7 @@ class TestMailboxRouting(MailProTestCase):
         delivered anything keeps its successes and reports the failures on the
         mails themselves rather than in a dialog.
         """
-        self.salesperson.x_default_mailbox_id = False
+        self._no_sender()
         broken = self._make_mail()
         fine = self._make_mail(x_send_from_mailbox_id=self.shared_mailbox.id)
 
@@ -313,20 +354,20 @@ class TestMailboxRouting(MailProTestCase):
         self.assertIsNone(
             error, 'Raising would roll the delivered mail back to outgoing')
         self.assertEqual(fine.state, 'sent')
-        self.assertIn('default mailbox', broken.failure_reason,
+        self.assertIn('no mailbox to send from', broken.failure_reason,
                       'The reason still has to be findable on the mail')
 
     @mute_logger('odoo.addons.pan_mail_pro.models.mail_mail')
     def test_several_failures_report_one_reason_and_a_count(self):
         """Nothing went out, so there is nothing a rollback can cost."""
-        self.salesperson.x_default_mailbox_id = False
+        self._no_sender()
         first = self._make_mail()
         second = self._make_mail()
 
         with self.mock_graph():
             error = send_and_capture(first | second)
 
-        self.assertIn('default mailbox', str(error))
+        self.assertIn('no mailbox to send from', str(error))
         self.assertIn('1 more', str(error))
         self.assertEqual(first.state, 'exception')
         self.assertEqual(second.state, 'exception')
@@ -340,7 +381,7 @@ class TestMailboxRouting(MailProTestCase):
         out — Odoo forbids a real one inside a test transaction — so this
         asserts the decision to report, not the commit itself.
         """
-        self.salesperson.x_default_mailbox_id = False
+        self._no_sender()
         broken = self._make_mail()
         fine = self._make_mail(x_send_from_mailbox_id=self.shared_mailbox.id)
 

@@ -157,8 +157,8 @@ straight to the consent screen. It is only shown where that button would work:
 an internal user, a provider that has a consent screen, and not on a staging
 copy. Once connected there is nothing left to do: the address sends.
 
-**Note:** until your account is connected and a default mailbox is set, the
-email composer shows a warning banner saying so.
+**Note:** until you have a mailbox to send from, the email composer shows a
+warning banner saying so.
 
 ---
 

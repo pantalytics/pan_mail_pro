@@ -137,6 +137,15 @@ def imap_fetch_item(raw, uid=b'7', flags='\\Seen',
     return [(meta, raw), b')']
 
 
+def run_fetch_cron(env):
+    """The fetch cron past the setup and license gates, which are not what
+    these tests are about."""
+    with patch.object(type(env['pan.mail.setup']), 'is_ready', return_value=True), \
+            patch.object(type(env['pan.mail.license']), 'sync_allowed', return_value=True), \
+            patch.object(type(env['pan.mail.license']), 'incoming_paused', return_value=False):
+        env['pan.mail.fetcher']._cron_fetch_incoming_mail()
+
+
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestImapProvider(TransactionCase):
 
@@ -231,10 +240,34 @@ class TestImapProvider(TransactionCase):
             mailbox._get_client().resolve_sending_account(mailbox, author_user=self.user),
             account)
 
-    def test_personal_mailbox_falls_back_to_the_owners_account(self):
-        account = self._imap_account(email='imap_user@test.local', user_id=self.user.id)
-        mailbox = self._mailbox(
-            email='alias@company.test', owner_user_id=self.user.id)
+    def test_the_owners_login_serves_no_other_address(self):
+        """A login opens its own inbox. The owner of info@ signed in as
+        themselves is not signed in as info@: not to read, not to send, and
+        every screen says so."""
+        self._imap_account(email='imap_user@test.local', user_id=self.user.id)
+        mailbox = self._mailbox(owner_user_id=self.user.id)
+        client = mailbox._get_client()
+        self.assertFalse(client.resolve_receiving_account(mailbox))
+        self.assertFalse(client.resolve_sending_account(mailbox, author_user=self.user))
+        self.assertFalse(mailbox._has_working_credentials())
+        self.assertEqual(mailbox.sign_in_problem, 'Not Signed In')
+        self.assertEqual(mailbox.health_status, 'error')
+        self.assertFalse(mailbox._verify_access(), 'nothing to ask with')
+        with patch(f'{IMAP_MODULE}.imaplib.IMAP4_SSL') as dialled:
+            run_fetch_cron(self.env)
+        dialled.assert_not_called()
+
+        # Entering the address's own login signs it in. The new account is
+        # not filed under the owner, who already has one.
+        action = mailbox.action_open_account()
+        self.assertFalse(action['context']['default_user_id'])
+        account = self._imap_account()
+        self.assertEqual(client.resolve_receiving_account(mailbox), account)
+
+    def test_a_login_filed_under_the_owner_serves_the_address_it_logs_in_as(self):
+        account = self._imap_account(
+            email='imap_user@test.local', user_id=self.user.id, username='info@company.test')
+        mailbox = self._mailbox(owner_user_id=self.user.id)
         self.assertEqual(mailbox._get_client().resolve_receiving_account(mailbox), account)
 
     def test_a_connected_imap_account_makes_a_selectable_owner(self):
@@ -477,6 +510,34 @@ class TestImapProvider(TransactionCase):
             [('code', '=', 'outgoing.sent_copy_failed')], limit=1)
         self.assertEqual(row.account_id, account)
         self.assertIn('TRYCREATE', row.message)
+
+    def test_a_no_to_the_append_is_a_failure_too(self):
+        """imaplib returns a NO, it does not raise it: the copy was missing
+        and nothing said so. The mail itself left and stays sent, and the
+        issue closes with the next copy that is filed, not with the send."""
+        account, mailbox = self._imap_account(), self._mailbox()
+
+        class NoImap(FakeImap):
+            def append(self, folder, flags, date_time, message):
+                return ('NO', [b'[TRYCREATE] No such mailbox'])
+
+        def send(imap):
+            mail = self.env['mail.mail'].create({
+                'subject': 'x', 'body_html': '<p>x</p>', 'email_to': 'c@example.com'})
+            with self._patch_smtp(FakeSmtp()), self._patch_imap(imap):
+                result = self.client.send_message(mail, mailbox, account)
+            self.assertTrue(result['success'])
+            return self.env['pan.mail.error'].search(
+                [('code', '=', 'outgoing.sent_copy_failed')], limit=1)
+
+        row = send(NoImap())
+        self.assertIn('TRYCREATE', row.message)
+        self.assertEqual((row.level, row.mailbox_id, row.fix_key, row.fix_label),
+                         ('warning', mailbox, 'sent_folder', 'Set Sent Folder'))
+        self.assertEqual(row.action_fix()['res_id'], account.id)
+        self.env['pan.mail.error']._resolve(mailbox, ('outgoing',))
+        self.assertEqual(row.state, 'open')
+        self.assertEqual(send(FakeImap()).state, 'resolved')
 
     def test_smtp_failure_is_reported_not_raised(self):
         import smtplib
@@ -1048,6 +1109,66 @@ class TestImapReceivingSession(MailProTestCase):
         with_attachment = messages.filtered(lambda m: m.message_id == '<two@client.test>')
         self.assertIn('report.pdf', with_attachment.attachment_ids.mapped('name'))
 
+    def _run_without_a_sent_folder(self, error=None):
+        class NoSent(SessionImap):
+            def select(self, name, readonly=False):
+                super().select(name, readonly)
+                if name != '"INBOX"':
+                    if error:
+                        raise error
+                    return ('NO', [b'No such mailbox'])
+                return ('OK', [b'1'])
+
+        imap = NoSent(uids=[b'7'], folders=[b'(\\HasNoChildren) "." "INBOX"'],
+                      fetch=imap_fetch_item(TestImapProvider._raw_email(
+                          message_id='<only@client.test>'), uid=b'7'))
+        with patch(f'{IMAP_MODULE}.imaplib.IMAP4_SSL', return_value=imap):
+            run_fetch_cron(self.env)
+
+    def test_a_missing_sent_folder_does_not_stop_the_inbox(self):
+        self.env['pan.mail.mailbox'].search([('id', '!=', self.mailbox.id)]).sync_enabled = False
+        self.mailbox._write_sync_state({'last_sent_sync_date': datetime(2026, 1, 2)})
+        self._run_without_a_sent_folder()
+
+        self.assertEqual(self._messages_from('ann@client.test').message_id, '<only@client.test>')
+        self.assertEqual(self.mailbox.last_sync_date, datetime(2026, 5, 12, 8, 0))
+        self.assertEqual(self.mailbox.last_sent_sync_date, datetime(2026, 1, 2),
+                         'its own cursor holds: nothing sent is stepped over')
+        self.assertFalse(self.mailbox.sync_retry_at, 'the inbox is read again next minute')
+        self.assertFalse(self.mailbox.sync_failure_count)
+
+        # The reason and the way to the setting, on the Sync page and Issues.
+        words, fix = self.mailbox._stop_reason()
+        self.assertEqual((words, self.mailbox._fix_row(fix)['label']),
+                         ('Sent Folder Not Read', 'Set Sent Folder'))
+        account = self.client.resolve_receiving_account(self.mailbox)
+        self.assertEqual(self.mailbox.action_open_row(fix)['res_id'], account.id)
+        self.assertIn('Sent folder', self.mailbox.status_message)
+        Issue = self.env['pan.mail.error']
+        issue = [('code', '=', 'incoming.sent_folder_failed')]
+        self.assertIn('"Sent"', Issue.search(issue).message)
+        self.assertEqual(Issue.search(issue).fix_label, 'Set Sent Folder')
+
+        # A minute later: the same, once.
+        self._run_without_a_sent_folder()
+        self.assertEqual(Issue.search_count(issue), 1)
+
+        imap = SessionImap(uids=[b'7'], fetch=imap_fetch_item(
+            TestImapProvider._raw_email(message_id='<only@client.test>'), uid=b'7'))
+        with patch(f'{IMAP_MODULE}.imaplib.IMAP4_SSL', return_value=imap):
+            run_fetch_cron(self.env)
+        self.assertEqual(self.mailbox.state, 'active')
+        self.assertFalse(self.mailbox.error_message)
+        self.assertEqual(Issue.search(issue).state, 'resolved')
+
+    def test_a_sent_folder_met_by_an_outage_is_not_a_setting(self):
+        self.env['pan.mail.mailbox'].search([('id', '!=', self.mailbox.id)]).sync_enabled = False
+        self._run_without_a_sent_folder(error=imaplib.IMAP4.abort('socket error: EOF'))
+        self.assertEqual(len(self._messages_from('ann@client.test')), 1)
+        self.assertEqual(self.mailbox.state, 'active')
+        self.assertFalse(self.env['pan.mail.error'].search_count(
+            [('code', '=', 'incoming.sent_folder_failed')]))
+
     def test_outside_a_session_every_call_is_still_its_own_connection(self):
         """The actions, a live read and the Sent copy of a send dial in on
         their own and hang up, as they always did."""
@@ -1137,6 +1258,31 @@ class TestImapOutgoingRouting(TransactionCase):
         self.assertEqual(mail.state, 'sent')
         self.assertEqual(smtp.sent[0]['from'], 'sales@company.test')
         self.assertTrue(self._wire_message_id(mail))
+
+    def test_a_mail_without_a_default_mailbox_leaves_from_the_own_one(self):
+        """Nothing sets a default on IMAP, so this is every chatter mail."""
+        self.user.x_default_mailbox_id = False
+        mail = self.env['mail.mail'].create({
+            'subject': 'Plain', 'body_html': '<p>x</p>',
+            'email_to': 'customer@example.com',
+            'author_id': self.user.partner_id.id,
+        })
+        smtp = FakeSmtp()
+        with patch(f'{IMAP_MODULE}.smtplib.SMTP_SSL', return_value=smtp), \
+                patch(f'{IMAP_MODULE}.imaplib.IMAP4_SSL', return_value=FakeImap()):
+            mail.send()
+        self.assertEqual(mail.state, 'sent', mail.failure_reason)
+        self.assertEqual(smtp.sent[0]['from'], 'sales@company.test')
+
+    def test_the_composer_names_no_button_imap_does_not_have(self):
+        """No sign-in screen on IMAP, so no Connect Mailbox to press."""
+        self.env['pan.mail.provider'].search([]).unlink()
+        self.env['pan.mail.provider'].create({'provider': 'imap'})
+        stranger = self.env['res.users'].create({
+            'name': 'Bob', 'login': 'bob@test.local', 'email': 'bob@test.local'})
+        warning = self.env['mail.compose.message'].with_user(stranger).new({}).x_setup_warning
+        self.assertNotIn('Connect', warning)
+        self.assertNotIn('My Preferences', stranger._pan_mail_no_sender_error())
 
     def test_sent_message_id_is_stored_for_dedup(self):
         """The incoming sync skips anything whose Message-ID it already has;

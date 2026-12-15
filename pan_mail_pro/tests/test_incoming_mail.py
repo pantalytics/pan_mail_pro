@@ -11,6 +11,8 @@ from odoo.tests import TransactionCase, tagged
 from odoo.tools import mute_logger
 import unittest
 
+from freezegun import freeze_time
+
 from psycopg2 import errors as pg_errors
 
 from odoo.addons.pan_mail_pro.models.mail_provider_client import (
@@ -18,7 +20,9 @@ from odoo.addons.pan_mail_pro.models.mail_provider_client import (
     FOLDER_SENT,
     ThrottledError,
 )
-from odoo.addons.pan_mail_pro.models.pan_mail_fetcher import INTERNAL_DOMAINS_CTX
+from odoo.addons.pan_mail_pro.models.pan_mail_fetcher import (
+    INTERNAL_DOMAINS_CTX, LATE_LISTING_MINUTES,
+)
 from odoo.addons.pan_mail_pro.models.pan_mail_mailbox import (
     IDLE_WRITE_EVERY_MINUTES, SYNC_FAILURE_LIMIT,
 )
@@ -966,15 +970,63 @@ class TestPerFolderCursor(MailProTestCase):
                          datetime(2026, 5, 12, 10, 0))
 
     def test_an_idle_folder_inside_the_window_holds_its_cursor(self):
-        """#471: the jump to now() is a write on the mailbox row, so an empty
-        folder whose cursor moved less than IDLE_WRITE_EVERY_MINUTES ago stays
-        put. One older than that still jumps (the test above)."""
-        recent = fields.Datetime.now() - timedelta(minutes=IDLE_WRITE_EVERY_MINUTES - 1)
+        """#471: the move is a write, so an empty folder whose cursor is less
+        than IDLE_WRITE_EVERY_MINUTES behind the margin stays put. One older
+        than that still moves (the test above)."""
+        recent = fields.Datetime.now() - timedelta(
+            minutes=LATE_LISTING_MINUTES + IDLE_WRITE_EVERY_MINUTES - 1)
         self.mailbox.write({'last_sent_sync_date': recent})
 
         self._sync({FOLDER_INBOX: [self._msg(1, datetime(2026, 5, 12, 10, 0))]})
 
         self.assertEqual(self.mailbox.last_sent_sync_date, recent)
+
+    def test_a_mail_listed_late_is_not_stepped_over(self):
+        """The provider stamps a mail, lists nothing, and lists it a minute
+        later. Both folders, with their own cursor and without one."""
+        for own in (datetime(2026, 7, 10), False):
+            with self.subTest(sent_cursor=own), \
+                    freeze_time('2026-09-08 12:00:30') as clock:
+                self.mailbox._write_sync_state({
+                    'last_sync_date': datetime(2026, 9, 8, 9), 'last_sent_sync_date': own})
+                stamped = datetime(2026, 9, 8, 12, 0, 28)
+                self._sync({})
+                clock.tick(timedelta(minutes=1))
+                self._sync({})
+                self.assertLess(self.since[FOLDER_INBOX], stamped)
+                self.assertLess(self.since[FOLDER_SENT], stamped)
+                self.assertEqual(self.mailbox.last_sync_date, datetime(2026, 9, 8, 11, 50, 30))
+
+                # Mail arrives in the inbox; the Sent folder keeps its own place.
+                self._sync({FOLDER_INBOX: [self._msg(1, stamped)]})
+                self._sync({})
+                self.assertEqual(self.since[FOLDER_INBOX], stamped)
+                self.assertLess(self.since[FOLDER_SENT], stamped)
+
+    def test_a_quiet_hour_writes_the_cursor_a_handful_of_times(self):
+        with freeze_time('2026-09-08 12:00:00') as clock:
+            self.mailbox._write_sync_state({
+                'last_sync_date': datetime(2026, 9, 8, 11),
+                'last_sent_sync_date': datetime(2026, 9, 8, 11)})
+            seen = set()
+            for _minute in range(60):
+                self._sync({})
+                seen.add(self.mailbox.last_sync_date)
+                clock.tick(timedelta(minutes=1))
+        self.assertLessEqual(len(seen), 60 // IDLE_WRITE_EVERY_MINUTES)
+        self.assertEqual(sorted(seen)[0], datetime(2026, 9, 8, 11, 50))
+
+    def test_an_empty_run_never_moves_the_cursor_back(self):
+        """Skip Missed Mail puts the cursors at now: the mail before it was
+        left out on purpose, and the margin must not bring it in."""
+        with freeze_time('2026-09-08 12:00:00') as clock:
+            self.mailbox._write_sync_state({'last_sync_date': datetime(2026, 9, 8, 12),
+                                            'last_sent_sync_date': False})
+            for _minute in range(20):
+                self._sync({})
+                self.assertGreaterEqual(self.mailbox.last_sync_date, datetime(2026, 9, 8, 12))
+                self.assertGreaterEqual(self.mailbox.last_sent_sync_date, datetime(2026, 9, 8, 12))
+                clock.tick(timedelta(minutes=1))
 
     def test_an_idle_run_inside_the_window_writes_no_mailbox(self):
         """#471: the cron wrote every mailbox every minute, and that write

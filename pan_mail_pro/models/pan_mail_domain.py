@@ -140,12 +140,21 @@ def address_spellings(email: str) -> list:
     return list(dict.fromkeys((email, ascii_form, unicode_form)))
 
 
+def escape_like(value: str) -> str:
+    """`value` as itself inside a `like`: `_` and `%` are wildcards there.
+    Spelled out, because Odoo's own helper is not on every series."""
+    return value.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
 def address_domain(field: str, email: str) -> list:
-    """A search domain matching `field` against every spelling of `email`."""
+    """A search domain matching `field` against every spelling of `email`,
+    whole and whatever its case. Escaped: to `=ilike` an underscore is "any
+    character", and jan_smit@ is not jan.smit@."""
     spellings = address_spellings(email)
     if not spellings:
         return [(field, '=', False)]
-    return ['|'] * (len(spellings) - 1) + [(field, '=ilike', s) for s in spellings]
+    return ['|'] * (len(spellings) - 1) + [
+        (field, '=ilike', escape_like(s)) for s in spellings]
 
 # Domains that belong to a mail provider rather than to a company.
 #

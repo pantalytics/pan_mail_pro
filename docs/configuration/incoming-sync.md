@@ -80,7 +80,9 @@ To exclude specific contacts from sync:
 2. Go to the **Mail Pro** tab
 3. Tick **Block Email Sync**
 
-Emails from blocked contacts are skipped across all mailboxes.
+Emails from blocked contacts are skipped across all mailboxes. The block holds
+for the email address, also when another contact has the same address or the
+blocked contact is archived.
 
 ## Monitoring
 

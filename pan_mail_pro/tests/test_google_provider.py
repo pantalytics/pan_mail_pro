@@ -16,12 +16,14 @@ from odoo import fields
 from unittest.mock import MagicMock, patch
 
 import requests
+import urllib3
 
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.pan_mail_pro.models.mail_mail import RoutingError
 from odoo.addons.pan_mail_pro.models.mail_provider_client import (
+    ERROR_UNAVAILABLE,
     FOLDER_INBOX,
     INTERACTIVE_TIMEOUT_SECONDS,
     ThrottledError,
@@ -365,6 +367,43 @@ class TestGoogleProvider(TransactionCase):
         return self.env['mail.mail'].create(dict({
             'subject': 'Hello', 'body_html': '<p>Hi</p>', 'email_to': 'customer@example.com',
         }, **vals))
+
+    def _no_connection(self):
+        """What `requests` raises when the connection never opened."""
+        reason = urllib3.exceptions.NewConnectionError(None, 'Connection refused')
+        return requests.exceptions.ConnectionError(
+            urllib3.exceptions.MaxRetryError(None, '/send', reason))
+
+    def test_google_away_before_the_send_can_be_tried_again(self):
+        mailbox, account = self._sendable()
+        with patch(GMAIL_POST, side_effect=self._no_connection()):
+            result = self.client.send_message(self._mail(), mailbox, account)
+        self.assertEqual(result['error_code'], ERROR_UNAVAILABLE)
+        self.assertTrue(result['unreachable'])
+
+    def test_a_token_google_cannot_refresh_now_can_be_tried_again(self):
+        mailbox, account = self._sendable()
+        account.sudo().token_expiry = fields.Datetime.now() - timedelta(hours=1)
+        down = self._status(503)
+        down.raise_for_status.side_effect = requests.exceptions.HTTPError('503', response=down)
+        for answer in ({'side_effect': requests.exceptions.ConnectionError('gone')},
+                       {'return_value': down}):
+            with patch(GMAIL_POST, **answer):
+                result = self.client.send_message(self._mail(), mailbox, account)
+            self.assertEqual(result['error_code'], ERROR_UNAVAILABLE)
+
+    def test_a_gmail_send_that_may_have_left_is_not_tried_again(self):
+        """Gmail's send is one call: a lost answer or a 503 may hide a mail."""
+        mailbox, account = self._sendable()
+        down = self._status(503)
+        down.raise_for_status.side_effect = requests.exceptions.HTTPError('503', response=down)
+        for answer in ({'side_effect': requests.exceptions.ReadTimeout('timed out')},
+                       {'side_effect': requests.exceptions.ConnectionError('aborted')},
+                       {'return_value': down}):
+            with patch(GMAIL_POST, **answer):
+                result = self.client.send_message(self._mail(), mailbox, account)
+            self.assertFalse(result['success'])
+            self.assertNotEqual(result['error_code'], ERROR_UNAVAILABLE)
 
     def test_a_sent_mail_whose_id_cannot_be_read_is_still_sent(self):
         """The mail is out: a failed, throttled or empty read answers the id
@@ -785,7 +824,7 @@ class TestGoogleProvider(TransactionCase):
 
     def _http_error(self, payload):
         """A real requests exception carrying a Google error body."""
-        resp = MagicMock()
+        resp = MagicMock(status_code=400)
         resp.json.return_value = payload
         exc = requests.exceptions.RequestException('400 Client Error')
         exc.response = resp

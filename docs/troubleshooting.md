@@ -71,8 +71,14 @@ what to press. Existing accounts can still reconnect meanwhile.
 - Microsoft 365 and Google Workspace: disconnect and reconnect the account
 - IMAP/SMTP: open the account, re-enter the password, press **Test Connection**
 
-If the mail failed rather than waited, it carries its own reason. Open it under
-**Settings > Technical > Email > Emails** and read **Failure Reason**.
+A mail that meets a mail server or provider that is down waits too: it is
+tried again after 5 minutes, then less often, for four hours.
+
+### A mail was not sent
+
+The message has a red envelope; click it for the reason. An administrator
+sends the mail again with **Retry** under **Settings > Technical > Email >
+Emails**. It stays under **Issues** until it is sent or cancelled.
 
 ### Gmail: "Request had insufficient authentication scopes"
 
@@ -89,6 +95,10 @@ flag does not point at.
 
 **Solution:** Set **Sent Folder** on the account. Delivery already succeeded, so
 this only affects the copy in your own mail client.
+
+The same setting fixes **Sent Folder Not Read** on a mailbox's Sync level: new
+mail comes in, and only your own replies from your mail app are missing until
+the folder is found.
 
 ## Sync Issues
 
@@ -111,6 +121,14 @@ shows **Error**, and its owner and the mailbox managers get a message with
 what the provider said. When a run gets through, they hear that too, and the
 mail it missed comes in. **Run Now** on the mailbox's Sync level tries at
 once.
+
+### "Notification Mailbox Signed Out"
+
+**Cause:** The mailbox that sends Odoo's own email lost its sign-in. Nothing
+is synced until that works again, also for mailboxes that are fine.
+
+**Solution:** Sign that mailbox in again, or pick another one under
+**Settings > Mail Pro > Email Provider > Notification Mailbox**.
 
 ### "This mailbox is not being read"
 

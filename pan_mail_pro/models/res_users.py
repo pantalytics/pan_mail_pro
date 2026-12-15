@@ -270,6 +270,56 @@ class ResUsers(models.Model):
             ]).filtered(lambda m: not m.is_notification_mailbox
                         or m._owner_rule_type() == 'personal')[:1]
 
+    def _pan_mail_own_senders(self, archived_ok=False):
+        """This user's own mailboxes that can send, for a mail nobody chose a
+        sender for and an author without a default.
+
+        Own is the owner rule, as in `_compute_pan_mail_personal_mailbox`:
+        never a shared mailbox, a colleague's, or a notifications@ they only
+        own. Can send is the credentials, not the access row: one refusal
+        would otherwise end the sends that could ever clear it. `archived_ok`
+        for a copy, which has the mailboxes and no credentials
+        (`mail.mail._resolve_route`).
+        """
+        self.ensure_one()
+        mailboxes = self.env['pan.mail.mailbox'].sudo().with_context(active_test=False).search([
+            ('owner_user_id', '=', self.id), ('mailbox_type', '=', 'personal'),
+            ('active', 'in', (True, False) if archived_ok else (True,)),
+        ]).filtered(lambda m: not m.is_notification_mailbox
+                    or m._owner_rule_type() == 'personal')
+        if archived_ok:
+            return mailboxes
+        return mailboxes.filtered(lambda m: m._get_client().resolve_sending_account(
+            m, author_user=self).connected)
+
+    def _pan_mail_default_sender(self, archived_ok=False):
+        """The mailbox this user sends from when nobody picked one: the
+        default, or without one the only mailbox of their own that can send.
+        Two of them is a question, so it answers none."""
+        self.ensure_one()
+        if self.x_default_mailbox_id:
+            return self.x_default_mailbox_id
+        own = self._pan_mail_own_senders(archived_ok=archived_ok)
+        return own if len(own) == 1 else own.browse()
+
+    def _pan_mail_no_sender_error(self, archived_ok=False):
+        """Why this user has no mailbox to send from, and the one place that
+        changes it which they, or their administrator, really have."""
+        self.ensure_one()
+        if len(self._pan_mail_own_senders(archived_ok=archived_ok)) > 1:
+            return _(
+                'User "%s" has more than one mailbox and no default mailbox. Pick '
+                'Send From in the full composer, or ask an administrator to set the '
+                'Default Mailbox on the user.', self.name)
+        client = get_provider_client(self.env, self.env['pan.mail.provider'].current_code())
+        if client.uses_oauth and not self.x_pan_mail_connected:
+            return _(
+                'User "%s" has not connected an email account yet. Open My '
+                'Preferences, Mail Pro, and press Connect Mailbox.', self.name)
+        return _(
+            'User "%s" has no mailbox to send from. An administrator adds one under '
+            'Settings → Mail Pro → Mailboxes.', self.name)
+
     @api.depends('x_pan_mail_personal_mailbox_id')
     def _compute_pan_mail_sync_level(self):
         for user in self:

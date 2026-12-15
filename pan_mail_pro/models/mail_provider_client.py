@@ -137,6 +137,9 @@ Normalized access (returned by inspect_mailbox)
         'can_read': 'yes' | 'no' | 'unknown',
         'can_send': 'yes' | 'no' | 'unknown',
         'error':    str or None,            # the provider's own line, when it refused
+        'outage':   bool,                   # the provider was down or did not answer:
+                                            # what is `unknown` was not asked, and
+                                            # what was known about it stands
     }
 
 `access_shape()` builds one. `unknown` is an honest answer and the default:
@@ -276,7 +279,13 @@ ERROR_THROTTLED = 'throttled'
 # the mail, so trying again cannot send it twice. `mail.mail` keeps the mail
 # outgoing and tries again later, up to `OUTAGE_GIVE_UP` after it was created.
 # A failure on the send call itself is never this code: whether that mail left
-# is unknown, and a duplicate to a customer is worse than a Retry click.
+# is unknown, and a duplicate to a customer is worse than a Retry click. Two
+# exceptions, because there it *is* known: a connection that never opened, and
+# an SMTP server that answered 4xx, which says "not taken, try again".
+#
+# A result with this code may carry `unreachable: True`: the server, or the
+# sign-in, could not be reached at all, whatever the mail. `mail.mail` then
+# does not knock again for the other mails of the batch on the same account.
 ERROR_UNAVAILABLE = 'unavailable'
 # The provider refused the send on *rights*: the sign-in may not send as the
 # address. Exchange says ErrorSendAsDenied / ErrorAccessDenied /
@@ -328,7 +337,8 @@ def identity_shape(**values):
     return {key: values.get(key) for key in IDENTITY_KEYS}
 
 
-def access_shape(kind='unknown', can_read='unknown', can_send='unknown', error=None):
+def access_shape(kind='unknown', can_read='unknown', can_send='unknown', error=None,
+                 outage=False):
     """A normalized access answer with every key present (see the module docstring)."""
     kinds = dict(ADDRESS_KINDS)
     answers = dict(ACCESS_ANSWERS)
@@ -337,7 +347,8 @@ def access_shape(kind='unknown', can_read='unknown', can_send='unknown', error=N
     for answer in (can_read, can_send):
         if answer not in answers:
             raise ValueError(f'not an access answer: {answer!r}')
-    return {'kind': kind, 'can_read': can_read, 'can_send': can_send, 'error': error}
+    return {'kind': kind, 'can_read': can_read, 'can_send': can_send, 'error': error,
+            'outage': outage}
 
 
 def decode_jwt_claims(token):
@@ -384,6 +395,14 @@ class ThrottledError(UserError):
         super().__init__(message)
         self.wait = wait
 
+
+class UnavailableError(UserError):
+    """Raised by a client that could not reach its server, or a sign-in that
+    is down, *before* it handed over a mail. A `UserError` for the same reason
+    as `ThrottledError`; the type is what lets a send answer ERROR_UNAVAILABLE.
+    """
+
+
 # -----------------------------------------------------------------------------
 # A person is waiting
 #
@@ -415,6 +434,30 @@ def interactive():
 
 def is_interactive():
     return _interactive.get()
+
+
+# The same person, pressing Send. Only *reaching* the server is short for them:
+# a mail that could not be handed over is kept and the queue tries again with
+# the full timeout, so nothing is lost. The send itself keeps its time, because
+# a send cut short is one nobody knows the outcome of.
+_person_sends = contextvars.ContextVar('pan_mail_person_sends', default=False)
+
+
+@contextlib.contextmanager
+def person_sends(waits=True):
+    """Sends in this block are made while a person waits (when `waits`)."""
+    token = _person_sends.set(bool(waits))
+    try:
+        yield
+    finally:
+        _person_sends.reset(token)
+
+
+def connect_timeout(timeout):
+    """`timeout` for reaching a server: short while a person waits."""
+    if _person_sends.get() or is_interactive():
+        return min(timeout, INTERACTIVE_TIMEOUT_SECONDS)
+    return timeout
 
 
 def call_timeout(timeout):

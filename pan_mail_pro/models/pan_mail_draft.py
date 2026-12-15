@@ -101,7 +101,7 @@ class PanMailDraft(models.Model):
             # have picked anyway. Without the fallback a draft saved with no
             # sender is a draft that is in no folder at all.
             'mailbox_id': (composer.x_send_from_mailbox_id.id
-                           or self.env.user.x_default_mailbox_id.id or False),
+                           or self.env.user._pan_mail_default_sender().id or False),
             'subject': composer.subject or False,
             'body': composer.body or False,
             'partner_ids': [(6, 0, composer.partner_ids.ids)],
