@@ -629,7 +629,21 @@ class PanMailSetup(models.AbstractModel):
 
     @api.model
     def not_ready_error(self):
-        """The message shown to whoever tried to sync too early."""
+        """The message shown to whoever tried to sync too early.
+
+        Setup that was finished and came undone says what came undone: the
+        mailbox that sends the system email lost its sign-in, and a healthy
+        mailbox that reads "still being set up" for it sends its owner
+        looking at their own. `pan_mail_sync_run` reads the kind off these
+        words for the red row."""
+        blocking = self.blocking_step()
+        mailbox = self.env['mail.mail']._notification_mailbox()
+        if blocking and blocking[1] == 'mailboxes' and mailbox:
+            return _(
+                'Nothing is synced while %(address)s, the mailbox that sends the '
+                'system email, is signed out. Sign it in again, or pick another one '
+                'under Settings → Mail Pro → Email Provider → Notification Mailbox.',
+                address=mailbox.email)
         return _(
             'Mail Pro is still being set up (%(step)s). Incoming mail is not '
             'synced until every setup step is done — Settings → Mail Pro.',

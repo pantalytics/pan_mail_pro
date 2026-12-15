@@ -1126,6 +1126,9 @@ phase (#415), so sync starts on the same answers as before. There is no partial 
 the incoming cron returns without fetching, "Try again" refuses with the step
 that is missing, and internal notifications queue with a readable reason instead
 of being cancelled. Nothing here has an opinion once the phase is `syncing`.
+That holds after setup too: while the mailbox that sends the system email is
+signed out, every mailbox stops, and each says which one it waits for
+(`not_ready_error`, the red row "Notification Mailbox Signed Out").
 
 Three properties are worth naming, because each was a bug first:
 
@@ -2028,7 +2031,8 @@ mail.mail._resolve_route()
         recipient partner who is one, or, with no partner, an email_to
         and email_cc that are all theirs, as Odoo's account alerts are)
     3. no author at all → notifications@ (same)
-    4. the author's default mailbox
+    4. the author's default mailbox, or without one the only
+       mailbox of their own that can send (never a shared one)
   Anything unanswerable raises RoutingError and the mail FAILS.
   It is never rerouted to a different sender.
       │
@@ -2055,6 +2059,19 @@ What still raises there is logged and recorded as
 `outgoing.after_send_failed`; it never reaches the mail's state. At Emovr an
 AccessError on the chatter write after the send rolled `sent` back and the
 customer got two copies.
+
+**An outage waits on the queue; a doubt does not.** A client answers
+`ERROR_UNAVAILABLE` only for a mail that cannot have left: Microsoft before
+`/send`, Gmail when the connection never opened (its send is one call), SMTP
+when the server could not be reached or logged in to, or answered 4xx. The
+mail stays `outgoing`, is tried again after 5 minutes, 10, 20, 40 and then
+every hour (`_keep_for_later` triggers Odoo's hourly queue for it), and fails
+after `OUTAGE_GIVE_UP`, four hours. A connection lost once the mail was handed
+over is a failure: the customer reading it twice is worse than a Retry. A
+refused password or a failing certificate fails at once, because waiting does
+not fix it. Where the server could not be reached at all (`unreachable`), the
+other mails of the batch on that account wait without knocking again, and
+while a person waits reaching it takes 10 seconds at most (`person_sends`).
 
 `internetMessageId` prevents the Sent Items sync from re-importing our own mail,
 and `conversationId` is the thread handle. For a reply, step 1 becomes
@@ -2597,9 +2614,18 @@ row the other transaction has not committed would refuse the insert. The
 run is passed in (`run=`) or read off the fetch's context (`RUN_CTX`).
 `state` is `open` until something says otherwise: a run that goes through
 resolves its mailbox's open `incoming`, `access` and `oauth` issues
-(`pan.mail.sync.run._finish`, an access run only `access`), a delivered mail
-its `outgoing` ones (`mail.mail._after_acceptance`), and the autovacuum
-settles whatever is still open after a week (`OPEN_DAYS`).
+(`pan.mail.sync.run._finish`, an access run only `access`), and the
+autovacuum settles whatever is still open after a week (`OPEN_DAYS`).
+
+**An issue about a mail is over when that mail is** (`mail_ref`, an integer
+like `run_ref`). It is resolved when the mail is sent, cancelled or deleted,
+or when its author dismisses the failure in Odoo's bell menu, and not because
+another mail left the same mailbox or a week went by (`_resolve_mails`,
+`_answered`); the thirty days' retention still ends it. What is
+open about sending and names no mail is still resolved by the next delivered
+one. The same mail failing with the same code within a day stays one row with
+the newest reason (`_write_row`), so the heartbeat counts mails that failed,
+not tries; a day later it is a new row, and in that day's count.
 `migrations/19.0.53.0.0` adds the column without touching a row: every old
 row starts resolved and the newest per mailbox and code of the last day
 opens.
@@ -2756,8 +2782,11 @@ in front of a customer. Other mails in the same batch are unaffected.
 
 Corollary, learned the hard way: raising and recording are mutually exclusive in
 one transaction — the raise rolls the write back. `mail.mail.send()` picks which
-one the caller gets, and the cron's `auto_commit` pass a minute later supplies
-the other.
+one the caller gets, and the cron's `auto_commit` pass supplies the other, up to
+an hour later. A chatter post is the exception, because it sends after its own
+commit on a cursor of its own (`AFTER_COMMIT`): there the failure is committed
+first and raised after, so the envelope is there when the dialog is, and the
+queue does not send a mail its author was told did not go.
 
 Second corollary, learned harder: **that rollback is not selective.** It also
 unwinds `state='sent'` on every mail in the batch the provider had already
@@ -2769,9 +2798,14 @@ driving, or nothing in the batch went out — or when the caller passed
 
 That does not make a mixed batch silent. `_fail()` marks the `mail.notification`
 rows through Odoo's own `_postprocess_sent_message`, which is what draws the red
-"message not sent" marker and its retry button in the chatter. The author finds
-out on the record it failed on, which is a better place than a dialog anyway —
-and it is Odoo's mechanism, not a second one of ours. The marker's headline is
+"message not sent" marker in the chatter and counts it in the bell menu. The
+author finds out on the record it failed on, which is a better place than a
+dialog anyway — and it is Odoo's mechanism, not a second one of ours. Sending
+it again is Odoo's too: **Retry** on the mail, under Settings → Technical →
+Email → Emails, which every text names (`retry_hint`). Odoo 18 also has Resend
+behind the red envelope; 19 dropped that wizard and shows the reason only.
+Retry runs the queue at once (`mark_outgoing`), and the envelope clears when
+the mail is sent (`_sync_notifications`). The marker's headline is
 the closest of Odoo's own failure types for the code (`FAILURE_TYPES` in
 `mail_mail.py`, never `unknown`, which Odoo draws as "(Exception)"), and the
 sentence in `failure_reason` follows it in the popover. The Inbox's Mail tab
@@ -4251,7 +4285,7 @@ eight groups:
 | Contracts | `test_provider_contract.py` | Every provider answers the contract identically |
 | Providers | `test_microsoft_provider.py`, `test_google_provider.py`, `test_imap_provider.py`, `test_imap_live.py`, `test_pan_mail_provider.py`, `test_mail_account.py` | Wire-level behaviour per vendor, the application registration, and the credential rows behind them |
 | Pipeline | `test_incoming_sync.py`, `test_incoming_sync_gmail.py`, `test_incoming_mail.py`, `test_incoming_gates.py`, `test_internal_domains.py`, `test_mail_matcher.py`, `test_thread_drift.py`, `test_reply_sync.py`, `test_attachments.py`, `test_routing_log.py`, `test_mail_coverage.py`, `test_sync_sends_nothing.py` | Fetch → filter → match → post, the reply that comes back to its record, and the one invariant of the sync's outbound side |
-| Sending | `test_outgoing_mail.py`, `test_outgoing_threading.py`, `test_recipient_split.py`, `test_recipient_columns.py`, `test_no_mailbox_fallback.py`, `test_system_notifications.py`, `test_admin_notification_mailbox.py`, `test_internal_notes.py` | Routing, threading, one mail for the To line and one send per follower, what leaves when nothing is configured, the admin's own mailbox while no notification mailbox is ticked, and what a note never does |
+| Sending | `test_outgoing_mail.py`, `test_outage.py`, `test_failed_mail.py`, `test_malformed_address.py`, `test_outgoing_threading.py`, `test_recipient_split.py`, `test_recipient_columns.py`, `test_no_mailbox_fallback.py`, `test_system_notifications.py`, `test_admin_notification_mailbox.py`, `test_internal_notes.py` | Routing, threading, one mail for the To line and one send per follower, what leaves when nothing is configured, the admin's own mailbox while no notification mailbox is ticked, and what a note never does |
 | Screens | `test_compose_crm_lead.py`, `test_compose_res_partner.py`, `test_compose_sale_order.py`, `test_compose_signature.py`, `test_mailbox_actions.py`, `test_mailbox_permission.py`, `test_mailbox_routing.py`, `test_mailbox_type.py`, `test_mailbox_heartbeat.py`, `test_setup_flow.py`, `test_onboarding.py`, `test_up_and_running.py`, `test_setup_rows.py`, `test_menus.py`, `test_field_labels.py`, `test_mail_lens.py`, `test_user_sync_level.py`, `test_sync_level_slider.py`, `test_connected_as.py` | The composer, the mailbox form and its rules, onboarding and its end, where the screens live, the one mailbox setting a user owns, and the slider that sets it, held to the gates |
 | The Inbox | `test_conversation_api.py`, `test_rpc_surface.py`, `test_read_state.py`, `test_drafts.py`, `test_linking.py`, `test_failed_reply.py`, `test_live_mailbox.py`, `test_remote_images.py`, `test_inbox_panes.py`, `test_inbox_tour.py`, `test_dark_mode.py` | What the Inbox may show and to whom, every public method over RPC, read state, drafts, correcting a match and who may, a reply that failed and why, the live mailbox, remote images held until asked for, the four pane names, the tour's row and its sentences, and that no colour lacks a dark side |
 | The outside | `test_oauth_routes.py`, `test_pantalytics_app.py`, `test_pantalytics_switch.py`, `test_connect_banner.py`, `test_license.py`, `test_pan_apps_carried.py`, `test_inbox_gate.py`, `test_mail_limit.py`, `test_neutralized.py`, `test_copy.py`, `test_staging.py`, `test_hosting.py`, `test_errors.py`, `test_improve.py` | Every route this module opens and who may call it, signing in with Microsoft through the Pantalytics app and moving an own registration to it, the Pantalytics link, the same link carried by pan_apps, and the Inbox's gate that connects it, the month's mails it counts and what it pauses over them, a copied database that must not talk to a provider and shows its outgoing mail in the host's catcher instead, and connects as staging of its production, where the Odoo runs and that an Odoo.sh staging branch is a copy, the error ledger, and what leaves for PostHog |

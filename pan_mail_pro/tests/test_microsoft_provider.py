@@ -74,7 +74,7 @@ class TestMicrosoftTokenLifecycle(TransactionCase):
 
     def _http_error(self, payload):
         """A real requests exception carrying a Microsoft error body."""
-        resp = MagicMock()
+        resp = MagicMock(status_code=400)
         resp.json.return_value = payload
         exc = requests.exceptions.RequestException('400 Client Error')
         exc.response = resp
@@ -351,7 +351,7 @@ class TestMicrosoftTokenLifecycle(TransactionCase):
     def test_error_body_that_is_not_json_still_raises_cleanly(self):
         """Graph fronted by a proxy can return HTML. Parsing it must not turn a
         refresh failure into an unhandled ValueError."""
-        resp = MagicMock()
+        resp = MagicMock(status_code=502)
         resp.json.side_effect = ValueError('not json')
         exc = requests.exceptions.RequestException('502 Bad Gateway')
         exc.response = resp
@@ -589,6 +589,17 @@ class TestGraphFailedSendLeavesNoDraft(TransactionCase):
                 patch(GRAPH_POST, side_effect=requests.exceptions.ConnectionError('gone')):
             result = self.client.send_email_via_graph(mail, self.mailbox, self.account)
 
+        self.assertEqual(result['error_code'], ERROR_UNAVAILABLE)
+
+    def test_a_token_microsoft_cannot_refresh_now_can_be_tried_again(self):
+        """The sign-in server down is an outage too, not a refused sign-in."""
+        self.account.sudo().token_expiry = '2020-01-01 00:00:00'
+        mail = self.env['mail.mail'].create({
+            'subject': 'Hello', 'body_html': '<p>Hi</p>', 'email_to': 'to@example.com',
+            'author_id': self.user.partner_id.id,
+        })
+        with patch(GRAPH_POST, return_value=self._bad_gateway()):
+            result = self.client.send_email_via_graph(mail, self.mailbox, self.account)
         self.assertEqual(result['error_code'], ERROR_UNAVAILABLE)
 
     def test_an_outage_on_send_itself_is_not_tried_again(self):

@@ -44,8 +44,10 @@ is written in the transaction `_record` steps out of, and a key to a row the
 other cursor cannot see yet would refuse the insert), whether it is still
 `open`, and, computed from the code and the message, the problem in plain
 words and the one row that fixes it (`open_fix`). A run that goes through
-resolves its mailbox's open issues; a delivered mail resolves its mailbox's
-outgoing ones; a week settles the rest.
+resolves its mailbox's open issues; a mail that did not go out resolves its own
+once it is sent or cancelled (`mail_ref`, an integer for the same reason as
+`run_ref`), and what is open about sending without naming a mail is resolved by
+the next delivered one; a week settles the rest.
 
 In the test suite `tests/ledger.py` routes `record()` into the test's own
 transaction (a repeatable-read transaction cannot see a row committed beside
@@ -60,7 +62,7 @@ from odoo import SUPERUSER_ID, _, api, fields, models
 
 from .mail_provider_client import PROVIDER_SELECTION
 from .pan_mail_sync_run import RUN_CTX, failure_kind, short_stamp
-from .ir_http import warn_if_schema_behind
+from .ir_http import missing_columns, warn_if_schema_behind
 
 _logger = logging.getLogger(__name__)
 
@@ -68,9 +70,13 @@ RETENTION_DAYS = 30
 # An issue nothing resolved (no run went through, no mail went out) is
 # settled after this many days: it is history by then, not something to do.
 OPEN_DAYS = 7
-# The flows a delivered mail answers for (`_resolve`); a run's are in
-# pan_mail_sync_run.RUN_FLOWS.
+# The flows a delivered mail answers for, where the issue names no mail
+# (`_resolve_mails`); a run's are in pan_mail_sync_run.RUN_FLOWS.
 SEND_FLOWS = ('outgoing',)
+# The same mail failing the same way within this many hours is the same issue,
+# and its row is updated. Past it a new row is written, so a mail somebody
+# retries days later is in that day's heartbeat count (`codes_since`).
+SAME_ISSUE_HOURS = 24
 
 # The server accepts twenty codes of forty characters; the list below is the
 # whole vocabulary, so the caps only guard against a typo.
@@ -120,6 +126,11 @@ CODES = {
 }
 
 
+# A delivered mail says nothing about its copy in Sent: the next copy that is
+# filed settles that one (`ImapSmtpClient._append_to_sent`).
+SENT_COPY = 'outgoing.sent_copy_failed'
+
+
 class PanMailError(models.Model):
     _name = 'pan.mail.error'
     _description = 'Mail Pro Error'
@@ -146,6 +157,10 @@ class PanMailError(models.Model):
     run_ref = fields.Integer(string='Run Ref', index='btree_not_null', copy=False)
     run_id = fields.Many2one('pan.mail.sync.run', string='Run', compute='_compute_run')
     run_text = fields.Char(string='Run Started', compute='_compute_run')
+    # The mail that did not go out, as an id: the row outlives an `auto_delete`
+    # mail, and it is written before the transaction that made the mail may
+    # have committed.
+    mail_ref = fields.Integer(string='Mail Ref', index='btree_not_null', copy=False)
     state = fields.Selection(
         [('open', 'Open'), ('resolved', 'Resolved')], string='State',
         default='open', required=True, index=True)
@@ -172,7 +187,7 @@ class PanMailError(models.Model):
             row.run_id = run.id if run else False
             row.run_text = short_stamp(run, run.started) if run else ''
 
-    @api.depends('code', 'message', 'mailbox_id', 'create_date')
+    @api.depends('code', 'message', 'mailbox_id', 'account_id', 'create_date')
     def _compute_issue(self):
         for row in self:
             problem, fix = row._problem_and_fix()
@@ -190,6 +205,11 @@ class PanMailError(models.Model):
         if self.code in KIND_CODES:
             kind = KIND_CODES[self.code] or failure_kind(self.message)
             return kind_problem(self.env, kind, address)
+        if self.code == 'access.send_denied' and self.account_id and self.mailbox_id:
+            # Whose sign-in: on Microsoft 365 every sender has their own, and
+            # the administrator grants the right to exactly that one.
+            return (_('%(who)s may not send as %(address)s', who=self.account_id.email,
+                      address=address), 'check_access')
         problem, fix = code_problem(self.env, self.code, address)
         return problem, fix
 
@@ -241,17 +261,52 @@ class PanMailError(models.Model):
     @api.model
     def _resolve(self, mailbox, flows):
         """Mark `mailbox`'s open issues of `flows` resolved: a run went
-        through, or a mail went out. One query while there is nothing to
-        resolve, which is nearly always."""
+        through. Never one about a mail that is still unsent
+        (`_resolve_mails`). One query while there is nothing to resolve,
+        which is nearly always."""
         if not mailbox:
             return
-        rows = self.sudo().search([('mailbox_id', 'in', mailbox.ids), ('state', '=', 'open'),
-                                   ('flow', 'in', list(flows)),
-                                   # A delivered mail says nothing about its copy:
-                                   # the next copy that is filed settles that one.
-                                   ('code', '!=', 'outgoing.sent_copy_failed')])
-        if rows:
-            rows.write({'state': 'resolved'})
+        self.sudo().search([
+            ('mailbox_id', 'in', mailbox.ids), ('state', '=', 'open'),
+            ('flow', 'in', list(flows)),
+            ('code', '!=', SENT_COPY)])._without_unsent_mail()._settle()
+
+    @api.model
+    def _resolve_mails(self, mail_ids, mailbox=None):
+        """These mails were sent or cancelled: what was open about them is
+        resolved. `mailbox` is the one that just delivered, which also
+        answers for what is open about sending from it and names no mail."""
+        domain = [('mail_ref', 'in', list(mail_ids))]
+        if mailbox:
+            domain = ['|'] + domain + ['&', ('mailbox_id', 'in', mailbox.ids),
+                                       ('flow', 'in', list(SEND_FLOWS))]
+        rows = self.sudo().search(
+            [('state', '=', 'open'), ('code', '!=', SENT_COPY)] + domain)
+        own = rows.filtered(lambda row: row.mail_ref in mail_ids)
+        (own | (rows - own)._without_unsent_mail())._settle()
+
+    @api.model
+    def _answered(self, mail_ids):
+        """`_resolve_mails` for somebody cancelling a mail outside a send,
+        where nothing asked yet whether `-u` has run (#247): their cancel
+        must not fail on a column of this table."""
+        if mail_ids and not missing_columns(self.env):
+            self._resolve_mails(mail_ids)
+
+    def _without_unsent_mail(self):
+        """These issues, minus the ones about a mail that can still be sent.
+
+        A mail that is no longer there cannot: its send was rolled back
+        after the issue was written, or somebody deleted it."""
+        about = self.filtered('mail_ref')
+        if not about:
+            return self
+        there = set(self.env['mail.mail'].sudo().browse(about.mapped('mail_ref')).exists().ids)
+        return self.filtered(lambda row: row.mail_ref not in there)
+
+    def _settle(self):
+        if self:
+            self.write({'state': 'resolved'})
 
     # ------------------------------------------------------------------ #
     # Writing
@@ -259,8 +314,11 @@ class PanMailError(models.Model):
 
     @api.model
     def _record(self, code, error=None, *, level='error', mailbox=None, account=None,
-               detail=None, run=None):
+               detail=None, run=None, mail=None):
         """One row for one failure, committed on its own, never raising.
+
+        `mail` is the one that did not go out. Retried and failing the same
+        way, it stays one issue: the open row takes the new reason.
 
         `error` is the exception when there is one; `detail` is the sentence
         when there is not (a provider that answered `success: False` with a
@@ -269,14 +327,28 @@ class PanMailError(models.Model):
         if code not in CODES:
             _logger.error('[Mail Pro] Unknown error code %r; recorded as is', code)
         try:
-            vals = self._values(code, error, level, mailbox, account, detail, run)
+            vals = self._values(code, error, level, mailbox, account, detail, run, mail)
             with self.pool.cursor() as cr:
                 env = api.Environment(cr, SUPERUSER_ID, {})
-                env['pan.mail.error'].create(vals)
+                env['pan.mail.error']._write_row(vals)
         except Exception:  # noqa: BLE001 - a failure to record a failure is a log line
             _logger.exception('[Mail Pro] Could not record error %s', code)
 
-    def _values(self, code, error, level, mailbox, account, detail, run=None):
+    @api.model
+    def _write_row(self, vals):
+        """A new row, or the open one of the same mail failing the same way."""
+        if vals['mail_ref']:
+            same = self.search([('mail_ref', '=', vals['mail_ref']),
+                                ('code', '=', vals['code']), ('state', '=', 'open')])
+            recent = fields.Datetime.subtract(fields.Datetime.now(), hours=SAME_ISSUE_HOURS)
+            fresh = same.filtered(lambda row: row.create_date >= recent)[:1]
+            (same - fresh)._settle()
+            if fresh:
+                fresh.write(vals)
+                return fresh
+        return self.create(vals)
+
+    def _values(self, code, error, level, mailbox, account, detail, run=None, mail=None):
         message = detail or ''
         trace = ''
         if error is not None:
@@ -299,6 +371,7 @@ class PanMailError(models.Model):
             'traceback': trace or False,
             # The run passed in, or the one the fetch carries on its context.
             'run_ref': (run.id if run else self.env.context.get(RUN_CTX)) or False,
+            'mail_ref': mail.id if mail else False,
         }
 
     # ------------------------------------------------------------------ #
@@ -337,13 +410,13 @@ class PanMailError(models.Model):
 
     @api.autovacuum
     def _gc_settle_issues(self):
-        """An issue nothing resolved in a week is history, not a task."""
+        """An issue nothing resolved in a week is history, not a task. A mail
+        that is still unsent is a task until somebody answers it."""
         if warn_if_schema_behind(self.env, _logger, 'Housekeeping'):
             return
         cutoff = fields.Datetime.subtract(fields.Datetime.now(), days=OPEN_DAYS)
-        settled = self.sudo().search([('state', '=', 'open'), ('create_date', '<', cutoff)])
-        if settled:
-            settled.write({'state': 'resolved'})
+        self.sudo().search([('state', '=', 'open'), ('create_date', '<', cutoff)]
+                           )._without_unsent_mail()._settle()
 
 
 # ---------------------------------------------------------------------- #
@@ -367,6 +440,8 @@ def kind_problem(env, kind, address):
     _t = env._
     return {
         'sent_folder': (_t('The Sent folder of %s could not be read', address), 'sent_folder'),
+        'system_signed_out': (_t('The notification mailbox is signed out'), 'provider'),
+        'setup_open': (_t('Setup is not finished'), 'provider'),
         'sign_in_expired': (_t('The sign-in for %s expired', address), 'sign_in'),
         'app_refused': (_t('The provider refused the app Odoo signs in with'), 'provider'),
         'no_sign_in': (_t('Nobody is signed in who can read %s', address), 'sign_in'),

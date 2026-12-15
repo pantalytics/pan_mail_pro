@@ -19,10 +19,13 @@ import logging
 import time
 
 import requests
+import urllib3
 
 from odoo import _
 
-from ..mail_provider_client import ThrottledError, call_timeout, is_interactive
+from ..mail_provider_client import (
+    ThrottledError, call_timeout, connect_timeout, is_interactive,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -32,6 +35,33 @@ MAX_RETRIES = 3
 INITIAL_BACKOFF_SECONDS = 2
 # Longer than this, the cron does not wait: see `request_with_retry`.
 MAX_RETRY_AFTER_SECONDS = 15
+
+
+def provider_down(error):
+    """The provider did not answer, or answered that it is down: a 5xx, a
+    timeout, a connection that never opened. Not a refusal (4xx), which says
+    something about this mail and will say it again."""
+    response = getattr(error, 'response', None)
+    if response is not None:
+        return response.status_code >= 500
+    return isinstance(error, (requests.exceptions.ConnectionError,
+                              requests.exceptions.Timeout))
+
+
+def never_connected(error):
+    """The connection did not open, so the request cannot have been carried
+    out: refused, no route, no such name, no answer to the connect. Narrower
+    than `provider_down`, and the only failure of a send call itself that is
+    safe to repeat."""
+    if isinstance(error, requests.exceptions.ConnectTimeout):
+        return True
+    if not isinstance(error, requests.exceptions.ConnectionError):
+        return False
+    cause = error.args[0] if error.args else None
+    # urllib3 wraps it: MaxRetryError(reason=NewConnectionError(...)).
+    cause = getattr(cause, 'reason', None) or cause
+    return isinstance(cause, (urllib3.exceptions.NewConnectionError,
+                              urllib3.exceptions.ConnectTimeoutError))
 
 
 def request_with_retry(method, url, *, label, log_tag, headers=None, timeout=30,
@@ -77,6 +107,9 @@ def request_with_retry(method, url, *, label, log_tag, headers=None, timeout=30,
     # cron retries; the person does not wait for it (`interactive()`).
     retries = 0 if is_interactive() else MAX_RETRIES
     timeout = call_timeout(timeout)
+    reach = connect_timeout(timeout)
+    if reach != timeout:
+        timeout = (reach, timeout)  # requests: (connect, read)
 
     for attempt in range(retries + 1):
         try:
