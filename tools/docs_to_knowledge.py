@@ -36,6 +36,7 @@ PAGES = {
     "configuration/mailboxes.md": 120,
     "configuration/incoming-sync.md": 121,
     "configuration/where-mail-lands.md": 130,
+    "configuration/marketing-mail.md": 151,
     "troubleshooting.md": 122,
     "security.md": 123,
 }
