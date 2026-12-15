@@ -54,6 +54,39 @@ class TestSetupDefaults(TransactionCase):
         self.Setup.propose_internal_domain(self.plain, 'plain@acme.test')
         self.assertFalse(self.Domain.is_configured())
 
+    # --- a list made for another provider ---------------------------------
+
+    def _on_google(self):
+        self.env['pan.mail.provider'].search([]).unlink()
+        self.env['pan.mail.provider'].create({'provider': 'gmail', 'client_id': 'x'})
+        self.Domain.set_domains(['old-tenant.test'])
+
+    def _google_sign_in(self, user, email):
+        self.env['pan.mail.account'].sudo().create({
+            'email': email, 'provider': 'gmail', 'user_id': user.id,
+            'refresh_token': 'r', 'access_token': 'a'})
+        return self.Setup.add_new_provider_domain(user, email)
+
+    def test_a_new_provider_s_domain_joins_the_old_one_s(self):
+        self._on_google()
+        self._connect(self.admin, 'rutger@old-tenant.test')
+        self.assertEqual(self._google_sign_in(self.admin, 'rutger@Acme.test'), 'acme.test')
+        self.assertEqual(sorted(self.Domain.get_domains()), ['acme.test', 'old-tenant.test'])
+
+    def test_a_list_that_fits_the_provider_is_the_admin_s(self):
+        """A colleague is signed in on a listed domain: an outsider's own
+        address, or a domain the admin left off, adds nothing."""
+        self._on_google()
+        self._google_sign_in(self.plain, 'plain@old-tenant.test')
+        self.assertFalse(self._google_sign_in(self.admin, 'rutger@acme.test'))
+        self.assertEqual(self.Domain.get_domains(), ['old-tenant.test'])
+
+    def test_a_new_provider_adds_no_public_domain_and_not_for_a_plain_user(self):
+        self._on_google()
+        self.assertFalse(self._google_sign_in(self.plain, 'plain@acme.test'))
+        self.assertFalse(self._google_sign_in(self.admin, 'someone@gmail.com'))
+        self.assertEqual(self.Domain.get_domains(), ['old-tenant.test'])
+
     # --- the notification mailbox ----------------------------------------
 
     def _admin_mailbox(self):

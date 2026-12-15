@@ -641,6 +641,13 @@ class PanMailMailbox(models.Model):
     # a database from 19.0.41 to 19.0.57 may still hold, a switch the module
     # itself turned off; the 19.0.58.0.0 migration turns those back on.
     sync_enabled = fields.Boolean(string='Sync', default=True, tracking=True)
+    # Made with its sync off by the first run, and not touched since: the first
+    # mail a person sends from it starts the sync (`_start_sync_after_send`).
+    # Set where the first run makes a mailbox and cleared by any write to
+    # `sync_enabled`, so a sync somebody switched off never reads as one that
+    # was never on. No default: a mailbox from before 19.0.58.2.0 has none,
+    # which is how an upgrade starts nothing.
+    sync_starts_on_send = fields.Boolean(readonly=True, copy=False)
     # The first run's test mail (the Mail Pro canvas, V12 to V17): the outside
     # address it goes to, and the message it is on the contact of that
     # address. The reply is a later message on the same contact
@@ -1861,6 +1868,8 @@ class PanMailMailbox(models.Model):
             or self.env['res.partner'].sudo().create({'name': address, 'email': address})
         message = partner.with_user(self.env.user).with_context(
             send_from_mailbox_id=self.id, mail_post_autofollow=False,
+            # It has its own Start Sync: it does not start one.
+            pan_mail_test_mail=True,
         ).message_post(
             subject=_('Mail Pro Test Mail'),
             body=_('This mail was sent from Odoo through %s. Reply to it: the '
@@ -1882,6 +1891,39 @@ class PanMailMailbox(models.Model):
         self.env['pan.mail.setup'].finish_first_run()
         from .res_users import SETTINGS_URL  # here: res_users loads after this model
         return {'type': 'ir.actions.act_url', 'target': 'self', 'url': SETTINGS_URL}
+
+    def _start_sync_after_send(self):
+        """A person's mail left from this mailbox and its sync was never on:
+        start it, or the answers never come in and nothing says so (15 Dec).
+
+        What Start Sync does, without its manager check: the sender may be
+        anybody who owns the mailbox. Called by `mail.mail` after the mail is
+        out, so it waits for nobody: SKIP LOCKED answers no row while another
+        transaction holds one, and the next mail tries again. Every mailbox
+        that is off is locked with it, because ending the first run starts
+        the ones it held.
+        """
+        self.ensure_one()
+        if not self.sync_starts_on_send or self.sync_enabled or not self.active:
+            return False
+        if database_is_copy(self.env) \
+                or self.env['pan.mail.domain'].configuration_error() \
+                or not self.env['pan.mail.license'].sync_allowed() \
+                or not self._has_working_credentials():
+            return False
+        self.flush_model(['sync_enabled'])
+        self.env.cr.execute("""
+            SELECT id FROM pan_mail_mailbox
+             WHERE sync_enabled IS NOT TRUE
+               FOR NO KEY UPDATE SKIP LOCKED
+        """)
+        if self.id not in [row[0] for row in self.env.cr.fetchall()]:
+            return False
+        self.write({'sync_enabled': True})
+        self.env['pan.mail.setup'].finish_first_run()
+        self._message_log(body=_('Sync started, because a mail was sent from this mailbox.'))
+        _logger.info('[Incoming Mail] Sync started for %s after its first sent mail', self.email)
+        return True
 
     def _check_reply_now(self):
         """Check Now: one run of this mailbox, which reads the reply in."""
@@ -2557,6 +2599,9 @@ class PanMailMailbox(models.Model):
         if vals.get('sync_enabled') and 'sync_failure_count' not in vals:
             # Turning a sync on again starts its count and its wait afresh.
             vals = dict(vals, sync_failure_count=0, sync_retry_at=False)
+        if 'sync_enabled' in vals:
+            # Somebody decided, on or off.
+            vals = dict(vals, sync_starts_on_send=False)
         if 'alias_id' in vals and 'route_to_team' not in vals:
             # Routing is one field on screen: a team, or nothing (the
             # sender's contact). `route_to_team` follows it.

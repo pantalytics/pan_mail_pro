@@ -516,7 +516,7 @@ PROVIDER_CLIENTS = {
 
 PROVIDER_SELECTION = [
     ('outlook', 'Microsoft 365'),
-    ('gmail', 'Gmail'),
+    ('gmail', 'Google Workspace'),
     ('imap', 'IMAP / SMTP'),
 ]
 

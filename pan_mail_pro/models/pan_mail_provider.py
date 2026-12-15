@@ -260,7 +260,7 @@ class PanMailProvider(models.Model):
         help='Accounts still signed in through your own app. They move when they reconnect.')
 
     redirect_uri = fields.Char(
-        string='Callback URL', compute='_compute_redirect_uri', readonly=True,
+        string='Redirect URI', compute='_compute_redirect_uri', readonly=True,
         help='Paste this exactly into the provider\'s redirect URIs.',
     )
     uses_oauth = fields.Boolean(compute='_compute_uses_oauth')
@@ -419,7 +419,10 @@ class PanMailProvider(models.Model):
                   'client_secret': self.sudo().client_secret_encrypted}
         missing = [labels[name] for name in needed if not values[name]]
         if missing:
-            raise UserError(_('%s is missing.') % _(' and ').join(missing))
+            if len(missing) == 1:
+                raise UserError(_('%s is missing.') % missing[0])
+            raise UserError(_('%(first)s and %(last)s are missing.') % {
+                'first': ', '.join(missing[:-1]), 'last': missing[-1]})
         return self.action_connect_myself()
 
     def _sign_in_from_form(self):

@@ -4207,9 +4207,15 @@ class Checks:
             if title != 'Google Workspace':
                 self.fail(f'the Google level is titled "{title}"')
             text = page.inner_text('.o_form_view')
-            for wanted in ('Client ID', 'Client Secret'):
+            for wanted in ('Client ID', 'Client Secret', 'Redirect URI'):
                 if wanted not in text:
                     self.fail(f'the Google level does not show "{wanted}"')
+            for name in ('client_id', 'client_secret'):
+                # Empty inputs have no border here: without an example they
+                # read as empty rows, and nobody typed in them (15 Dec).
+                if not page.get_attribute(
+                        f'.o_form_view .o_field_widget[name={name}] input', 'placeholder'):
+                    self.fail(f'{name} shows no example, so it does not look like a field')
             if 'Create in Google Cloud' in text:
                 self.fail('the Google level still shows "Create in Google Cloud"')
             guide = page.query_selector(
@@ -4348,6 +4354,10 @@ class Checks:
                              context={'active_test': False})
             if left:
                 self.fail(f'after Disconnect {left} Microsoft sign-in(s) are still there')
+            # The screen reloads itself; the old rows must not read a record
+            # of the form that went with it ("Component is destroyed").
+            if page.query_selector('.o_error_dialog, .o_dialog_error'):
+                self.fail('Disconnect ends in an error dialog')
         finally:
             for account in accounts:
                 self.call('pan.mail.account', 'write', [account['id']], {

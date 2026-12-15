@@ -1171,6 +1171,16 @@ Three properties are worth naming, because each was a bug first:
   Yet. On a copy the mail goes to the catcher (§9.9) and the run carries on.
   No model: the address and the message are two columns on the mailbox,
   and the reply is found, not stored.
+  **Writing from the mailbox ends it too** (19.0.58.2.0). Somebody who skips
+  the test mail and mails a customer from the chatter expects the answer, so
+  the first mail a person sends from a mailbox the first run made switches
+  its sync on, at the level it has, as Start Sync does, and leaves one line
+  in the mailbox's chatter (`_start_sync_after_send`). Not for the test mail,
+  Odoo's own mail or a copy. `sync_starts_on_send` marks such a mailbox: set
+  where the first run makes one, cleared by any write to `sync_enabled`. So a
+  sync somebody switched off stays off, and mailboxes from before this
+  version, which have no mark, are left alone. It runs after the mail is out,
+  in its own savepoint, and skips when a row it needs is locked.
 - **Half a provider is no provider.** Choosing one and filling in its
   application registration were two steps; a provider without its registration
   cannot do anything, so they are one answer. Two steps that can never be
@@ -1599,6 +1609,13 @@ and neither the Odoo host (`web.base.url`) nor anything under `odoo.com` is
 ever suggested (`_is_hosting_domain`): Odoo.sh puts the alias domain on
 `<database>.odoo.com`, and a fresh database offered exactly that as the
 company's domain (3 Nov, #382).
+
+**One domain is added without asking.** The list outlives a change of provider,
+so a move from Microsoft to Google left it with the old tenant's domains only.
+A manager's first sign-in adds its own domain when no sign-in on the current
+provider is on a listed one, and the sign-in notice says so
+(`pan.mail.setup.add_new_provider_domain`). It never removes one, and it leaves
+a list that fits the provider alone.
 
 **The filter has no off switch.** Not globally and not per mailbox -- see
 §9.12. The one exception is not a switch: the mailbox owner may add a single
@@ -2201,6 +2218,12 @@ names messages the recipient never saw.
 
 The Message-ID we emit is the one the *recipient saw* — Graph mints its own
 `internetMessageId` on send, so `pan.mail.message.ref` is consulted first.
+Gmail does the same to the id we set on the MIME: the mail leaves as
+`<...@mail.gmail.com>`, so `_sent_message_id()` reads it back after every send
+and that is what gets indexed. Until 19.0.58.2.0 ours was indexed instead.
+Replies still matched, on the thread and on older ancestors, but a second mail
+from Odoo in a row answered an id nobody had received. A failed read falls
+back to our id; the mail is out either way.
 Gmail refuses a `threadId` whose message is not a valid RFC reply, so the handle
 is only claimed when `In-Reply-To` is there to justify it.
 

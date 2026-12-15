@@ -224,7 +224,7 @@ class TestSetupRowsFirstSetUp(TransactionCase):
         self.assertNotIn('<button', arch, 'Sign In is a row, not a button')
         self.assertNotIn('role="listitem" href', arch)
         provider = self.env['pan.mail.provider'].create({'provider': 'gmail'})
-        with self.assertRaisesRegex(UserError, 'Client ID and Client Secret'):
+        with self.assertRaisesRegex(UserError, '^Client ID and Client Secret are missing'):
             provider.action_sign_in()
         provider.client_id = 'id.apps.googleusercontent.com'
         with self.assertRaisesRegex(UserError, '^Client Secret is missing'):

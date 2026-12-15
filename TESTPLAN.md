@@ -163,9 +163,10 @@ dev-instance heeft een publieke https-URL met dezelfde vorm als productie, wat
 - [ ] Mailbox zonder werkende credentials → mail faalt, niet via SMTP gelekt
 
 ### A′2. Google Workspace
-- [ ] OAuth-flow doorlopen (`access_type=offline` + `prompt=consent`; refresh
+- [ ] OAuth-flow doorlopen (Google toont altijd de accountkeuze; refresh
       token daadwerkelijk opgeslagen)
-- [ ] Versturen vanaf Gmail-account (RFC822 MIME, Message-ID door ons gezet)
+- [ ] Versturen vanaf Gmail-account (RFC822 MIME; opgeslagen Message-ID is die van
+      Gmail, `<...@mail.gmail.com>`)
 - [ ] Inkomende mail gesynct (INBOX-label)
 - [ ] Reply landt in dezelfde thread (threadId)
 - [ ] Shared/Workspace-adres zónder owner: credentials-check werkt
