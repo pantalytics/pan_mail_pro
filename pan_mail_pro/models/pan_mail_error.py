@@ -431,6 +431,8 @@ def kind_problem(env, kind, address):
     """(problem, fix) of a failure kind (`pan_mail_sync_run.failure_text`)."""
     _t = env._
     return {
+        'system_signed_out': (_t('The notification mailbox is signed out'), 'provider'),
+        'setup_open': (_t('Setup is not finished'), 'provider'),
         'sign_in_expired': (_t('The sign-in for %s expired', address), 'sign_in'),
         'app_refused': (_t('The provider refused the app Odoo signs in with'), 'provider'),
         'no_sign_in': (_t('Nobody is signed in who can read %s', address), 'sign_in'),

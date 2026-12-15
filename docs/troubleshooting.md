@@ -118,6 +118,14 @@ what the provider said. When a run gets through, they hear that too, and the
 mail it missed comes in. **Run Now** on the mailbox's Sync level tries at
 once.
 
+### "Notification Mailbox Signed Out"
+
+**Cause:** The mailbox that sends Odoo's own email lost its sign-in. Nothing
+is synced until that works again, also for mailboxes that are fine.
+
+**Solution:** Sign that mailbox in again, or pick another one under
+**Settings > Mail Pro > Email Provider > Notification Mailbox**.
+
 ### "This mailbox is not being read"
 
 **Cause:** The mailbox has not completed a sync run in fifteen minutes. Its

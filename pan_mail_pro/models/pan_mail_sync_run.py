@@ -122,6 +122,10 @@ def error_text(error):
 # the red row. Read off the raw text the run and the mailbox keep
 # (`error_text`), never off a translated sentence. First match wins, so the
 # specific kinds come before the broad ones.
+# The gate's own words (`pan.mail.setup.not_ready_error`), never the
+# provider's: the mailbox itself is fine.
+_SYSTEM_SIGNED_OUT = ('sends the system email, is signed out',)
+_SETUP_OPEN = ('mail pro is still being set up',)
 _SIGN_IN_EXPIRED = ('invalid_grant', 'expired or been revoked', 'token_revoked',
                     'reconnect your', 'refresh token')
 _APP_REFUSED = ('invalid_client', 'unauthorized_client', 'application credentials',
@@ -162,6 +166,8 @@ def _pattern(words):
 
 
 _KINDS = tuple((kind, _pattern(words)) for kind, words in (
+    ('system_signed_out', _SYSTEM_SIGNED_OUT),
+    ('setup_open', _SETUP_OPEN),
     ('sign_in_expired', _SIGN_IN_EXPIRED),
     ('app_refused', _APP_REFUSED),
     ('no_sign_in', _NO_SIGN_IN),
@@ -187,6 +193,13 @@ def failure_text(kind):
     `run_now`, `server_login`, `provider`). A function so the words are
     translated in the reader's language, not at import."""
     return {
+        'system_signed_out': (_('Notification Mailbox Signed Out'),
+                              _('Nothing is synced while the mailbox that sends the system '
+                                'email is signed out.'),
+                              'provider'),
+        'setup_open': (_('Setup Not Finished'),
+                       _('Nothing is synced until setup is finished.'),
+                       'provider'),
         'sign_in_expired': (_('Sign-In Expired'),
                             _('The sign-in that reads this mailbox expired. Sign in again.'),
                             'sign_in'),

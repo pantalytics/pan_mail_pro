@@ -1126,6 +1126,9 @@ phase (#415), so sync starts on the same answers as before. There is no partial 
 the incoming cron returns without fetching, "Try again" refuses with the step
 that is missing, and internal notifications queue with a readable reason instead
 of being cancelled. Nothing here has an opinion once the phase is `syncing`.
+That holds after setup too: while the mailbox that sends the system email is
+signed out, every mailbox stops, and each says which one it waits for
+(`not_ready_error`, the red row "Notification Mailbox Signed Out").
 
 Three properties are worth naming, because each was a bug first:
 
