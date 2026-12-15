@@ -2389,7 +2389,8 @@ class Checks:
             page.wait_for_selector('.modal button[name="resend_mail_action"]', timeout=15000)
             self.shot('retry-button.png')
             page.click('.modal button[name="action_open_resend_partner"]')
-            page.wait_for_selector('.modal:has-text("The mailbox is full")', timeout=15000)
+            # A page of its own, not a second dialog.
+            page.wait_for_selector('.o_form_view :text("The mailbox is full")', timeout=15000)
         except Exception as error:
             self.fail('the red envelope does not open Odoo 18\'s Sending Failures with '
                       f'the reason: {str(error).splitlines()[0]}')
@@ -3616,7 +3617,11 @@ class Checks:
         # leaves the list longer every time somebody looks at a thread.
         twist = group.query_selector('.o_mailpro_twist')
         twist.click()
-        page.wait_for_timeout(600)
+        # Up to five seconds: a loaded machine draws it later than 600ms.
+        for _ in range(25):
+            page.wait_for_timeout(200)
+            if not group.query_selector_all('.o_mailpro_child'):
+                break
         if group.query_selector_all('.o_mailpro_child'):
             self.fail('the chevron did not fold the conversation back')
 
