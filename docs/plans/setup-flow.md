@@ -38,6 +38,18 @@ first set-up the next step says "Set Up"; once set up, only what broke is red.
   empty, adds the address's domain to Internal Domains (both already in the
   OAuth callback: `_claim_personal_mailbox`, `propose_internal_domain`).
 
+## The steps of a new mailbox
+
+Added in 19.0.58.2.0 (#527). The page of a mailbox whose sync was never on
+(`sync_starts_on_send`), not only the administrator's first one, is its
+address and sync level and then one card: Send Test Mail, Reply, Start Sync.
+All three show from the start, grey until it is their turn, no reason beside
+them. Check Now, Open Record, Open Gmail, No Reply Yet and Send Again come and
+go as before. Once the sync is on, by Start Sync or by the first mail somebody
+sends from it, the page is the ordinary one. A mailbox without a working
+sign-in, or one only a colleague may send from, has the ordinary page
+throughout; a copy keeps its own rows.
+
 ## Decisions
 
 - One rows widget (`mailpro_rows`, a field widget over a JSON Text compute),

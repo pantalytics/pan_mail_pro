@@ -1564,18 +1564,20 @@ class PanMailMailbox(models.Model):
     rows_sync_level = fields.Text(compute='_compute_rows_sync_level')
 
     @api.depends('owner_user_id', 'is_notification_mailbox', 'alias_id', 'sync_enabled',
-                 'active', 'email', 'sync_level', 'test_mail_message_id')
+                 'active', 'email', 'sync_level', 'test_mail_message_id',
+                 'sync_starts_on_send')
     @api.depends_context('uid')
     def _compute_rows_main(self):
         """The mailbox page: Owner, Sync and Routing; the Mail Log; Advanced
         (Notification Mailbox, Access, Errors); Archive alone at the end. A
         new mailbox picks its owner and nothing else until it is saved.
-        During the first run the admin's own mailbox is the test mail instead
+        The admin's own mailbox during the first run, and any other whose sync
+        was never on, is the steps to a syncing mailbox instead
         (`_first_run_groups`)."""
         logs = self._today_counts('pan.mail.routing.log', 'create_date')
         first = self.env['pan.mail.setup'].first_run_mailbox()
         for record in self:
-            if first and record._origin.id == first.id:
+            if (first and record._origin.id == first.id) or record._shows_first_steps():
                 record.rows_main = json.dumps({'groups': record._first_run_groups()})
                 continue
             owner_select = {
@@ -1738,12 +1740,27 @@ class PanMailMailbox(models.Model):
     # The first run's test mail (the Mail Pro canvas, V12 to V17)
     # -------------------------------------------------------------------------
 
+    def _shows_first_steps(self):
+        """A mailbox whose sync was never on (`sync_starts_on_send`), that
+        this reader can take through the steps. Without a working sign-in, or
+        when only its owner may send from it, every step would be grey: the
+        ordinary page then, which says what is wrong and has the switch."""
+        self.ensure_one()
+        return bool(
+            self._origin.id and self.active and not self.is_copy
+            and self.sync_starts_on_send and not self.sync_enabled
+            and self.env.user.has_group('pan_mail_pro.group_mail_mailbox_manager')
+            and self._is_sendable_by(self.env.user)
+            and self._has_working_credentials())
+
     def _first_run_groups(self):
-        """The admin's own mailbox while the first run proves mail with it:
-        its address and sync level; then Send Test Mail; once sent, the reply
-        waited for (Check Now), found (Open Record), or not come (No Reply
-        Yet, after `REPLY_WAIT`); Start Sync ends the first run. On a copy
-        the mail went to the test inbox, which is where to look."""
+        """The steps from a new mailbox to a syncing one: its address and sync
+        level; then Send Test Mail, Reply and Start Sync, all three from the
+        start, grey while it is not their turn. Once the mail is out its row
+        says where it went, and the reply is waited for (Check Now), found
+        (Open Record), or not come (No Reply Yet, after `REPLY_WAIT`); from
+        there Start Sync. On a copy the mail went to the test inbox, which is
+        where to look, and only what can be done is shown."""
         self.ensure_one()
         levels = dict(self._fields['sync_level']._description_selection(self.env))
         groups = [{'rows': [
@@ -1752,8 +1769,9 @@ class PanMailMailbox(models.Model):
         ]}]
         sent = self.test_mail_message_id
         start = self._action_row('start_sync', _('Start Sync'))
-        if not sent:
-            groups.append({'rows': [self._action_row('send_test', _('Send Test Mail'))]})
+        send = self._action_row('send_test', _('Send Test Mail'))
+        if self.is_copy and not sent:
+            groups.append({'rows': [send]})
             return groups
         if self.is_copy:
             rows = [self._row('test_inbox', _('Test Mail'), _('Test Inbox'), chevron=False)]
@@ -1762,29 +1780,34 @@ class PanMailMailbox(models.Model):
             groups.append({'rows': rows})
             groups.append({'rows': [start]})
             return groups
+        later = self._row('start_sync', start['label'], chevron=False, disabled=True)
+        if not sent:
+            groups.append({'rows': [
+                send, self._row('reply', _('Reply'), chevron=False, disabled=True), later]})
+            return groups
+        rows = [self._row('test_mail', _('Test Mail'), self.test_mail_to, chevron=False)]
+        groups.append({'rows': rows})
         reply = self._test_mail_reply()
         if reply:
-            groups.append({'rows': [self._row(
-                'reply', _('Reply from %s', self.test_mail_to),
-                _('On %s', reply.author_id.name or reply.email_from),
-                chevron=False)]})
-            groups.append({'rows': [self._action_row('open_record', _('Open Record')), start]})
+            rows += [
+                self._row('reply', _('Reply from %s', self.test_mail_to),
+                          _('On %s', reply.author_id.name or reply.email_from),
+                          chevron=False),
+                self._action_row('open_record', _('Open Record')), start]
             return groups
         if fields.Datetime.now() - sent.date < REPLY_WAIT:
-            rows = [self._row('reply_waiting', _('Reply from %s', self.test_mail_to),
-                              _('Waiting'), chevron=False)]
+            rows.append(self._row('reply_waiting', _('Reply from %s', self.test_mail_to),
+                                  _('Waiting'), chevron=False))
             webmail = self._webmail_row()
             if webmail:
                 rows.append(webmail)
-            rows.append(self._action_row('check_now', _('Check Now')))
-            groups.append({'rows': rows})
+            rows += [self._action_row('check_now', _('Check Now')), later]
             return groups
-        groups.append({'rows': [
+        rows += [
             self._row('no_reply', _('No Reply Yet'), count=1, chevron=False),
             self._action_row('send_test', _('Send Again')),
             self._row('mail_log', _('Mail Log'), _('%s sent', self._test_mails_sent())),
-        ]})
-        groups.append({'rows': [start]})
+            start]
         return groups
 
     # Webmail the test address is read in, by its domain: Open Gmail / Open

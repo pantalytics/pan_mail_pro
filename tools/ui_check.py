@@ -6241,8 +6241,14 @@ class FirstRun:
         # V12: the admin's own mailbox.
         c.click_row(c.open_card()[-1])
         mailbox = self.read(self.rows())
-        if list(mailbox) != ['address', 'sync_level', 'send_test']:
+        if list(mailbox) != ['address', 'sync_level', 'send_test', 'reply', 'start_sync']:
             c.fail(f'the first-run mailbox reads {list(mailbox)}')
+        elif [k for k, row in self.rows().items()
+              if row.evaluate("el => el.tagName") == 'DIV'] != ['address', 'reply', 'start_sync']:
+            c.fail('a first-run step that has to wait can be clicked, or one whose turn it is cannot')
+        elif mailbox['reply']['value'] or mailbox['start_sync']['value'] \
+                or any(row['count'] for row in mailbox.values()):
+            c.fail(f'a step that waits says more than its name: {mailbox}')
         elif mailbox['address']['value'] != self.ADDRESS or mailbox['sync_level']['value'] != 'Replies':
             c.fail(f'the first-run mailbox reads {mailbox}')
         url = page.url
@@ -6263,7 +6269,7 @@ class FirstRun:
         page.goto(url, wait_until='domcontentloaded')
         waiting = self.read(self.rows())
         if [k for k in waiting if k not in ('address', 'sync_level')] \
-                != ['reply_waiting', 'open_webmail', 'check_now']:
+                != ['test_mail', 'reply_waiting', 'open_webmail', 'check_now', 'start_sync']:
             c.fail(f'with the test mail sent the mailbox reads {list(waiting)}')
         elif waiting['reply_waiting']['value'] != 'Waiting':
             c.fail(f'the reply row reads {waiting["reply_waiting"]}')
