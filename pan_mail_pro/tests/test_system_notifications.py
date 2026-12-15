@@ -257,8 +257,11 @@ class TestSystemNotifications(MailProTestCase):
             # 19.0 returns the mail, 18.0 returns nothing: look it up instead.
             employee.with_user(employee)._notify_security_setting_update(
                 subject, 'Your login was changed.')
+            # 19.0 sends at once, 18.0 queues it: send what is queued.
+            Mail = self.env['mail.mail'].sudo()
+            Mail.search([('subject', '=', subject), ('state', '=', 'outgoing')]).send()
         # Sent and `auto_delete`: a mail still there is one that failed.
-        left = self.env['mail.mail'].sudo().search([('subject', '=', subject)])
+        left = Mail.search([('subject', '=', subject)])
         self.assertFalse(left, left.mapped('failure_reason'))
         self.assertEqual(calls['draft']['from']['emailAddress']['address'],
                          self.notification_mailbox.email)
