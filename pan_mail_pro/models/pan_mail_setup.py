@@ -55,7 +55,7 @@ from datetime import timedelta
 from odoo import _, api, models
 from odoo.exceptions import AccessError, UserError
 
-from .pan_mail_domain import PUBLIC_MAIL_DOMAINS
+from .pan_mail_domain import PUBLIC_MAIL_DOMAINS, address_domain
 
 _logger = logging.getLogger(__name__)
 
@@ -327,7 +327,7 @@ class PanMailSetup(models.AbstractModel):
         if Mailbox.search_count([('is_notification_mailbox', '=', True)], limit=1):
             return Mailbox.browse()
         mailbox = Mailbox.search(
-            [('email', '=ilike', email), ('owner_user_id', '=', user.id)], limit=1)
+            [('owner_user_id', '=', user.id)] + address_domain('email', email), limit=1)
         if not mailbox:
             return Mailbox.browse()
         mailbox.is_notification_mailbox = True

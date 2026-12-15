@@ -56,7 +56,7 @@ from odoo.tools.translate import LazyTranslate
 
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy, database_is_neutralized
-from .pan_mail_domain import address_key
+from .pan_mail_domain import address_key, escape_like
 from .mail_provider_client import (
     FOLDER_ARCHIVE, FOLDER_INBOX, FOLDER_SENT, FOLDER_TRASH, interactive,
 )
@@ -2381,7 +2381,11 @@ class PanMailConversation(models.AbstractModel):
         if field and field.type == 'many2one' and field.comodel_name == 'res.partner':
             return [('partner_id', 'child_of', family.id)]
         if 'email_from' in Model._fields and partner.email:
-            return [('email_from', 'ilike', partner.email)]
+            # The address bare or in `"Name" <address>`, never a substring:
+            # jan@ is in marjan@, and `_` is a wildcard to `ilike`.
+            address = escape_like(partner.email_normalized or partner.email.strip())
+            return ['|', ('email_from', '=ilike', address),
+                    ('email_from', 'ilike', f'<{address}>')]
         return None
 
     def _activity_rows(self, activities):

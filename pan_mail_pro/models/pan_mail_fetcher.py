@@ -25,6 +25,7 @@ from .mail_provider_client import (
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .ir_http import warn_if_schema_behind
+from .pan_mail_domain import address_domain, address_key
 from .pan_mail_mailbox import idle_write_due
 from .pan_mail_sync_run import CONCURRENCY_ERRORS, RUN_CTX, error_text
 
@@ -1477,14 +1478,14 @@ class PanMailFetcher(models.AbstractModel):
         if not email:
             return False
 
-        Partner = self.env['res.partner']
-        email_normalized = email.lower().strip()
+        return self.env['res.partner'].search(self._partner_domain(email), limit=1)
 
-        return Partner.search([
-            '|',
-            ('email', '=ilike', email_normalized),
-            ('email_normalized', '=', email_normalized),
-        ], limit=1)
+    @api.model
+    def _partner_domain(self, email):
+        """The contacts at exactly this address: the stored value in any
+        spelling, or Odoo's own normalized form of it (`"Jan" <jan@x>`)."""
+        return ['|', ('email_normalized', '=', address_key(email))] \
+            + address_domain('email', email)
 
     def _find_or_create_partner(self, email, name=None):
         """
