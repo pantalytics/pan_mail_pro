@@ -35,6 +35,9 @@ for name in ('example.com', 'example.odoo.com'):
 import datetime
 call('pan.mail.license', 'create', {
     'status': 'active',
+    # A key is what connected means, on the card and on the level alike;
+    # never decrypted here, so any string stands in for it.
+    'key_encrypted': 'ui-check',
     'connected_account': 'seed@pantalytics.test',
     'connected_on': datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%d %H:%M:%S'),
     'valid_until': (datetime.datetime.now(datetime.UTC)

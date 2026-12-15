@@ -99,6 +99,37 @@ number and the installation id, no names), so the funnel shows where people
 drop off. The heartbeat already sends the answers, so this is the panel
 capturing what it receives, not new data leaving the customer's Odoo.
 
+## After setup: a mailbox per team
+
+Decided with Rutger, 08-12-2026; built in 19.0.44.2.0. Goal: an admin connects
+each outward team (invoices, sales, support) to its shared address without
+leaving Odoo to wonder what happened. Done when adding a team mailbox answers
+at Save with a check or the fix, and the Sync page says where the sync stands.
+
+1. **Odoo first.** New mailbox: the address customers write to, its owner,
+   its Routing (the team's alias). Save asks the provider at once.
+2. **Found, and the owner reads it:** a check on the Owner row, nothing else.
+3. **Not there yet:** an alert names it, links to the admin center (Exchange
+   admin center, Google Admin) and offers Check Again. We do not create
+   mailboxes at the provider: Graph cannot make a shared mailbox, and the
+   admin's console is where that right lives. On Google a shared address is a
+   Workspace user of its own, signed in as itself.
+4. **Owner without rights:** the same alert, naming who cannot read it.
+   Microsoft cannot say beforehand whether Send As is granted; the first send
+   says it. Gmail's send-as list answers it at once.
+5. **Levels are one set** for personal and team mailboxes. Only the start
+   differs: a team mailbox at Everyone, a personal one at Replies.
+6. **The sync's life:** Import From is the first sync's start; Catching Up
+   while it works through the backlog; Live, checking every minute (polling,
+   no webhooks: a public endpoint, Graph subscriptions that expire every few
+   days and Google Pub/Sub buy about a minute); Stopped after repeated
+   failures, mailed to the owner and the Mailbox Managers; back with Catch Up
+   or Skip Missed Mail.
+
+Trust comes from the ramp, not a simulation: the alert at Save, the Mail Log
+on the first day, the level raised when it reads right. A dry run was built
+and dropped (#496, #497) as too much module for that question.
+
 ## Order
 
 1. Smart defaults for domains and the notification mailbox (two stations fewer).

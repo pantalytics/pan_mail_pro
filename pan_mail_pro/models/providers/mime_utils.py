@@ -15,6 +15,7 @@ Odoo's rather than the wire's: who the recipients are
 (`odoo_headers`), so the three senders cannot disagree about either.
 """
 import mimetypes
+import re
 from email.message import EmailMessage
 from email.utils import formataddr, getaddresses, make_msgid, parseaddr
 
@@ -40,7 +41,7 @@ def collect_recipient_pairs(raw_list, partners=None):
             seen.add(address)
             result.append((name or '', address))
 
-    for raw in (raw_list or '').split(','):
+    for raw in _split_addresses(raw_list):
         raw = raw.strip()
         if raw:
             name, address = parseaddr(raw)
@@ -49,6 +50,36 @@ def collect_recipient_pairs(raw_list, partners=None):
         if partner.email:
             _add(partner.name, partner.email)
     return result
+
+
+def _split_addresses(raw_list):
+    """On the commas between addresses, not the one in `"Jansen, Jan" <...>`."""
+    return re.split(r',(?=(?:[^"]*"[^"]*")*[^"]*$)', raw_list or '')
+
+
+def dropped_recipients(raw_list):
+    """The addresses in a comma-separated string that `parseaddr` reads as
+    nobody (`klant@@customer.nl`, `a@x.nl; b@x.nl`). `collect_recipient_pairs`
+    leaves them out, so a mail to one of them and to somebody else would go to
+    somebody else alone and read as sent."""
+    return [raw.strip() for raw in _split_addresses(raw_list)
+            if '@' in raw and not parseaddr(raw.strip())[1]]
+
+
+def is_malformed(address):
+    """Can this not be an email address, whoever is asked?
+
+    `email_normalize` finds an address *in* a text, so `klant@@customer` is
+    `@customer` to it. Here the text has to be one: something, one @, a
+    domain without empty parts or spaces. Lenient on everything else; the
+    provider stays the judge.
+    """
+    bracketed = re.search(r'<([^<>]*)>', address or '')
+    local, _at, domain = (bracketed.group(1) if bracketed else address or '').rpartition('@')
+    quoted = len(local) > 1 and local[0] == local[-1] == '"'
+    if not local or (not quoted and re.search(r'[@\s]', local)):
+        return True
+    return bool(re.search(r'\s', domain)) or not all(domain.split('.'))
 
 
 def collect_recipients(raw_list, partners=None):

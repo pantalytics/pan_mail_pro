@@ -75,6 +75,35 @@ class TestMailboxHealth(MailProTestCase):
         self.assertEqual(mailbox.health_status, 'healthy')
         self.assertFalse(mailbox.status_message)
 
+    def test_a_gmail_row_from_a_sign_in_that_no_longer_reads_is_history(self):
+        """Production, Google: info@ was once read by another sign-in, which
+        was refused (no/no) and left its row. Now info@'s own account reads
+        and sends it (yes/yes). On Gmail one sign-in serves a mailbox, so
+        the old row is not a refused sender: it must not turn it amber."""
+        Account = self.env['pan.mail.account']
+        own = Account.create({'email': 'info@workspace.test', 'provider': 'gmail',
+                              'refresh_token': 'r', 'access_token': 'a'})
+        other = Account.create({'email': 'sales@workspace.test', 'provider': 'gmail',
+                                'refresh_token': 'r', 'access_token': 'a'})
+        mailbox = self.env['pan.mail.mailbox'].create(
+            {'email': 'info@workspace.test', 'provider': 'gmail'})
+        mailbox.sudo().write({'address_kind': 'user'})
+        self.assertEqual(mailbox._get_client().resolve_receiving_account(mailbox), own)
+        self.Access.note_check(mailbox, other, {
+            'kind': 'unknown', 'can_read': 'no', 'can_send': 'no',
+            'error': 'signed in as sales@workspace.test'})
+        self.Access.note_check(mailbox, own, {
+            'kind': 'user', 'can_read': 'yes', 'can_send': 'yes', 'error': None})
+        self._refresh(mailbox)
+        mailbox.invalidate_recordset(['access_message_level', 'access_message'])
+        self.assertEqual(mailbox.health_status, 'healthy')
+        self.assertFalse(mailbox.status_message)
+        self.assertFalse(mailbox.access_message_level)
+        self.assertFalse(mailbox._access_words())
+        self.assertTrue(mailbox.access_verified)
+        # The row stays as the record of what was said; it is only not read.
+        self.assertEqual(len(mailbox.access_ids), 2)
+
     # --------------------------------------------------------------- errors
 
     def test_no_mailbox_at_the_address_is_an_error(self):

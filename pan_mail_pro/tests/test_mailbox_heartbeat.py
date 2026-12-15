@@ -66,6 +66,17 @@ class TestMailboxHeartbeat(MailProTestCase):
             self.mailbox.last_sync_date, cursor,
             'the fetch cursor moved on a run that read nothing')
 
+    def test_the_cursor_is_not_labelled_as_a_run(self):
+        """Production read `last_sync_date` days behind on mailboxes whose
+        runs succeeded every minute, because it was labelled "Last synced".
+        It is the fetch cursor; the run is `last_check_date`."""
+        field = self.env['pan.mail.mailbox']._fields['last_sync_date']
+        self.assertEqual(field.string, 'Newest mail read')
+        self.assertNotIn('successful sync', field.help)
+        self.assertEqual(
+            self.env['pan.mail.mailbox']._fields['last_check_date'].string,
+            'Last checked')
+
     def test_heartbeat_moves_even_when_nothing_else_changed(self):
         """The common case: active, no error, no new mail, every minute.
 
@@ -172,10 +183,13 @@ class TestMailboxHeartbeat(MailProTestCase):
     # --------------------------------------------------------------- message
 
     def test_the_error_is_the_sentence(self):
-        """One sentence, written once: the form's alert and the Inbox's mark."""
+        """One sentence, written once: the form's alert and the Inbox's mark.
+        A plain sentence for the reason, never the provider's exception."""
         self.mailbox.write({'state': 'error', 'error_message': 'Graph said 503'})
         self.mailbox.invalidate_recordset()
-        self.assertEqual(self.mailbox.status_message, 'Graph said 503')
+        self.assertEqual(self.mailbox.status_message,
+                         'The provider asked the sync to wait. It tries again every minute.')
+        self.assertNotIn('Graph', self.mailbox.status_message)
 
     # ------------------------------------------------- reported to Pantalytics
 

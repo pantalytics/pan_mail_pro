@@ -16,6 +16,8 @@ here leaves the test process.
 import base64
 import contextlib
 import hashlib
+import json
+import time
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
 
@@ -26,7 +28,7 @@ from odoo.tests import HttpCase, TransactionCase, tagged
 from odoo.addons.pan_mail_pro.models import encryption_utils
 from odoo.addons.pan_mail_pro.models.mail_provider_client import get_provider_client
 from odoo.addons.pan_mail_pro.models.pan_mail_provider import (
-    MS_APP_RETURN_PATH, MS_APP_SESSION_KEY,
+    MS_APP_RETURN_PATH, MS_APP_SESSION_KEY, SIGN_IN_UNANSWERED_AFTER,
 )
 from odoo.addons.pan_mail_pro.models.res_users import (
     INBOX_URL, SETTINGS_URL, SIGN_IN_BACK_KEY,
@@ -132,15 +134,6 @@ class TestPantalyticsAppRow(TransactionCase):
         row = self.Provider.create({'provider': 'outlook', 'pantalytics_client_id': APP_ID})
         self.assertTrue(row._credentials_present())
 
-    def test_the_form_check_points_at_step_1_without_a_connection(self):
-        row = self.Provider.create({'provider': 'outlook'})
-        answer = row.verify_registration()
-        self.assertIs(answer['verified'], False)
-        self.assertIn('step 1', answer['message'])
-        connect_to_pantalytics(self.env)
-        answer = row.verify_registration()
-        self.assertIsNone(answer['verified'], 'signing in is the check')
-
     def test_step_2_s_row_makes_the_provider_and_opens_it_saved(self):
         """No row yet: the step 2 row makes Microsoft 365 through the app,
         saved, and opens its form on it rather than on `/new` (3 Nov, #382)."""
@@ -185,7 +178,7 @@ class TestMicrosoftStart(TransactionCase):
         self.assertEqual(call['json'], {'return_url': base + '/mail_pro/microsoft/return'})
 
     def test_no_key_no_call_and_a_pointer_to_step_1(self):
-        with self.platform(), self.assertRaisesRegex(UserError, 'step 1'):
+        with self.platform(), self.assertRaisesRegex(UserError, 'Pantalytics Account'):
             self.env['pan.mail.license'].microsoft_start('https://odoo.test/x')
         self.assertFalse(self.calls)
 
@@ -422,6 +415,33 @@ class TestMicrosoftReturn(HttpCase):
         self.assertEqual(account.sudo()._get_refresh_token(), 'rt')
         self.assertNotIn(MS_APP_SESSION_KEY, self._stored(), 'the state is spent')
 
+    def _sign_in_state(self, user):
+        with push_request(fake_request(self._stored(), self.env(user=user))):
+            return self.env['pan.mail.provider'].with_user(user)._sign_in_outcome()
+
+    def test_a_sign_in_that_never_came_back_clears_on_the_next_that_does(self):
+        """Closed on Microsoft's "Admin approval required" page: no answer,
+        so after a while the reader's own rows say Approval Needed (#519).
+        The sign-in that does come back spends the round and the state."""
+        self._arm()
+        self.session[MS_APP_SESSION_KEY]['started'] = time.time() - SIGN_IN_UNANSWERED_AFTER - 60
+        session_store().save(self.session)
+        self.assertEqual(self._sign_in_state(self.user), 'approval')
+        with push_request(fake_request(self._stored(), self.env(user=self.user))):
+            user = self.user.with_user(self.user)
+            user.invalidate_recordset()
+            rows = {row['key']: row for group in json.loads(user.x_pan_mail_rows)['groups']
+                    for row in group['rows']}
+            self.assertEqual(rows['approval']['count'], 1)
+            action = user.action_open_row('copy_approval')
+        self.assertTrue(action['params']['text'].endswith('/mail_pro/connect?admin_consent=1'))
+
+        exchange, me = self._grant()
+        with exchange, me:
+            self._return(code='authcode', state='platform-state-1')
+        self.assertTrue(self._accounts())
+        self.assertIsNone(self._sign_in_state(self.user))
+
     def test_a_state_this_session_did_not_start_is_refused(self):
         self._arm()
         exchange, me = self._grant()
@@ -508,7 +528,7 @@ class TestMicrosoftReturn(HttpCase):
             response = self.url_open('/mail_pro/connect', allow_redirects=False)
         post.assert_not_called()
         self.assertEqual(response.status_code, 200)
-        self.assertIn('Settings, Mail Pro, step 1', response.text)
+        self.assertIn('Settings, Mail Pro, Pantalytics Account', response.text)
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
@@ -565,14 +585,14 @@ class TestOneStatus(TransactionCase):
         self.assertEqual(self.step_2(), ('not_connected', 'not_connected'),
                          'Sign in with Microsoft again, and step 2 amber')
 
-    def test_a_colleague_s_sign_in_has_no_button_and_stays_connected(self):
+    def test_a_colleague_s_sign_in_stays_connected(self):
         self.sign_in(self.colleague)
         row = self.row.with_user(self.admin)
         self.assertFalse(row.my_account_connected, 'nothing of theirs to disconnect')
         self.assertEqual(self.step_2(), ('connected', 'connected'))
-        form = self.env['pan.mail.provider'].get_view(
-            self.env.ref('pan_mail_pro.view_pan_mail_provider_form').id, 'form')['arch']
-        self.assertIn("status != 'connected' or not my_account_connected", form)
+        groups = self.row.with_user(self.admin).sudo()._signed_in_groups()
+        self.assertEqual([r['key'] for r in groups[-1]['rows']], ['disconnect'],
+                         'Disconnect on the level is the company\'s, for every sign-in')
 
     def test_there_is_no_new_provider_button(self):
         """One row, made by step 2: New on the form or the list could only

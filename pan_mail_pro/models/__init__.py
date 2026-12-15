@@ -8,11 +8,13 @@ from . import pan_mail_domain
 from . import pan_mail_provider
 from . import pan_mail_setup
 from . import pan_mail_license
+from . import pan_apps
 from . import res_config_settings
 from . import pan_mail_account
 from . import res_users
 from . import ir_http
 from . import pan_mail_mailbox
+from . import pan_mail_mailbox_cursor
 from . import pan_mail_mailbox_access
 from . import pan_mail_thread_index
 from . import pan_mail_matcher

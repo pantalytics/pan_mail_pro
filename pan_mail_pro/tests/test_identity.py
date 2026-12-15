@@ -80,6 +80,37 @@ class TestIdentityShape(TransactionCase):
             email='robert@stalero.test', name='Robert van Laar', provider_user_id='obj-1',
             principal_name='robert_stalero.test#EXT#@emovr.test', tenant_id=TENANT))
 
+    def test_graph_lists_the_sign_ins_own_smtp_addresses(self):
+        """#506: `/me`'s proxyAddresses, SMTP ones only, primary first, lower
+        case. `User.Read` is all it needs (docs/research/provider-probes.md)."""
+        me = MagicMock()
+        me.raise_for_status.return_value = None
+        me.json.return_value = {
+            'id': 'obj-2', 'mail': 'Fabio@Qubic.test', 'userPrincipalName': 'fabio@qubic.test',
+            'displayName': 'Fabio'}
+        proxies = MagicMock()
+        proxies.raise_for_status.return_value = None
+        proxies.json.return_value = {'mail': 'Fabio@Qubic.test', 'proxyAddresses': [
+            'smtp:fabio@qubic.nl', 'SMTP:Fabio@Qubic.test', 'SIP:fabio@qubic.test',
+            'X500:/o=ExchangeLabs/cn=fabio']}
+        with patch(f'{GRAPH}.requests.get', side_effect=[me, proxies]) as get:
+            identity = get_provider_client(self.env, 'outlook').read_user_info('t')
+        self.assertIn('proxyAddresses', get.call_args_list[1].args[0])
+        self.assertEqual(identity['addresses'], ['fabio@qubic.test', 'fabio@qubic.nl'])
+        self.assertEqual(identity['email'], 'Fabio@Qubic.test')
+
+    def test_graph_addresses_that_will_not_come_leave_the_identity_whole(self):
+        """The list is worth less than the connect: its call failing is None,
+        never an identity without an address."""
+        me = MagicMock()
+        me.raise_for_status.return_value = None
+        me.json.return_value = {'id': 'obj-2', 'mail': 'fabio@qubic.test'}
+        with patch(f'{GRAPH}.requests.get',
+                   side_effect=[me, Exception('403 in a test')]):
+            identity = get_provider_client(self.env, 'outlook').read_user_info('t')
+        self.assertEqual(identity['email'], 'fabio@qubic.test')
+        self.assertIsNone(identity['addresses'])
+
     def test_gmail_reads_sub_and_hd_off_the_id_token(self):
         response = MagicMock()
         response.raise_for_status.return_value = None

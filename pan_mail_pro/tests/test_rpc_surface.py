@@ -29,7 +29,9 @@ ALLOWED_PUBLIC = {
     # Codes and counts, nothing that names anyone. `_record()` writes as the
     # superuser on a cursor of its own; public, it let any session fill the
     # ledger and push its own strings into the heartbeat.
-    'pan.mail.error': {'codes_since', 'signature_since'},
+    # The Issues list's fix and rows: an issue the caller may read, opening
+    # the action its fix names, as the caller.
+    'pan.mail.error': {'codes_since', 'signature_since', 'action_open_row', 'action_fix'},
     'pan.mail.message.ref': {'record'},
     'pan.mail.thread.link': {'record', 'record_all'},
     # The whole API the Inbox has. Every one of these starts with
@@ -40,7 +42,7 @@ ALLOWED_PUBLIC = {
         'failure_remedy', 'inbox_search_view_id', 'folder_counts',
         'search_conversations', 'read_conversation', 'conversation_messages',
         'set_read', 'refresh_read_state', 'record_conversations',
-        'customer_timeline', 'inbox_mailboxes', 'inbox_has_mailbox', 'live_mailboxes',
+        'inbox_mailboxes', 'inbox_has_mailbox', 'live_mailboxes',
         'live_messages', 'read_live_message', 'import_live_message', 'live_mark', 'link_targets',
         'link_scope', 'new_mail_recipients', 'verify_mailbox_password',
         'activity_store',
@@ -100,7 +102,6 @@ class TestRpcSurface(TransactionCase):
             'set_read': ('crm.lead', self.lead.id),
             'refresh_read_state': (),
             'record_conversations': ('crm.lead', self.lead.id),
-            'customer_timeline': (self.customer.id,),
             'inbox_mailboxes': (),
             'inbox_has_mailbox': (),
             'live_mailboxes': (),

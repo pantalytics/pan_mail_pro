@@ -56,11 +56,12 @@ from email.utils import (
 from odoo import models, api, _
 from odoo.exceptions import UserError
 from ...mail_provider_client import (
-    ERROR_ACCESS_DENIED, ERROR_NO_RECIPIENTS, FOLDER_DRAFTS, FOLDER_INBOX, FOLDER_ROLES,
-    FOLDER_SENT, FOLDER_TRASH, UNREAD_CAP, ThrottledError, access_shape, call_timeout,
-    identity_shape, no_recipients_result,
+    ERROR_ACCESS_DENIED, ERROR_NO_RECIPIENTS, ERROR_UNAVAILABLE, FOLDER_DRAFTS, FOLDER_INBOX,
+    FOLDER_ROLES, FOLDER_SENT, FOLDER_TRASH, UNREAD_CAP, ThrottledError, UnavailableError,
+    access_shape, call_timeout, connect_timeout, identity_shape, no_recipients_result,
 )
 from .. import mime_utils
+from ...pan_mail_domain import address_domain, address_key
 
 _logger = logging.getLogger(__name__)
 
@@ -150,6 +151,29 @@ class _ImapSession:
         self.drops += 1
 
 
+def _server_down(error):
+    """Did the server not answer, rather than answer no? Read off the chain:
+    the client raises its own UserError from inside the `except`."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        # A dropped connection is imaplib's `abort`; RFC 5530's UNAVAILABLE is
+        # a login that cannot be checked right now, not a wrong one.
+        if isinstance(error, (imaplib.IMAP4.abort, smtplib.SMTPServerDisconnected,
+                              smtplib.SMTPConnectError)) or '[UNAVAILABLE]' in str(error):
+            return True
+        if isinstance(error, smtplib.SMTPResponseException):
+            return 400 <= error.smtp_code < 500
+        # Before OSError: every smtplib error is one. A certificate that does
+        # not verify is an answer about the server, and stays one.
+        if isinstance(error, (smtplib.SMTPException, ssl.SSLCertVerificationError)):
+            return False
+        if isinstance(error, OSError):
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
 class ImapSmtpClient(models.AbstractModel):
     """IMAP/SMTP implementation of the `mail.provider.client` contract."""
 
@@ -205,19 +229,26 @@ class ImapSmtpClient(models.AbstractModel):
 
         An IMAP mailbox has exactly one login, and it is the login *for that
         address*. Whether an Odoo user is attached to it (a personal mailbox) or
-        not (a shared one) changes nothing about which credentials apply, so the
-        address is looked up first and the owner is only a fallback for the case
-        where an admin filed the credentials under the user instead.
+        not (a shared one) changes nothing about which credentials apply.
+
+        The owner's account serves another address only when it logs in *as*
+        that address (an admin filed the login under the user). Any other
+        login opens the owner's own inbox, so the mailbox is not signed in,
+        the rule Gmail has (`GoogleGmailClient.resolve_receiving_account`).
         """
         if mailbox.email:
+            key = address_key(mailbox.email)
             account = self.env['pan.mail.account'].sudo().with_context(
                 active_test=False).search([
                     ('provider', '=', self.provider_code()),
-                    ('email', '=ilike', mailbox.email),
-                ], limit=1)
+                ] + address_domain('email', mailbox.email)).filtered(
+                    lambda a: address_key(a.email) == key)[:1]
             if account:
                 return account
-        return self.account_for_user(mailbox.owner_user_id)
+            own = self.account_for_user(mailbox.owner_user_id)
+            if own and address_key(own._imap_login()) == key:
+                return own
+        return self.env['pan.mail.account'].browse()
 
     # -------------------------------------------------------------------------
     # Authentication
@@ -267,6 +298,9 @@ class ImapSmtpClient(models.AbstractModel):
         the sender and is written as such, with its own line; a 250 proves
         nothing, since most servers accept any MAIL FROM and bounce later,
         and stays `unknown` until a real send says otherwise.
+
+        A server that is down refused nobody: what it did not answer stays
+        `unknown`, marked `outage`.
         """
         answer = access_shape(kind='account')
         try:
@@ -274,7 +308,11 @@ class ImapSmtpClient(models.AbstractModel):
                 conn.select('INBOX', readonly=True)
             answer['can_read'] = 'yes'
         except Exception as e:  # noqa: BLE001 - the server's refusal is the answer
-            answer.update(can_read='no', error=_('IMAP: %s') % self._error_text(e))
+            answer['error'] = _('IMAP: %s') % self._error_text(e)
+            if _server_down(e):
+                answer.update(kind='unknown', outage=True)
+            else:
+                answer['can_read'] = 'no'
         try:
             with self._smtp(account) as conn:
                 code, line = conn.mail(parseaddr(address)[1] or address)
@@ -289,6 +327,7 @@ class ImapSmtpClient(models.AbstractModel):
                     line=self._error_text(smtplib.SMTPResponseException(code, line))))
         except Exception as e:  # noqa: BLE001 - said on the row, not raised at the cron
             answer['error'] = answer['error'] or _('SMTP: %s') % self._error_text(e)
+            answer['outage'] = answer['outage'] or _server_down(e)
         return answer
 
     @api.model
@@ -439,7 +478,9 @@ class ImapSmtpClient(models.AbstractModel):
         """
         self._require_credentials(account)
         host, port = account.smtp_host, account.smtp_port or 465
-        timeout = self._smtp_timeout(payload_size)
+        # Reaching the server and logging in, short while a person waits; the
+        # payload gets its own time below.
+        timeout = connect_timeout(SMTP_TIMEOUT)
         try:
             if account.smtp_security == 'ssl':
                 conn = smtplib.SMTP_SSL(host, port, timeout=timeout,
@@ -450,10 +491,13 @@ class ImapSmtpClient(models.AbstractModel):
                     conn.starttls(context=ssl.create_default_context())
             conn.login(account._imap_login(), account._get_password())
         except (smtplib.SMTPException, OSError) as e:
-            raise UserError(_(
+            refused = UnavailableError if self._smtp_down(e) else UserError
+            raise refused(_(
                 'Could not connect to SMTP server %(host)s: %(error)s',
                 host=host, error=self._error_text(e),
             ))
+        if getattr(conn, 'sock', None):
+            conn.sock.settimeout(self._smtp_timeout(payload_size))
         try:
             yield conn
         finally:
@@ -461,6 +505,40 @@ class ImapSmtpClient(models.AbstractModel):
                 conn.quit()
             except Exception:
                 _logger.debug('[SMTP] Ignoring error while closing connection to %s', host)
+
+    @staticmethod
+    def _smtp_down(error):
+        """Is the server away, rather than saying no? For a failure before the
+        mail was offered. A 4xx is SMTP's own "try again later" (RFC 5321);
+        a 5xx, a wrong password or a certificate that fails is for a person."""
+        if isinstance(error, smtplib.SMTPResponseException):
+            return 400 <= error.smtp_code < 500
+        if isinstance(error, smtplib.SMTPServerDisconnected):
+            return True
+        return not isinstance(error, (smtplib.SMTPException, ssl.SSLError))
+
+    @staticmethod
+    def _smtp_try_later(error):
+        """Did the server *answer* that it did not take this mail for now?
+
+        For a failure once the mail was offered. Only an answer counts: a
+        connection lost here is not one, because the server may have taken the
+        mail before the line went, and a second try would be a second mail.
+        """
+        codes = ImapSmtpClient._smtp_answers(error)
+        return bool(codes) and all(code < 500 for code in codes)
+
+    @staticmethod
+    def _smtp_answers(error):
+        """The codes the server refused with, or none when it did not answer
+        (smtplib says -1 for an answer it cannot read)."""
+        if isinstance(error, smtplib.SMTPRecipientsRefused):
+            codes = [code for code, _line in error.recipients.values()]
+        elif isinstance(error, smtplib.SMTPResponseException):
+            codes = [error.smtp_code]
+        else:
+            return []
+        return codes if all(400 <= code < 600 for code in codes) else []
 
     @api.model
     def _smtp_timeout(self, payload_size):
@@ -660,23 +738,15 @@ class ImapSmtpClient(models.AbstractModel):
                 self._check_size(conn, payload_size)
                 conn.send_message(msg, from_addr=parseaddr(mailbox.email)[1] or mailbox.email,
                                   to_addrs=envelope)
+        except UnavailableError as e:
+            return {'success': False, 'error': str(e), 'error_code': ERROR_UNAVAILABLE,
+                    'unreachable': True}
         except UserError as e:
-            return {'success': False, 'error': str(e), 'error_code': None}
-        except smtplib.SMTPSenderRefused as e:
-            # The server refused MAIL FROM: the login may not send as the
-            # address. A right, not a bounce, so the access row learns it.
-            reason = _(
-                '%(who)s may not send as %(mailbox)s: the server refused the '
-                'sender (%(line)s).', who=account._imap_login(), mailbox=mailbox.email,
-                line=self._error_text(e))
-            _logger.warning('[SMTP] %s', reason)
-            return {'success': False, 'error': reason, 'error_code': ERROR_ACCESS_DENIED}
+            return {'success': False, 'error': str(e), 'error_code': None, 'not_sent': True}
         except (smtplib.SMTPException, OSError) as e:
-            _logger.error('[SMTP] Sending mail %s from %s failed: %s',
-                          mail_record.id, mailbox.email, self._error_text(e))
-            return {'success': False, 'error': self._error_text(e), 'error_code': None}
+            return self._send_failure(e, mail_record, mailbox, account)
 
-        self._append_to_sent(account, msg)
+        self._append_to_sent(account, msg, mailbox)
 
         return {
             'success': True,
@@ -687,7 +757,27 @@ class ImapSmtpClient(models.AbstractModel):
         }
 
     @api.model
-    def _append_to_sent(self, account, msg):
+    def _send_failure(self, e, mail_record, mailbox, account):
+        """The send result for a mail the server was offered and did not take."""
+        error_code = None
+        if self._smtp_try_later(e):
+            error_code = ERROR_UNAVAILABLE
+        elif isinstance(e, smtplib.SMTPSenderRefused):
+            # The server refused MAIL FROM: the login may not send as the
+            # address. A right, not a bounce, so the access row learns it.
+            reason = _(
+                '%(who)s may not send as %(mailbox)s: the server refused the '
+                'sender (%(line)s).', who=account._imap_login(), mailbox=mailbox.email,
+                line=self._error_text(e))
+            _logger.warning('[SMTP] %s', reason)
+            return {'success': False, 'error': reason, 'error_code': ERROR_ACCESS_DENIED}
+        _logger.error('[SMTP] Sending mail %s from %s failed: %s',
+                      mail_record.id, mailbox.email, self._error_text(e))
+        return {'success': False, 'error': self._error_text(e), 'error_code': error_code,
+                'not_sent': bool(self._smtp_answers(e))}
+
+    @api.model
+    def _append_to_sent(self, account, msg, mailbox=None):
         """File a copy of a sent message in the Sent folder.
 
         Graph and Gmail do this themselves; SMTP does not, so a user's own mail
@@ -705,18 +795,30 @@ class ImapSmtpClient(models.AbstractModel):
         than from a user who cannot find what Odoo sent.
         """
         folder = account.imap_sent_folder or FOLDER_ROLES[FOLDER_SENT]
+        Error = self.env['pan.mail.error']
         try:
             with self._imap(account) as conn:
                 if not account.imap_sent_folder:
                     folder = self._detect_sent_folder(conn) or folder
                 if self._sent_copy_exists(conn, folder, msg['Message-ID']):
                     return
-                conn.append(self._quote(folder), '\\Seen', None, msg.as_bytes())
+                # imaplib hands a NO back as a value: no such folder, or a
+                # full mailbox, raises nothing by itself.
+                typ, data = conn.append(self._quote(folder), '\\Seen', None, msg.as_bytes())
+                if typ != 'OK':
+                    raise UserError(_(
+                        'The server did not file the copy in "%(folder)s": %(answer)s',
+                        folder=folder, answer=self._response_text(data)))
+            if mailbox:
+                Error.sudo().search([
+                    ('code', '=', 'outgoing.sent_copy_failed'), ('state', '=', 'open'),
+                    ('mailbox_id', '=', mailbox.id)]).write({'state': 'resolved'})
         except Exception as e:
             _logger.warning('[IMAP] Could not file sent copy for %s in folder %r: %s',
                             account.email, folder, self._error_text(e))
-            self.env['pan.mail.error']._record(
-                'outgoing.sent_copy_failed', e, level='warning', account=account,
+            Error._record(
+                'outgoing.sent_copy_failed', e, level='warning', mailbox=mailbox,
+                account=account,
             )
 
     @api.model

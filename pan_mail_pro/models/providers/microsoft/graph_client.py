@@ -19,7 +19,7 @@ from ...mail_provider_client import (
     FOLDER_ROLES, FOLDER_SENT, FOLDER_TRASH, UNREAD_CAP,
     MAX_INCOMING_ATTACHMENT_BYTES,
     ERROR_ACCESS_DENIED, ERROR_THROTTLED, ERROR_UNAVAILABLE,
-    ThrottledError,
+    ThrottledError, UnavailableError,
     access_shape, decode_jwt_claims, identity_shape, no_recipients_result,
 )
 from .. import mime_utils
@@ -66,7 +66,7 @@ GRAPH_SCOPES = (
 # only when `INSPECT_SCOPES_PARAM` is set, because a scope in the request that
 # the customer's registration does not carry turns every reconnect into a
 # "needs admin approval" screen on a tenant without user consent. Off, the
-# two rungs are skipped in silence and `address_kind` stays `unknown`; rung 2
+# two rungs are skipped in silence and `address_kind` stays `mailbox`; rung 2
 # and the send outcomes need nothing a sending grant lacks. Each is checked
 # against the account's `granted_scopes` before the call is made: a probe
 # that would 403 for want of consent is not a refusal of rights.
@@ -97,7 +97,7 @@ AADSTS_HINTS = {
     'AADSTS900023': 'That is not a Directory (tenant) ID. Copy it from the app '
                     "registration's Overview page -- it is a GUID, not the "
                     'client secret.',
-    'AADSTS50011': 'The Callback URL on this form is not one of the redirect '
+    'AADSTS50011': 'The Redirect URI on this form is not one of the redirect '
                    'URIs of the app registration. Paste it into Azure exactly '
                    'as it is shown here.',
 }
@@ -145,17 +145,6 @@ def _send_result(success, error=None, error_code=None, message_id=None,
     }
 
 
-def _provider_down(error):
-    """Microsoft did not answer, or answered that it is down: a 5xx, a
-    timeout, a connection that never opened. Not a refusal (4xx), which says
-    something about this mail and will say it again."""
-    response = getattr(error, 'response', None)
-    if response is not None:
-        return response.status_code >= 500
-    return isinstance(error, (requests.exceptions.ConnectionError,
-                              requests.exceptions.Timeout))
-
-
 class MicrosoftGraphClient(models.AbstractModel):
     """Microsoft 365 implementation of the `mail.provider.client` contract.
 
@@ -175,6 +164,9 @@ class MicrosoftGraphClient(models.AbstractModel):
     # Azure answers "are these three fields the ones I issued?" on its own
     # token endpoint, with no user and no consent — see `test_credentials`.
     supports_credential_test = True
+    # Exchange admin center, Recipients > Mailboxes: where a shared mailbox is
+    # created and where Full Access and Send As are granted.
+    admin_console_url = 'https://admin.exchange.microsoft.com/#/mailboxes'
 
     # Odoo's folder roles -> Graph's well-known folder names. Graph accepts one
     # of these wherever it accepts a folder id, which is why a role needs no
@@ -552,7 +544,9 @@ class MicrosoftGraphClient(models.AbstractModel):
                     'Please reconnect your Microsoft account.'
                 ))
 
-            raise UserError(_('Failed to refresh Microsoft token: %s') % error_description)
+            # Microsoft down is not a refused sign-in: a send waits for it.
+            refused = UnavailableError if http_utils.provider_down(e) else UserError
+            raise refused(_('Failed to refresh Microsoft token: %s') % error_description)
 
     @api.model
     def get_valid_token(self, account):
@@ -653,7 +647,13 @@ class MicrosoftGraphClient(models.AbstractModel):
         # Rung 2: Full Access, or the sign-in's own mailbox.
         status, code, _payload = self._probe(token, f'/users/{target}/mailFolders/inbox?$select=id')
         if status == 200:
-            answer['can_read'] = 'yes'
+            # An inbox that answers is a mailbox that exists, whatever the
+            # grant: `mailbox` until rung 3 may say user or shared. Exchange
+            # also answers for an alias (a proxy address on some mailbox),
+            # and only rung 4 tells the two apart, so the word claims no more
+            # than this: mail to the address lands in a mailbox this sign-in
+            # reads.
+            answer.update(kind='mailbox', can_read='yes')
         elif code in self._NO_MAILBOX_ERRORS:
             answer.update(kind='none', can_read='no', can_send='no', error=_(
                 'There is no mailbox at %s: the address is a group, a '
@@ -668,20 +668,24 @@ class MicrosoftGraphClient(models.AbstractModel):
             answer['error'] = _('Microsoft 365 answered %(status)s (%(code)s) when asked '
                                 'about %(mailbox)s.', status=status, code=code or '-',
                                 mailbox=address)
+            answer['outage'] = status >= 500 or status == 429
             return answer
 
         # Rung 3: what the mailbox is. Needs a scope the grant carries only
         # once the database opted in (`INSPECT_SCOPES_PARAM`) and the person
         # reconnected; a probe that would 403 for want of consent cannot be
         # told from a refusal of rights, so without it the rung is skipped
-        # and the kind stays `unknown`. Nothing is said about it: a grant
-        # that lacks an optional permission is not a fault of the setup.
+        # and the kind stays `mailbox` from rung 2. Nothing is said about it:
+        # a grant that lacks an optional permission is not a fault of the
+        # setup. Nothing a sending grant holds
+        # answers it either: getMailTips (Mail.Read) reports member counts of
+        # a list, never shared against user (docs/research/provider-probes.md).
         if answer['can_read'] == 'yes' and account.has_scope(SCOPE_MAILBOX_SETTINGS):
             status, code, payload = self._probe(
                 token, f'/users/{target}/mailboxSettings/userPurpose')
             if status == 200:
                 answer['kind'] = self._PURPOSE_KINDS.get(
-                    (payload.get('value') or '').lower(), 'unknown')
+                    (payload.get('value') or '').lower(), 'mailbox')
                 if answer['kind'] == 'resource':
                     answer.update(can_send='no', error=_(
                         '%s is a room or equipment mailbox, not an address mail '
@@ -1247,6 +1251,9 @@ class MicrosoftGraphClient(models.AbstractModel):
             # Not a failure: the mail waits for the pause Microsoft asked for.
             return _send_result(False, error=str(e), error_code=ERROR_THROTTLED,
                                 retry_after=e.wait)
+        except UnavailableError as e:
+            return _send_result(False, error=str(e), error_code=ERROR_UNAVAILABLE,
+                                unreachable=True)
         except requests.exceptions.RequestException as e:
             denied = self._delegation_denied_reason(e, account, mailbox)
             if denied:
@@ -1262,12 +1269,14 @@ class MicrosoftGraphClient(models.AbstractModel):
                     pass
 
             _logger.error(f"Failed to send email via Graph API: {error_detail}")
-            if not sending and _provider_down(e):
-                return _send_result(False, error=error_detail, error_code=ERROR_UNAVAILABLE)
-            return _send_result(False, error=error_detail)
+            if not sending and http_utils.provider_down(e):
+                return _send_result(False, error=error_detail, error_code=ERROR_UNAVAILABLE,
+                                    unreachable=http_utils.never_connected(e))
+            return _send_result(False, error=error_detail,
+                                not_sent=not sending or http_utils.refused(e))
         except Exception as e:
             _logger.exception("Unexpected error sending email via Graph API")
-            return _send_result(False, error=str(e))
+            return _send_result(False, error=str(e), not_sent=not sending)
         finally:
             # One cleanup for every way a send can stop short of `/send`
             # accepting it. A draft that was asked for (`send=False`) is the
@@ -1558,13 +1567,82 @@ class MicrosoftGraphClient(models.AbstractModel):
         except Exception as e:
             _logger.warning(f"[Graph API] Could not read the signed-in user: {e}")
             return identity_shape(tenant_id=claims.get('tid'))
+        email = user_info.get('mail') or user_info.get('userPrincipalName')
         return identity_shape(
-            email=user_info.get('mail') or user_info.get('userPrincipalName'),
+            email=email,
             name=user_info.get('displayName'),
             provider_user_id=user_info.get('id') or claims.get('oid'),
             principal_name=user_info.get('userPrincipalName'),
             tenant_id=claims.get('tid'),
+            addresses=self._proxy_addresses(token, user_info.get('mail')),
         )
+
+    @api.model
+    def tenant_domains(self, token):
+        """The tenant's verified domains (`/organization`, `verifiedDomains`),
+        which `User.Read` reads: every grant carries it. One call, no retry:
+        it runs inside the consent callback, and a missing answer only means
+        the proposal is the signed-in address's domain alone."""
+        try:
+            response = requests.get(
+                'https://graph.microsoft.com/v1.0/organization?$select=verifiedDomains',
+                headers={'Authorization': f'Bearer {token}'}, timeout=10)
+            response.raise_for_status()
+            organizations = response.json().get('value') or []
+        except Exception as e:  # noqa: BLE001 - a proposal, never a failure
+            _logger.info(f"[Graph API] Could not read the tenant's domains: {e}")
+            return []
+        domains = []
+        for organization in organizations:
+            for domain in organization.get('verifiedDomains') or []:
+                name = (domain.get('name') or '').strip().lower()
+                if name and name not in domains:
+                    domains.append(name)
+        return domains
+
+    @api.model
+    def _proxy_addresses(self, token, mail=None):
+        """The SMTP addresses of the signed-in user's own mailbox, lower
+        case, or None when `/me` would not say.
+
+        `proxyAddresses` on `/me` needs only `User.Read`, which every grant
+        carries (docs/research/provider-probes.md, "Is this address the
+        sign-in's own"). `SMTP:` is the primary, `smtp:` an alias or a second
+        domain; `SIP:`, `X500:` and the rest are not mail addresses. A call
+        of its own rather than one more `$select` on the identity read: an
+        identity that came back empty would refuse the whole connect, and
+        this answer is worth less than that. No retry loop, as for a probe.
+        """
+        try:
+            response = requests.get(
+                'https://graph.microsoft.com/v1.0/me?$select=mail,proxyAddresses',
+                headers={'Authorization': f'Bearer {token}'}, timeout=10)
+            response.raise_for_status()
+            payload = response.json()
+        except Exception as e:  # noqa: BLE001 - the string match stands in
+            _logger.info('[Graph API] Could not read the sign-in\'s addresses: %s', e)
+            return None
+        proxies = payload.get('proxyAddresses') if isinstance(payload, dict) else None
+        if not isinstance(proxies, list):
+            return None
+        addresses = []
+        for proxy in [f"smtp:{mail or payload.get('mail') or ''}"] + proxies:
+            kind, _sep, address = str(proxy).partition(':')
+            address = address.strip().lower()
+            if kind.lower() == 'smtp' and '@' in address and address not in addresses:
+                addresses.append(address)
+        return addresses or None
+
+    @api.model
+    def account_addresses(self, account):
+        """`/me`'s proxy addresses with the account's own token (see contract)."""
+        try:
+            token = self.get_valid_token(account)
+        except Exception as e:  # noqa: BLE001 - no token, nothing to ask with
+            _logger.info('[Graph API] No token to read the addresses of %s: %s',
+                         account.email, e)
+            return None
+        return self._proxy_addresses(token, account.email)
 
     # The tenant placeholders a multi-tenant registration may carry instead of
     # a tenant id. A sign-in from any directory is what those ask for.

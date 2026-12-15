@@ -3,6 +3,7 @@ from odoo import fields, models, api, _
 from odoo.exceptions import ValidationError
 
 from .mail_mail import INTERACTIVE_SEND
+from .mail_provider_client import get_provider_client
 from .neutralization import database_is_copy
 
 
@@ -90,15 +91,16 @@ class MailComposeMessage(models.TransientModel):
         about: the warning is for the empty dropdown, not for the preference.
         """
         user = self.env.user
+        # IMAP has no Connect Mailbox to point at: the login is the mailbox's.
+        connects = get_provider_client(
+            self.env, self.env['pan.mail.provider'].current_code()).uses_oauth
         for record in self:
-            if not user.x_pan_mail_account_ids.filtered('connected'):
+            if connects and not user.x_pan_mail_account_ids.filtered('connected'):
                 record.x_setup_warning = _("Connect your email account: My Preferences, Mail Pro, Connect Mailbox.")
-            elif record.x_send_from_mailbox_id:
+            elif record.x_send_from_mailbox_id or user._pan_mail_default_sender():
                 record.x_setup_warning = False
-            elif not user.x_default_mailbox_id:
-                record.x_setup_warning = _("Pick a default mailbox: My Preferences, Mail Pro, Send from.")
             else:
-                record.x_setup_warning = False
+                record.x_setup_warning = _("Pick a mailbox under Send From.")
 
     @api.model
     def default_get(self, fields_list):
@@ -116,10 +118,12 @@ class MailComposeMessage(models.TransientModel):
             # manager may read but not send from.
             asked = result.get('x_send_from_mailbox_id')
             candidates = [self.env['pan.mail.mailbox'].browse(asked)] if asked else []
-            candidates.append(user.x_default_mailbox_id)
+            candidates.append(user._pan_mail_default_sender())
             result.pop('x_send_from_mailbox_id', None)
             for mailbox in candidates:
-                if mailbox and mailbox.exists() and mailbox.active \
+                # As sudo: a team mailbox ticked for the notifications reads as
+                # personal to a plain user, who may still send from it.
+                if mailbox and mailbox.exists() and mailbox.sudo().active \
                         and mailbox.sudo()._is_sendable_by(user):
                     result['x_send_from_mailbox_id'] = mailbox.id
                     break

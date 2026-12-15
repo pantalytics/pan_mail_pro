@@ -108,6 +108,11 @@ if [ "$SERIES" != "$MANIFEST_SERIES" ]; then
     echo "Measuring against Odoo $SERIES on a copy cut for it (tools/cut_series.sh); not a release verdict."
 fi
 
+# pan_apps, which Mail Pro depends on, from its own repository
+# (tools/pan_apps_fetch.sh; PAN_APPS_REF or PAN_APPS_SRC pick which).
+PAN_APPS_DIR="$WORK/pan_apps-$SERIES"
+"$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR" "$SERIES"
+
 DB="pan_local_${SERIES//./_}"
 LOG="$LOG_DIR/odoo-local-$SERIES.log"
 su postgres -c "dropdb --if-exists $DB" >/dev/null
@@ -119,7 +124,7 @@ set +e
 python3 "$ODOO/odoo-bin" -d "$DB" \
     --db_user="$DB_USER" --db_password="$DB_PASS" --db_host=127.0.0.1 \
     --data-dir="$WORK/data-$SERIES" \
-    --addons-path="$ODOO/addons,$TREE" \
+    --addons-path="$ODOO/addons,$TREE,$PAN_APPS_DIR" \
     -i pan_mail_pro,sale,mass_mailing --without-demo=all --test-enable --test-tags=pan_mail_pro \
     --stop-after-init --http-port=$((8000 + ${SERIES%%.*})) \
     --log-level=warn --log-handler=odoo.tests:INFO \

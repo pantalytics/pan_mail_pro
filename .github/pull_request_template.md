@@ -22,5 +22,5 @@ CI enforces the first four automatically; the rest need a human.
 
 ## Migration
 
-- [ ] No schema change, **or** a script exists in `migrations/<version>/`
+- [ ] No schema change, **or** a script exists in `migrations/<x.y.z>/` (without the Odoo series, so it runs on 18, 19 and 20)
 - [ ] Migration is idempotent and rehearsed against a restored backup
