@@ -193,6 +193,7 @@
             'pan_mail_pro/static/src/compat/attachment_list.xml',
             'pan_mail_pro/static/src/js/chatter_door.js',
             'pan_mail_pro/static/src/js/failure_reason.js',
+            'pan_mail_pro/static/src/js/retry_mail.js',
             'pan_mail_pro/static/src/js/improve.js',
             'pan_mail_pro/static/src/js/wallet_noise.js',
             'pan_mail_pro/static/src/js/conversation_view/use_panes.js',
@@ -207,6 +208,7 @@
             'pan_mail_pro/static/src/xml/setup_rows.xml',
             'pan_mail_pro/static/src/xml/connect_banner.xml',
             'pan_mail_pro/static/src/xml/chatter_door.xml',
+            'pan_mail_pro/static/src/xml/retry_mail.xml',
             'pan_mail_pro/static/src/xml/conversation_view.xml',
             'pan_mail_pro/static/src/xml/link_dialog.xml',
             # Last: it inherits templates listed above (docs/plans/multi-version.md).

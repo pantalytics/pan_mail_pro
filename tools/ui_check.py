@@ -2294,6 +2294,81 @@ class Checks:
         page.wait_for_selector('.o_mailpro_inbox', timeout=30000)
         page.wait_for_timeout(2500)
 
+    def retry_button(self):
+        """Retry behind the red envelope (Odoo 19 and 20).
+
+        The button is a patch on Odoo's own popover and an xpath into its
+        template: either one missing leaves a popover that looks right and a
+        mail nobody can send again. So: a failed mail that did not leave has
+        one button, and pressing it queues that mail and takes the button
+        away; one that may have arrived has none.
+        """
+        page = self.page
+        partner = self.call('res.partner', 'create', {
+            'name': 'Retry Klant', 'email': 'retry@customer.test'})
+        me = self.call('res.users', 'search_read', [('login', '=', 'admin')],
+                       fields=['partner_id'])[0]['partner_id'][0]
+
+        def failed(subject, safe):
+            message = self.call('mail.message', 'create', {
+                'model': 'res.partner', 'res_id': partner, 'message_type': 'comment',
+                'subtype_id': self.call('ir.model.data', 'search_read', [
+                    ('module', '=', 'mail'), ('name', '=', 'mt_comment')],
+                    fields=['res_id'])[0]['res_id'],
+                'author_id': me, 'subject': subject, 'body': f'<p>{subject}</p>'})
+            mail = self.call('mail.mail', 'create', {
+                'mail_message_id': message, 'is_notification': True, 'state': 'exception',
+                'body_html': '<p>x</p>', 'recipient_ids': [(6, 0, [partner])],
+                'failure_reason': 'The mailbox is full', 'x_retry_safe': safe})
+            self.call('mail.notification', 'create', {
+                'mail_message_id': message, 'mail_mail_id': mail, 'author_id': me,
+                'res_partner_id': partner, 'notification_type': 'email',
+                'notification_status': 'exception', 'failure_type': 'mail_smtp',
+                'failure_reason': 'The mailbox is full'})
+            return mail
+
+        lost = failed('Misschien aangekomen', False)
+        mail = failed('Niet verstuurd', True)
+        try:
+            page.goto(f'{self.base}/odoo/m-res.partner/{partner}',
+                      wait_until='domcontentloaded')
+
+            def open_envelope(subject):
+                envelope = (f'.o-mail-Message:has-text("{subject}") '
+                            '.o-mail-Message-notification.text-danger')
+                try:
+                    page.wait_for_selector(envelope, timeout=30000)
+                    page.click(envelope)
+                    page.wait_for_selector('.o-mail-MessageNotificationPopover', timeout=10000)
+                except Exception:
+                    self.fail(f'no red envelope with a popover on "{subject}"')
+                    return []
+                page.wait_for_timeout(500)
+                return page.query_selector_all('.o-mail-MessageNotificationPopover button')
+
+            if open_envelope('Misschien aangekomen'):
+                self.fail('a mail that may have arrived offers a button')
+            page.keyboard.press('Escape')
+            page.wait_for_timeout(500)
+            buttons = open_envelope('Niet verstuurd')
+            labels = [button.inner_text().strip() for button in buttons]
+            if labels != ['Retry']:
+                self.fail(f'the failed mail offers {labels}, not one Retry')
+                return
+            self.shot('retry-button.png')
+            buttons[0].click()
+            page.wait_for_timeout(2000)
+            if page.query_selector('.o_mailpro_retry'):
+                self.fail('Retry is still there after the click')
+            states = {row['id']: row['state'] for row in self.call(
+                'mail.mail', 'read', [mail, lost], ['state'])}
+            if states.get(mail) != 'outgoing' or states.get(lost) != 'exception':
+                self.fail(f'Retry left the mails as {states}')
+            self.error_free('the Retry button')
+        finally:
+            # Nothing of this check may leave.
+            self.call('mail.mail', 'write', [mail, lost], {'state': 'cancel'})
+
     # The folder that is the mailbox itself rather than what Odoo imported,
     # and the two questions it exists to answer.
     LIVE_FILTERS = ('Not in Odoo', 'In Odoo')
@@ -6454,6 +6529,7 @@ def main():
         checks.conversation_view()
         checks.inbox_new_email_new_contact()
         checks.slow_network()
+        checks.retry_button()
         checks.chatter_door()
         checks.live_folder()
         checks.linking()

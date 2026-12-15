@@ -404,6 +404,15 @@ class TestGoogleProvider(TransactionCase):
                 result = self.client.send_message(self._mail(), mailbox, account)
             self.assertFalse(result['success'])
             self.assertNotEqual(result['error_code'], ERROR_UNAVAILABLE)
+            self.assertIs(result['not_sent'], False)
+
+    def test_a_gmail_refusal_did_not_leave(self):
+        mailbox, account = self._sendable()
+        refused = self._status(400)
+        refused.raise_for_status.side_effect = requests.exceptions.HTTPError('400', response=refused)
+        with patch(GMAIL_POST, return_value=refused):
+            result = self.client.send_message(self._mail(), mailbox, account)
+        self.assertTrue(result['not_sent'])
 
     def test_a_sent_mail_whose_id_cannot_be_read_is_still_sent(self):
         """The mail is out: a failed, throttled or empty read answers the id

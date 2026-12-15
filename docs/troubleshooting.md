@@ -76,9 +76,12 @@ tried again after 5 minutes, then less often, for four hours.
 
 ### A mail was not sent
 
-The message has a red envelope; click it for the reason. An administrator
-sends the mail again with **Retry** under **Settings > Technical > Email >
-Emails**. It stays under **Issues** until it is sent or cancelled.
+The message has a red envelope; click it for the reason. The person who wrote
+it, or an administrator, presses **Retry** there to send it again (on Odoo 18:
+**Resend**). Without a button the mail may have arrived: look in Sent in your
+mail app first. An administrator can still send it again with **Retry** under
+**Settings > Technical > Email > Emails**. A failed mail stays under **Issues**
+until it is sent or cancelled.
 
 ### Gmail: "Request had insufficient authentication scopes"
 
