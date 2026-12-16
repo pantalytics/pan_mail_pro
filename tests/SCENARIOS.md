@@ -25,7 +25,7 @@ Cross-repository flows (pan_apps, the platform) are also in odoo-mcp-pro-admin
 
 | Flow | Kinds | How proven | Status |
 |---|---|---|---|
-| Install Mail Pro on a fresh Odoo 19, with pan_apps on the path | happy, version | suite (fresh), suite (module-only, as Odoo.sh deploys it) | ✓ (2026-12-16: 1926 tests, 0 failed, against pan_apps main 19.0.1.15.0) |
+| Install Mail Pro on a fresh Odoo 19, with pan_apps on the path | happy, version | suite (fresh), suite (module-only, as Odoo.sh deploys it) | ✓ (2026-12-16: 1926 tests, 0 failed, against pan_apps main 19.0.1.15.0; iteration 1 check: 1946 tests, 0 failed, 2 skipped) |
 | Install on Odoo 18 and 20 | version | suite (`--series`, the checkout cut per series) | ✓ |
 | Install from Apps > Pantalytics Apps, Mail Pro arriving through the store | happy, cross-repo | none in this repository; the store's half is pan_apps' and the platform's | ? |
 | Install without pan_apps available (Apps store, Odoo.sh with one submodule) | error, version | docs/getting-started/installation.md says to add both; nothing checks it | ? |
@@ -33,7 +33,7 @@ Cross-repository flows (pan_apps, the platform) are also in odoo-mcp-pro-admin
 | Connect the Pantalytics account through pan_apps, approve, land back where Connect was pressed | happy, cross-repo | suite (`test_pan_apps_connection`, `test_inbox_gate`), browser with the platform stood in (`pan_apps_status`, `pan_apps_approved`) | ✓ against a stand-in; API ✓ 2026-12-16 against the platform's own route code on a fake database (start, pending poll, approve, key, carried heartbeat signed; bad key refused; 20s timeout says "could not be reached"); ✗ Connect twice loses the first approval (pan_apps); ? approval page and Postgres layer |
 | Closed tab instead of the way back: waiting, then the key is collected | edge | suite (`test_license`, `test_pan_apps_carried` waiting cases) | ✓ |
 | A database that paired through Mail Pro itself keeps its key, pan_apps takes over later | upgrade, cross-repo | suite (`test_pan_apps_carried`), rehearsal (`tools/ci_pan_apps_migration.sh`) | ✓ in the suite, rehearsal not in CI; API ✓ 2026-12-16 (own Connect and own heartbeat through the platform's real routes, then pan_apps Connect: carried) |
-| Mail Pro's section rides pan_apps' heartbeat and the signed answer lands on the license | happy, cross-repo | suite against a mocked platform answer | ✓ module side; API ✓ 2026-12-16 against the platform's real `pan_apps_carried.py` and `heartbeat.answer` (body validated, signed, stored; bad signature, 503 and timeout keep the last answer); ✗ a refused pan_apps heartbeat (wrong database, key refused) leaves Mail Pro entitled until valid_until; ✗ no shared body fixture with the platform |
+| Mail Pro's section rides pan_apps' heartbeat and the signed answer lands on the license | happy, cross-repo | suite against a mocked platform answer | ✓ module side; API ✓ 2026-12-16 against the platform's real `pan_apps_carried.py` and `heartbeat.answer` (body validated, signed, stored; bad signature, 503 and timeout keep the last answer); ✓ (iteration 1) a refused pan_apps heartbeat (wrong database, key refused) now stops Mail Pro at once (suite `test_pan_apps_refused_*`; API: revoked at the platform, Mail Pro revoked, sync off, Connect again through pan_apps restores it); ✗ on a revoke that comes as a signed answer the reason reads "Try again later, or contact support" instead of Connect again; ✗ a store-sync error on pan_apps' row also holds Mail Pro's next heartbeat (Check now, setup push) for RETRY_MINUTES; ✗ no shared body fixture with the platform |
 | pan_apps disconnected: Mail Pro's carried answer dropped, incoming stops, sending goes on | error, cross-repo | suite (`_drop_carried` cases) | ✓; API ✓ 2026-12-16 (revoked: Mail Pro revoked, sync stops); ✗ Disconnect after a revoke keeps "Revoked" and its reason on the account |
 | Sign in with Microsoft 365 through the Pantalytics app | happy | suite (routes, stand-in Graph), manual (TESTPLAN A'0, real consent) | ? real consent not walked this release |
 | Sign in with Microsoft 365 through an own Azure app | happy, edge | suite, browser (`provider_level_own_app`) | ✓ stand-in, ? real consent |
@@ -55,6 +55,8 @@ Cross-repository flows (pan_apps, the platform) are also in odoo-mcp-pro-admin
 | The customer's reply threads under the mail Odoo sent | happy | suite (`test_outgoing_threading`, `test_reply_sync`) | ✓ |
 | Over the month's free mails without a card: sending goes on, incoming waits | edge, cross-repo | suite (`test_mail_limit`), browser (`settings_mail_limit`) | ✓ module side, ? with a real invoice through the platform |
 | Mail reaches an outside recipient through a real host | happy | manual (TESTPLAN, a real mailbox) | ? |
+| Send with nothing written is stopped with "Write a message first." | error, UI | suite (`test_composer_send`, static), browser walk 1440 and 393 | ✓ (2026-12-16, iteration 1 check) |
+| A reply waiting to go out shows in the Mail tab as Sending, not as a note | edge, UI | suite (`test_failed_reply`), browser walk | ✓ (iteration 1); ✗ the toast says "Email sent." next to the Sending badge; reversal of the old answer waits for Rutger |
 
 ## Receiving
 
@@ -77,6 +79,9 @@ Cross-repository flows (pan_apps, the platform) are also in odoo-mcp-pro-admin
 | Link a conversation to another record, or make the record there | happy, UI | suite (`test_linking`), browser (`linking`, `creating`) | ✓ |
 | Read state follows the mailbox | happy | suite (`test_read_state`), browser (`read_state`) | ✓ |
 | Read your own mailbox live, add a mail to Odoo | happy, rights | suite (`test_live_mailbox`), browser (`live_folder`) | ✓ |
+| A user who may read a record but not post on it gets no Reply or Log note | rights, UI | suite (`TestCanPost`), API (`can_post` matches Odoo's own refusal of message_post), browser walk 1440 and 393 | ✓ (iteration 1); ✗ hurried: the buttons are gone with no word why, the user is stuck |
+| A half-written reply asks before a reload or Back | edge, UI | static test, browser walk (beforeunload dialog seen) | ✓ (iteration 1) |
+| New Email: pick where the mail goes | happy, UI | suite (`TestNewEmailWords`), browser walk | ✗ hurried: the box says "Search contact, lead, order..." but a customer's name finds nothing (it searches kinds); a plain user sees only Calendar Event under "New email to" |
 | Somebody else's mailbox is not readable, not even for an admin who logs in as them | rights | suite (`test_conversation_api`, `test_live_verify`) | ✓ |
 | Not connected: the Inbox shows one card with one button | edge, UI | browser (`inbox_not_connected`) | ✓ |
 | Open in mail from a record's chatter | happy | browser (`chatter_door`) | ✓ |
