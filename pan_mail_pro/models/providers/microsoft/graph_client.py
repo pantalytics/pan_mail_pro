@@ -655,9 +655,14 @@ class MicrosoftGraphClient(models.AbstractModel):
             # reads.
             answer.update(kind='mailbox', can_read='yes')
         elif code in self._NO_MAILBOX_ERRORS:
-            answer.update(kind='none', can_read='no', can_send='no', error=_(
-                'There is no mailbox at %s: the address is a group, a '
-                'distribution list, or does not exist.') % address)
+            # Not the same fix: `MailboxNotEnabledForRESTAPI` is a user the
+            # directory knows, with no Exchange Online mailbox behind it.
+            if code == 'MailboxNotEnabledForRESTAPI':
+                error = _('%s is a user in Microsoft 365 without a mailbox.')
+            else:
+                error = _('There is no mailbox at %s: the address is a group, a '
+                          'distribution list, or does not exist.')
+            answer.update(kind='none', can_read='no', can_send='no', error=error % address)
             return answer
         elif code in self._DELEGATION_ERRORS or status in (403, 404):
             answer.update(can_read='no', error=_(

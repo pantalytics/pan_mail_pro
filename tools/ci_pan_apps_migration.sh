@@ -41,7 +41,7 @@ PORT=8999
 WORK=$(mktemp -d)
 cleanup() {
     if [ -z "${KEEP:-}" ]; then
-        docker rm -f "$ODOO" "$DB" >/dev/null 2>&1 || true
+        docker rm -fv "$ODOO" "$DB" >/dev/null 2>&1 || true
         docker network rm "$NET" >/dev/null 2>&1 || true
         rm -rf "$WORK"
     fi
@@ -54,7 +54,7 @@ git -C "$REPO" archive "$FROM_TAG" | tar -x -C "$WORK/old"
 chmod -R a+rX "$WORK"
 chmod 777 "$WORK/out"
 
-docker rm -f "$ODOO" "$DB" >/dev/null 2>&1 || true
+docker rm -fv "$ODOO" "$DB" >/dev/null 2>&1 || true
 docker network create "$NET" >/dev/null 2>&1 || true
 docker run -d --name "$DB" --network "$NET" -e POSTGRES_USER=odoo \
     -e POSTGRES_PASSWORD=odoo -e POSTGRES_DB=postgres postgres:16 >/dev/null
