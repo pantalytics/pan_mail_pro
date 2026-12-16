@@ -3066,12 +3066,14 @@ with live credentials put back, and asserts that none reaches a transport.
 
 **One line says so**, on the settings page above the card
 (`res.config.settings.x_is_copy`), at the top of a mailbox page and of the
-Email Provider level (`is_copy` on each), in place of My Preferences' Connect
-mailbox (`res.users._pan_mail_connect_blocker`), and in the Inbox above
+Email Provider level (`is_copy` on each), and in the Inbox above
 everything, the gate included (`session_info()['pan_mail_copy']`): "This is a
 copy. Mail goes to the test inbox, not to anyone." (`neutralization.copy_line`).
 No switch: the copy is detected the way `neutralization.py` detects it,
 because the person who could flip a switch is the one who restored the dump.
+My Preferences has no Mail Pro tab on a copy for somebody who is not signed in
+(`res.users.x_pan_mail_tab_hidden`): Connect is refused there, so the tab would
+be empty.
 
 **The screens show production, and nothing red the copy caused**
 (docs/plans/staging.md). On a copy no sign-in works and nothing is read or
