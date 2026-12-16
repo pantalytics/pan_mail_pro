@@ -1338,8 +1338,8 @@ $mailpro-band-gutter: 3.5rem;
         // notes, the record's events, the files, the follow-ups -- is the tab
         // strip over pane 3.
         //
-        // `display: none` and not `visibility`: a hidden composer somebody
-        // can still tab into is the same second composer, one keypress away.
+        // The form mounts no chatter here at all (`RecordPaneChatter`, #549);
+        // this is the box it would have stood in, with its margin and border.
         // `!important` because Odoo's own markup wears Bootstrap's display
         // utilities, which carry it (19.0.7.7.1 cost a release to that).
         .o-mail-Form-chatter,
