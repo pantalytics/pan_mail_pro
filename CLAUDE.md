@@ -387,6 +387,8 @@ exists in a workflow file is a check nobody can run before pushing.
 | `tools/ci.sh` | Entry point. `lint`, `test`, `upgrade` or all three |
 | `tools/ci_lint.sh` | Every static check the lint job runs, including that every `tests/test_*.py` is imported by `tests/__init__.py` — a file that is not on that list never runs, and nothing else can see that |
 | `tools/ci_version_bump.sh` | The manifest version bump, against a base ref |
+| `tools/port_series.sh` | Bring 18.0 and 20.0 level with `main`: a merge commit per series with main cut for it as its tree; `--pr` pushes them and opens the PRs |
+| `tools/ci_series_level.sh` | Fails a release PR to 19.0 while 18.0 or 20.0 carries a lower version |
 | `tools/check_owl_seam.py` | Every component and template on the Owl seam (`static propsSchema` + `useProps`, the hooks from `compat/owl`, `this.` on every name a template reads): what Owl 3 refuses and the suite cannot see. Run by `tools/ci_lint.sh` |
 | `tools/ci_odoo.sh` | Postgres + Odoo in Docker; `--mode=fresh`, `--mode=module-only` (only `pan_mail_pro/` on the addons path, the way Odoo.sh and the Apps store deploy it) or `--mode=upgrade`; `--series=18.0` or `20.0` runs fresh or module-only on the checkout cut for that series (`tools/cut_series.sh`) against `odoo:<series>`, the `series` CI job |
 | `tools/ci_assert_tests.sh` | Reads the Odoo summary: no failures, not zero tests, and no `bad query` / `ReadOnlySqlTransaction` line in the log |
@@ -464,9 +466,11 @@ layout bug, and that is the width the complaint arrives from.
 **Branches:** `main` is the source; `19.0` is a release branch. Every PR goes
 to `main`. A release is a PR from `main` into `19.0`, which Cloudpepper and
 Odoo.sh deploy from and `release.yml` tags. Nobody commits to `19.0` directly.
-`18.0` and `20.0` are the same kind of branch for the other series, kept in
-step with `main` by a merge after each release; what may differ between them
-and how they are ported is [docs/plans/multi-version.md](docs/plans/multi-version.md).
+`18.0` and `20.0` are the same kind of branch for the other series.
+**18, 19 and 20 are released together, on the same version:** `tools/port_series.sh --pr`,
+merge both ports with a merge commit, then the PR to `19.0`, whose CI fails while
+one of them is behind. `pan_apps` follows the same rule. What may differ between
+the series and how they are ported is [docs/plans/multi-version.md](docs/plans/multi-version.md).
 The full loop without a desktop:
 
 ```bash

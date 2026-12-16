@@ -77,6 +77,12 @@ jobs:
           git fetch --no-tags --depth=200 origin "$BASE_BRANCH"
           tools/ci_version_bump.sh FETCH_HEAD
 
+      # 18, 19 and 20 are released together: the ports first, then 19.0.
+      # Local equivalent: tools/ci_series_level.sh
+      - name: 18.0 and 20.0 carry this release
+        if: github.event.pull_request.base.ref == '19.0'
+        run: tools/ci_series_level.sh
+
   # ---------------------------------------------------------------------------
   # A series branch (18.0, 20.0) is main with tools/cut_series.sh applied and
   # nothing else; this fails the moment it is not. On main and on branches of
