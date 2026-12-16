@@ -75,6 +75,9 @@ class TestCanPost(TransactionCase):
 
     def test_a_reader_who_may_not_write_may_not_post(self):
         Partner = self.env['res.partner']
+        # Odoo 20 lets a reader post on a contact (`_mail_post_access =
+        # 'read'` in mail); the question here is a record that asks write.
+        self.patch(type(Partner), '_mail_post_access', 'write')
         self.patch(type(Partner), 'has_access',
                    lambda records, operation: operation == 'read')
         self.assertFalse(self.Conversation.with_user(self.plain)._can_post(
