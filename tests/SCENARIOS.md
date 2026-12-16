@@ -25,20 +25,20 @@ Cross-repository flows (pan_apps, the platform) are also in odoo-mcp-pro-admin
 
 | Flow | Kinds | How proven | Status |
 |---|---|---|---|
-| Install Mail Pro on a fresh Odoo 19, with pan_apps on the path | happy, version | suite (fresh), suite (module-only, as Odoo.sh deploys it) | ✓ |
+| Install Mail Pro on a fresh Odoo 19, with pan_apps on the path | happy, version | suite (fresh), suite (module-only, as Odoo.sh deploys it) | ✓ (2026-12-16: 1926 tests, 0 failed, against pan_apps main 19.0.1.15.0) |
 | Install on Odoo 18 and 20 | version | suite (`--series`, the checkout cut per series) | ✓ |
 | Install from Apps > Pantalytics Apps, Mail Pro arriving through the store | happy, cross-repo | none in this repository; the store's half is pan_apps' and the platform's | ? |
 | Install without pan_apps available (Apps store, Odoo.sh with one submodule) | error, version | docs/getting-started/installation.md says to add both; nothing checks it | ? |
 | Settings > Mail Pro shows one card, rows appear one step at a time, next step says Set Up | happy, UI | suite (`test_first_run`, `test_setup_rows`), browser (`settings`, `FirstRun`) | ✓ |
-| Connect the Pantalytics account through pan_apps, approve, land back where Connect was pressed | happy, cross-repo | suite (`test_pan_apps_connection`, `test_inbox_gate`), browser with the platform stood in (`pan_apps_status`, `pan_apps_approved`) | ✓ against a stand-in, ? against a real platform stack |
+| Connect the Pantalytics account through pan_apps, approve, land back where Connect was pressed | happy, cross-repo | suite (`test_pan_apps_connection`, `test_inbox_gate`), browser with the platform stood in (`pan_apps_status`, `pan_apps_approved`) | ✓ against a stand-in; API ✓ 2026-12-16 against the platform's own route code on a fake database (start, pending poll, approve, key, carried heartbeat signed; bad key refused; 20s timeout says "could not be reached"); ✗ Connect twice loses the first approval (pan_apps); ? approval page and Postgres layer |
 | Closed tab instead of the way back: waiting, then the key is collected | edge | suite (`test_license`, `test_pan_apps_carried` waiting cases) | ✓ |
-| A database that paired through Mail Pro itself keeps its key, pan_apps takes over later | upgrade, cross-repo | suite (`test_pan_apps_carried`), rehearsal (`tools/ci_pan_apps_migration.sh`) | ✓ in the suite, rehearsal not in CI |
-| Mail Pro's section rides pan_apps' heartbeat and the signed answer lands on the license | happy, cross-repo | suite against a mocked platform answer | ✓ module side, ? against the platform's real `apps/pan_apps_carried.py` |
-| pan_apps disconnected: Mail Pro's carried answer dropped, incoming stops, sending goes on | error, cross-repo | suite (`_drop_carried` cases) | ✓ |
+| A database that paired through Mail Pro itself keeps its key, pan_apps takes over later | upgrade, cross-repo | suite (`test_pan_apps_carried`), rehearsal (`tools/ci_pan_apps_migration.sh`) | ✓ in the suite, rehearsal not in CI; API ✓ 2026-12-16 (own Connect and own heartbeat through the platform's real routes, then pan_apps Connect: carried) |
+| Mail Pro's section rides pan_apps' heartbeat and the signed answer lands on the license | happy, cross-repo | suite against a mocked platform answer | ✓ module side; API ✓ 2026-12-16 against the platform's real `pan_apps_carried.py` and `heartbeat.answer` (body validated, signed, stored; bad signature, 503 and timeout keep the last answer); ✗ a refused pan_apps heartbeat (wrong database, key refused) leaves Mail Pro entitled until valid_until; ✗ no shared body fixture with the platform |
+| pan_apps disconnected: Mail Pro's carried answer dropped, incoming stops, sending goes on | error, cross-repo | suite (`_drop_carried` cases) | ✓; API ✓ 2026-12-16 (revoked: Mail Pro revoked, sync stops); ✗ Disconnect after a revoke keeps "Revoked" and its reason on the account |
 | Sign in with Microsoft 365 through the Pantalytics app | happy | suite (routes, stand-in Graph), manual (TESTPLAN A'0, real consent) | ? real consent not walked this release |
 | Sign in with Microsoft 365 through an own Azure app | happy, edge | suite, browser (`provider_level_own_app`) | ✓ stand-in, ? real consent |
 | Sign in with Google (own Google Cloud client) | happy | suite (`test_google_provider`, `test_gmail_address_sign_in`), manual | ? real consent; redirect URI on the 20 dev instance not registered |
-| Connect an IMAP/SMTP mailbox | happy | suite (fake imaplib, and GreenMail in `test_imap_live`) | ✓ |
+| Connect an IMAP/SMTP mailbox | happy | suite (fake imaplib, and GreenMail in `test_imap_live`) | ✓ (GreenMail run 2026-12-16) |
 | A sign-in from another tenant, or a consumer Google account | error, rights | suite (`test_identity`) | ✓ |
 | First sign-in claims the person's own mailbox and proposes the company domain | happy | suite, browser (`domain_suggestion`) | ✓ |
 | A new admin from Install to the first incoming mail on the right record in 15 minutes | happy, UI | hurried (timed walk per provider, per host) | ? never measured end to end on a local stack |
