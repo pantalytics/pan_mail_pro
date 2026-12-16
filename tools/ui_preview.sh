@@ -38,7 +38,7 @@ odoo_cli() {
 }
 
 if [ "$MODE" = "--stop" ]; then
-    docker rm -f "$ODOO" "$DB" >/dev/null 2>&1 || true
+    docker rm -fv "$ODOO" "$DB" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$CI_ADDONS" "$PAN_APPS_DIR"
     echo "stopped."
@@ -54,7 +54,7 @@ if [ "$MODE" = "--update" ]; then
     exit 0
 fi
 
-docker rm -f "$ODOO" "$DB" >/dev/null 2>&1 || true
+docker rm -fv "$ODOO" "$DB" >/dev/null 2>&1 || true
 "$REPO/tools/ci_addons_stage.sh" "$CI_ADDONS"
 "$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR" "$SERIES"
 docker network create "$NET" >/dev/null 2>&1 || true
