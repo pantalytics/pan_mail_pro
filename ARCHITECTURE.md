@@ -1318,7 +1318,10 @@ callback claims a mailbox at another of the sign-in's addresses instead of
 creating a second one for the same mail: the person's own row, as sudo, so a
 plain user connecting their own alias meets no manager check (#507). An
 unowned row or somebody else's at an alias is left alone and logged, and the
-mailbox at the signed-in address is created as usual. Addresses match whole,
+mailbox at the signed-in address is created as usual. An unowned row at
+the signed-in address itself becomes the person's when it is the address on
+their user record (`_is_waiting_for`): somebody made the mailbox before its
+person signed in. It then starts at Replies, from that day. Addresses match whole,
 lower case. The hourly check never turns a shared mailbox that a colleague
 has as default personal: the alias is held out of `own_addresses` and the
 mailbox's chatter says so (`_hold_shared_in_use`). `own_addresses` is a
