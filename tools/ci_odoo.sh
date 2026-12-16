@@ -125,7 +125,7 @@ docker exec "$DB" pg_isready -h localhost -U odoo >/dev/null
 # ---------------------------------------------------------------------------
 docker rm -f "$MAIL" >/dev/null 2>&1 || true
 docker run -d --name "$MAIL" --network "$NET" \
-    -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=${MAIL_USERS}" \
+    -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.startup.timeout=60000 -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=${MAIL_USERS}" \
     "$MAIL_IMAGE" >/dev/null
 
 # The JVM needs a few seconds. Waiting on the IMAP greeting rather than on the

@@ -2016,7 +2016,7 @@ class Checks:
                 self.fail('with the record open its divider does not offer the '
                           'conversation back: %r' % toggle.get_attribute('aria-label'))
             toggle.click()
-            page.wait_for_timeout(600)
+            self.settled()
             if not self.visible('.o_mailpro_conversation'):
                 self.fail('tapping the button again did not bring the conversation back')
             if self.visible('.o_mailpro_odoo_record'):
@@ -2295,7 +2295,8 @@ class Checks:
         page.wait_for_timeout(2500)
 
     def retry_button(self):
-        """Retry behind the red envelope (Odoo 19 and 20).
+        """Retry behind the red envelope (Odoo 19 and 20; on 18 the envelope
+        opens Odoo's own Sending Failures, and that is what is checked there).
 
         The button is a patch on Odoo's own popover and an xpath into its
         template: either one missing leaves a popover that looks right and a
@@ -2346,6 +2347,9 @@ class Checks:
                 page.wait_for_timeout(500)
                 return page.query_selector_all('.o-mail-MessageNotificationPopover button')
 
+            if manifest_version().startswith('18.'):
+                self.resend_on_18()
+                return
             if open_envelope('Misschien aangekomen'):
                 self.fail('a mail that may have arrived offers a button')
             page.keyboard.press('Escape')
@@ -2355,6 +2359,11 @@ class Checks:
             if labels != ['Retry']:
                 self.fail(f'the failed mail offers {labels}, not one Retry')
                 return
+            # Odoo's popover says "Connection failed" by itself; ours is the
+            # sentence after it, over the store, whose method 20 renamed (#501).
+            said = page.inner_text('.o-mail-MessageNotificationPopover')
+            if 'The mailbox is full' not in said:
+                self.fail(f'the popover of a failed mail gives no reason: {said!r}')
             self.shot('retry-button.png')
             buttons[0].click()
             page.wait_for_timeout(2000)
@@ -2368,6 +2377,24 @@ class Checks:
         finally:
             # Nothing of this check may leave.
             self.call('mail.mail', 'write', [mail, lost], {'state': 'cancel'})
+
+    def resend_on_18(self):
+        """Odoo 18's answer to a failed mail: its Resend wizard, not a popover.
+        The envelope opens it, it offers Try Again, and the reason Mail Pro
+        wrote is one click away under See Error Details."""
+        page = self.page
+        try:
+            page.click('.o-mail-Message:has-text("Niet verstuurd") '
+                       '.o-mail-Message-notification.text-danger', timeout=30000)
+            page.wait_for_selector('.modal button[name="resend_mail_action"]', timeout=15000)
+            self.shot('retry-button.png')
+            page.click('.modal button[name="action_open_resend_partner"]')
+            # A page of its own, not a second dialog.
+            page.wait_for_selector('.o_form_view :text("The mailbox is full")', timeout=15000)
+        except Exception as error:
+            self.fail('the red envelope does not open Odoo 18\'s Sending Failures with '
+                      f'the reason: {str(error).splitlines()[0]}')
+        self.error_free('the Resend wizard')
 
     # The folder that is the mailbox itself rather than what Odoo imported,
     # and the two questions it exists to answer.
@@ -2934,6 +2961,23 @@ class Checks:
                 return answer
             self.page.wait_for_timeout(100)
 
+    def settled(self, timeout=10):
+        """The panes after a click: a fold is a render and a 0.28s slide, and
+        on a busy machine the render alone took longer than the fixed 400ms
+        these checks gave it. Waits until no pane moved for two looks."""
+        def shape():
+            return self.page.evaluate(
+                """() => [...document.querySelectorAll('.o_mailpro_panes > *')].map(
+                       el => Object.values(el.getBoundingClientRect().toJSON()).join())""")
+        self.page.wait_for_timeout(900)
+        end, last = time.monotonic() + timeout, shape()
+        while time.monotonic() < end:
+            self.page.wait_for_timeout(250)
+            now = shape()
+            if now == last:
+                return
+            last = now
+
     def visible(self, selector):
         el = self.page.query_selector(selector)
         return bool(el and el.is_visible())
@@ -2985,7 +3029,7 @@ class Checks:
         back = page.query_selector('.o_mailpro_back')
         if back:
             back.click()
-            page.wait_for_timeout(400)
+            self.settled()
         if not self.until(lambda: self.visible('.o_mailpro_conversation_list')):
             self.fail('a phone does not open on the conversation list')
             return
@@ -3064,7 +3108,7 @@ class Checks:
             self.fail('a phone has no button for the mailbox list')
             return
         button.click()
-        page.wait_for_timeout(400)
+        self.settled()
         if not self.visible('.o_mailpro_mailbox_list'):
             self.fail('the mailbox list button opened nothing on a phone')
         else:
@@ -3082,7 +3126,7 @@ class Checks:
             # Escape is the way out from the keyboard, and it lands back on
             # the button that opened the drawer.
             page.keyboard.press('Escape')
-            page.wait_for_timeout(400)
+            self.settled()
             if self.visible('.o_mailpro_mailbox_list'):
                 self.fail('Escape did not close the mailbox list drawer')
             if not page.evaluate(
@@ -3091,7 +3135,7 @@ class Checks:
                 self.fail('closing the drawer with Escape did not put the keyboard '
                           'back on its button')
             page.query_selector('.o_mailpro_pane_toggle_mailbox_list').click()
-            page.wait_for_timeout(400)
+            self.settled()
             if not self.visible('.o_mailpro_mailbox_list'):
                 self.fail('the mailbox list button did not open the drawer a second time')
             drawer = page.query_selector('.o_mailpro_mailbox_list').bounding_box()
@@ -3210,7 +3254,7 @@ class Checks:
                 back_to_inbox = page.query_selector(
                     '.o_mailpro_odoo_record_zoom, .o_mailpro_odoo_record .o_mailpro_empty button')
                 back_to_inbox.click()
-                page.wait_for_timeout(500)
+                self.settled()
                 if not self.visible('.o_mailpro_conversation'):
                     self.fail('Back to the Inbox did not bring the conversation back on a phone')
 
@@ -3265,7 +3309,7 @@ class Checks:
                     self.fail('the back arrow offers to drop the draft on a phone')
                 self.shot('inbox-phone-compose.png')
                 page.click('.o_mailpro_conversation_head button:has-text("Discard")')
-                page.wait_for_timeout(500)
+                self.settled()
             except Exception as exc:
                 self.fail(f'Reply on a phone opened no composer: {exc}')
 
@@ -3281,7 +3325,7 @@ class Checks:
             self.fail('the phone way back does not point at the list')
 
         back.click()
-        page.wait_for_timeout(400)
+        self.settled()
         if not self.visible('.o_mailpro_conversation_list'):
             self.fail('Back did not bring the list back on a phone')
             return
@@ -3573,7 +3617,11 @@ class Checks:
         # leaves the list longer every time somebody looks at a thread.
         twist = group.query_selector('.o_mailpro_twist')
         twist.click()
-        page.wait_for_timeout(600)
+        # Up to five seconds: a loaded machine draws it later than 600ms.
+        for _ in range(25):
+            page.wait_for_timeout(200)
+            if not group.query_selector_all('.o_mailpro_child'):
+                break
         if group.query_selector_all('.o_mailpro_child'):
             self.fail('the chevron did not fold the conversation back')
 
@@ -3667,7 +3715,7 @@ class Checks:
         page.mouse.down()
         page.mouse.move(grab[0] + 90, grab[1], steps=8)
         page.mouse.up()
-        page.wait_for_timeout(400)
+        self.settled()
 
         widened = page.query_selector('.o_mailpro_conversation_list').bounding_box()['width']
         if widened - before < 40:
@@ -3715,7 +3763,7 @@ class Checks:
             self.fail('the record pane cannot be folded away')
             return
         fold.click()
-        page.wait_for_timeout(400)
+        self.settled()
         record = page.query_selector('.o_mailpro_odoo_record')
         if record and record.is_visible():
             self.fail('the record pane did not fold away')
@@ -3771,7 +3819,7 @@ class Checks:
         divider = page.query_selector('.o_mailpro_split_conversation_list')
         if divider:
             divider.dblclick(position={'x': 2, 'y': 200})
-        page.wait_for_timeout(500)
+        self.settled()
         if not self.visible('.o_mailpro_odoo_record'):
             self.fail('the record pane did not come back when unfolded')
 
@@ -3785,7 +3833,7 @@ class Checks:
             self.fail('the conversation list cannot be folded away')
             return
         fold.click()
-        page.wait_for_timeout(400)
+        self.settled()
         if not self.until(lambda: not self.visible('.o_mailpro_conversation_list')):
             self.fail('the conversation list did not fold away')
         record_after = page.query_selector('.o_mailpro_odoo_record').bounding_box()['width']
@@ -3805,7 +3853,7 @@ class Checks:
         # starts beside it rather than under it. The mailbox list's divider
         # goes with the pane: it has no width to offer and no button to hold.
         page.query_selector('.o_mailpro_pane_toggle_mailbox_list').click()
-        page.wait_for_timeout(400)
+        self.settled()
         if self.visible('.o_mailpro_mailbox_list'):
             self.fail('the mailbox list did not fold away')
         if page.query_selector('.o_mailpro_split_mailbox_list'):
@@ -3836,12 +3884,12 @@ class Checks:
         else:
             self.shot('inbox-two-folded.png')
             mailbox_list_btn.click()
-            page.wait_for_timeout(400)
+            self.settled()
             if not self.visible('.o_mailpro_mailbox_list'):
                 self.fail('the menu button did not bring the mailbox list back')
             page.query_selector(
                 '.o_mailpro_split_conversation_list .o_mailpro_split_toggle').click()
-            page.wait_for_timeout(400)
+            self.settled()
             if not self.visible('.o_mailpro_conversation_list'):
                 self.fail('the button did not bring the list back')
 
@@ -3882,7 +3930,7 @@ class Checks:
             self.fail('the icon-only Expand button has no accessible name')
 
         button.click()
-        page.wait_for_timeout(500)
+        self.settled()
 
         for selector, name in (('.o_mailpro_conversation_list', 'the conversation list'),
                                ('.o_mailpro_conversation', 'the conversation'),
@@ -3928,7 +3976,7 @@ class Checks:
         self.shot('inbox-zoom.png')
 
         page.query_selector('.o_mailpro_odoo_record_zoom').click()
-        page.wait_for_timeout(500)
+        self.settled()
         for selector, name in (('.o_mailpro_conversation_list', 'the conversation list'),
                                ('.o_mailpro_conversation', 'the conversation')):
             pane = page.query_selector(selector)
@@ -3937,7 +3985,7 @@ class Checks:
 
         # A reading mode, not a preference: the reload lands on the Inbox.
         page.query_selector('.o_mailpro_odoo_record_zoom').click()
-        page.wait_for_timeout(400)
+        self.settled()
         page.reload(wait_until='domcontentloaded')
         try:
             page.wait_for_selector('.o_mailpro_item', timeout=30000)
@@ -5250,8 +5298,8 @@ class Checks:
         # Back: Lead is the top row under the contact, and the facet leaves
         # the customer's one lead as the only row in step two.
         page.click('.o_mailpro_relink_toggle')
-        page.wait_for_timeout(800)
-        row = page.query_selector('.o_mailpro_link_dialog .o_mailpro_link_row:has-text("Lead")')
+        row = self.until(lambda: page.query_selector(
+            '.o_mailpro_link_dialog .o_mailpro_link_row:has-text("Lead")'))
         if not row:
             self.fail('step one offers no Lead to link back to')
             page.keyboard.press('Escape')

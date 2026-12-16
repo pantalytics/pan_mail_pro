@@ -251,6 +251,13 @@ step "Every component and template is on the Owl seam"
 python3 tools/check_owl_seam.py || fail "A component or template is off the Owl seam; see static/src/compat/owl.js."
 
 # ---------------------------------------------------------------------------
+# Odoo 20 keeps ACL rows and record rules in one file, laid over main's two by
+# the cut. Nothing in the suite compares them, and a rule that stays behind is
+# somebody's mail open to everybody on 20.
+step "Odoo 20's access file says what the ACL and the record rules say"
+python3 tools/check_series_access.py || fail "Update tools/series/20.0/pan_mail_pro/security/ir.access.csv."
+
+# ---------------------------------------------------------------------------
 # Odoo 20 ships no FontAwesome: tools/series/20.0's icons.scss draws each
 # `fa fa-<name>` the module uses as a Material Symbol, and a name missing
 # from that map is an invisible icon on 20 and a 0px button around it
@@ -258,8 +265,9 @@ python3 tools/check_owl_seam.py || fail "A component or template is off the Owl 
 # series; this is what keeps the map complete when main gains an icon.
 step "Every FontAwesome name has a 20 icon"
 ICON_MAP=tools/series/20.0/$M/static/src/compat/icons.scss
-UNMAPPED=$(grep -rhoE 'fa fa-[a-z0-9-]+' "$M/static/src" "$M/views" \
-           | sed 's/^fa fa-//' | grep -vxE 'fw|lg|spin|pulse|[0-9]x' | sort -u \
+# A row's icon is named in Python (`icon: 'fa-globe'`), so the models count too.
+UNMAPPED=$(grep -rhoE --exclude-dir=__pycache__ "\bfa-[a-z0-9][a-z0-9-]*" "$M/static/src" "$M/views" "$M/models" \
+           | sed 's/^fa-//' | grep -vxE 'fw|lg|spin|pulse|[0-9]x' | sort -u \
            | grep -vxF -f <(grep -oE '^    "[a-z0-9-]+"' "$ICON_MAP" | tr -d ' "') || true)
 if [ -n "$UNMAPPED" ]; then
     echo "$UNMAPPED" | while read -r name; do
@@ -296,15 +304,22 @@ fi
 # ---------------------------------------------------------------------------
 step "Migration folder is not above the manifest version"
 VERSION=$(python3 -c "import ast,pathlib;print(ast.literal_eval(pathlib.Path('pan_mail_pro/__manifest__.py').read_text())['version'])")
-# Only this series' folders: a 19.0.x folder on the 18.0 or 20.0 branch is
-# a script Odoo never runs there (docs/plans/multi-version.md), not a mistake.
-SERIES=$(echo "$VERSION" | cut -d. -f1,2)
-LATEST=$(ls "$M/migrations" 2>/dev/null | grep "^$SERIES\." | sort -V | tail -1)
+# A folder carries the module's own three numbers (58.0.0), which Odoo runs on
+# every series. One named after a series (19.0.58.0.0) runs on that series
+# only, and the 18.0 and 20.0 branches then upgrade without it, silently: the
+# 19.0.43 to 19.0.58 scripts were on their way to exactly that. The ones up to
+# 19.0.32.0.0 predate the first 18 and 20 release and keep their name.
+OWN=${VERSION#*.*.}
+PINNED=$(ls "$M/migrations" 2>/dev/null | grep -E '^[0-9]+\.0\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+if [ -n "$PINNED" ] && [ "$(printf '%s\n19.0.32.0.0\n' "$PINNED" | sort -V | tail -1)" != "19.0.32.0.0" ]; then
+    fail "migrations/$PINNED runs on one Odoo series only. Name it ${PINNED#*.*.}."
+fi
+LATEST=$(ls "$M/migrations" 2>/dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
 if [ -n "$LATEST" ]; then
-    HIGHEST=$(printf '%s\n%s\n' "$VERSION" "$LATEST" | sort -V | tail -1)
-    if [ "$HIGHEST" != "$VERSION" ]; then
+    HIGHEST=$(printf '%s\n%s\n' "$OWN" "$LATEST" | sort -V | tail -1)
+    if [ "$HIGHEST" != "$OWN" ]; then
         fail "migrations/$LATEST is above manifest version $VERSION."
-    elif [ "$LATEST" = "$VERSION" ]; then
+    elif [ "$LATEST" = "$OWN" ]; then
         echo "OK: migrations/$LATEST runs on upgrade to $VERSION."
     else
         echo "OK: latest migration $LATEST is below $VERSION (already applied)."

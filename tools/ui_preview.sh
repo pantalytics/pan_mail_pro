@@ -14,16 +14,20 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-NET=pan_ui_net; DB=pan_ui_db; ODOO=pan_ui_odoo; DBNAME=ui_db
+# PAN_CI_SUFFIX and PAN_UI_PORT let two series run next to each other.
+SUFFIX=${PAN_CI_SUFFIX:-}
+PORT=${PAN_UI_PORT:-8069}
+URL=http://localhost:$PORT
+NET=pan_ui_net$SUFFIX; DB=pan_ui_db$SUFFIX; ODOO=pan_ui_odoo$SUFFIX; DBNAME=ui_db
 SERIES=$(python3 -c "import ast;print('.'.join(ast.literal_eval(open('$REPO/pan_mail_pro/__manifest__.py').read())['version'].split('.')[:2]))")
 MODE=${1:-boot}
 # The CI-only addons, copied out of tools/ci_addons/ with their manifest under
 # the name Odoo reads; in the repository it is `__manifest__.ci`, so no host
 # offers them in Apps (tools/ci_addons_stage.sh says why).
-CI_ADDONS=${PAN_UI_CI_ADDONS:-${TMPDIR:-/tmp}/pan_ui_ci_addons}
+CI_ADDONS=${PAN_UI_CI_ADDONS:-${TMPDIR:-/tmp}/pan_ui_ci_addons$SUFFIX}
 # pan_apps, which Mail Pro depends on, from its own repository
 # (tools/pan_apps_fetch.sh; PAN_APPS_REF or PAN_APPS_SRC pick which).
-PAN_APPS_DIR=${PAN_UI_PAN_APPS:-${TMPDIR:-/tmp}/pan_ui_pan_apps}
+PAN_APPS_DIR=${PAN_UI_PAN_APPS:-${TMPDIR:-/tmp}/pan_ui_pan_apps$SUFFIX}
 
 odoo_cli() {
     docker run --rm --network "$NET" -v "$REPO:/mnt/extra-addons:ro" -v "$CI_ADDONS:/mnt/ci-addons:ro" -v "$PAN_APPS_DIR:/mnt/pan-apps:ro" \
@@ -46,7 +50,7 @@ if [ "$MODE" = "--update" ]; then
     "$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR" "$SERIES"
     odoo_cli -u pan_mail_pro
     docker restart "$ODOO" >/dev/null
-    echo "updated — reload http://localhost:8069"
+    echo "updated — reload $URL"
     exit 0
 fi
 
@@ -68,7 +72,7 @@ echo " ready."
 # the pairing start the Inbox's gate asks the platform for, while the check
 # says so; tools/ci_addons/pan_mail_pro_ci_platform/ says why.
 odoo_cli -i pan_mail_pro,pan_mail_pro_ci_dark,pan_mail_pro_ci_platform --without-demo=all
-docker run -d --name "$ODOO" --network "$NET" -p 8069:8069 \
+docker run -d --name "$ODOO" --network "$NET" -p "$PORT:8069" \
     -v "$REPO:/mnt/extra-addons:ro" -v "$CI_ADDONS:/mnt/ci-addons:ro" -v "$PAN_APPS_DIR:/mnt/pan-apps:ro" --entrypoint odoo "${ODOO_IMAGE:-odoo}:${SERIES}" \
     -d "$DBNAME" --db_host="$DB" --db_port=5432 --db_user=odoo --db_password=odoo \
     --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/ci-addons,/mnt/pan-apps \
@@ -76,7 +80,7 @@ docker run -d --name "$ODOO" --network "$NET" -p 8069:8069 \
 
 echo -n "Waiting for Odoo"
 for _ in $(seq 1 60); do
-    curl -sf --noproxy '*' -o /dev/null http://localhost:8069/web/login && break
+    curl -sf --noproxy '*' -o /dev/null $URL/web/login && break
     echo -n "."; sleep 1
 done
 echo " ready."
@@ -84,6 +88,6 @@ echo " ready."
 # A database mid-setup: a provider with its registration, the internal domains,
 # a notification mailbox and two mailboxes that have stopped. Every branch of
 # the checklist is on screen at once, which is what makes it worth looking at.
-python3 "$REPO/tools/ui_seed.py" "$DBNAME" http://localhost:8069
+python3 "$REPO/tools/ui_seed.py" "$DBNAME" "$URL"
 
-echo "http://localhost:8069 — admin / admin"
+echo "$URL — admin / admin"

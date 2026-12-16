@@ -10,6 +10,7 @@ types instead of `unknown` ("(Exception)"), and the store carries the
 sentence in `failure_reason` to the popover.
 """
 from odoo.addons.mail.models.mail_notification import MailNotification as OdooNotification
+from odoo.addons.mail.tools.discuss import Store
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.pan_mail_pro.models.mail_mail import FAILURE_TYPES
@@ -122,12 +123,19 @@ class TestFailedReply(TransactionCase):
                          & {'mail_email_invalid', 'mail_email_missing', 'unknown'})
 
     def test_the_store_carries_the_reason_on_a_failed_row_only(self):
-        if not hasattr(OdooNotification, '_to_store_defaults'):
-            self.skipTest("this Odoo sends notifications to the chatter another way")
-        _message, mail, notification = self._reply()
-        _other, _other_mail, delivered = self._reply()
+        message, mail, notification = self._reply()
+        other, _other_mail, delivered = self._reply()
         delivered.notification_status = 'sent'
         mail._fail(self.REASON)
+        if hasattr(OdooNotification, '_store_notification_fields'):  # 20
+            store = Store()
+            store.add(message | other, '_store_notification_fields')
+            rows = {row['id']: row for row in store.as_dict()['mail.notification']}
+            self.assertEqual(rows[notification.id]['failure_reason'], self.REASON)
+            self.assertNotIn('failure_reason', rows[delivered.id])
+            return
+        if not hasattr(OdooNotification, '_to_store_defaults'):
+            self.skipTest("18 opens its own Resend behind the envelope")
         fields = notification._to_store_defaults(None)
         attrs = [field for field in fields
                  if getattr(field, 'field_name', None) == 'failure_reason']

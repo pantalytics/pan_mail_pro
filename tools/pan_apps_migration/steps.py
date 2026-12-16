@@ -110,14 +110,144 @@ def settings_rows(phase, env):
 
 
 # ---------------------------------------------------------------------------
-# Phase 1, on 19.0.54.0.0: a customer database as it stands.
+# What a person typed, signed in to or chose, before and after.
+# ---------------------------------------------------------------------------
+
+ACCOUNT_FIELDS = (
+    'email', 'provider', 'active', 'connected', 'registration', 'provider_user_id',
+    'tenant_id', 'granted_scopes', 'username', 'imap_host', 'imap_port',
+    'imap_security', 'smtp_host', 'smtp_port', 'smtp_security', 'token_expiry')
+SECRETS = ('access_token_encrypted', 'refresh_token_encrypted', 'password_encrypted')
+MAILBOX_FIELDS = (
+    'email', 'provider', 'active', 'mailbox_type', 'is_notification_mailbox',
+    'sync_level', 'sync_enabled', 'sync_start_date', 'last_sync_date',
+    'last_sent_sync_date', 'last_check_date', 'route_to_team')
+
+
+def snapshot(env):
+    """Read through the ORM, so a value that moved (the cursors, 43.0.0) is
+    compared where the module reads it now; secrets are decrypted."""
+    from odoo.addons.pan_mail_pro.models import encryption_utils
+
+    env.flush_all()
+    env.invalidate_all()
+    out = {'accounts': {}, 'mailboxes': {}, 'users': {}}
+    for account in env['pan.mail.account'].sudo().with_context(active_test=False).search([]):
+        row = {name: str(account[name]) for name in ACCOUNT_FIELDS if name in account._fields}
+        row['user'] = account.user_id.login or ''
+        for name in SECRETS:
+            row[name] = account[name] and encryption_utils.decrypt_value(env, account[name]) or ''
+        out['accounts'][f'{account.provider}:{account.email}'] = row
+    for mailbox in env['pan.mail.mailbox'].sudo().with_context(active_test=False).search([]):
+        row = {name: str(mailbox[name]) for name in MAILBOX_FIELDS if name in mailbox._fields}
+        row['owner'] = mailbox.owner_user_id.login or ''
+        out['mailboxes'][mailbox.email] = row
+    for user in env['res.users'].sudo().search([('x_default_mailbox_id', '!=', False)]):
+        out['users'][user.login] = user.x_default_mailbox_id.email
+    link = env['pan.mail.license'].current().sudo()
+    out['link_key'] = encryption_utils.decrypt_link_secret(env, link.key_encrypted)
+    out['db_uuid'] = env['ir.config_parameter'].sudo().search(
+        [('key', '=', 'database.uuid')]).value
+    out['domains'] = sorted(env['pan.mail.domain'].sudo().search([]).mapped('name'))
+    return out
+
+
+SNAPSHOT = os.path.join(os.path.dirname(PLATFORM_LOG), 'before.json')
+
+
+def seed_every_provider(phase, env):
+    """Google and IMAP beside Microsoft, sync set by hand, cursors, a switch
+    a person turned off and one the module did."""
+    User = env['res.users'].with_context(no_reset_password=True, tracking_disable=True)
+    google = User.create({
+        'name': 'Google Person', 'login': 'google@company.test',
+        'email': 'google@company.test', 'notification_type': 'email'})
+    Account = env['pan.mail.account'].sudo()
+    Account.create({
+        'email': google.email, 'provider': 'gmail', 'user_id': google.id,
+        'refresh_token': 'google-refresh', 'access_token': 'google-access',
+        'token_expiry': '2030-01-01 00:00:00'})
+    Account.create({
+        'email': 'info@company.test', 'provider': 'imap', 'username': 'info',
+        'imap_host': 'imap.company.test', 'imap_port': 993, 'imap_security': 'ssl',
+        'smtp_host': 'smtp.company.test', 'smtp_port': 465, 'smtp_security': 'ssl',
+        'password': 'imap-password'})
+    Mailbox = env['pan.mail.mailbox']
+    Mailbox.create({'email': google.email, 'provider': 'gmail', 'owner_user_id': google.id,
+                    'sync_level': 'contacts', 'sync_start_date': '2026-03-01 00:00:00'})
+    Mailbox.create({'email': 'info@company.test', 'provider': 'imap',
+                    'sync_level': 'everyone'})
+    Mailbox.create({'email': 'off@company.test', 'provider': 'imap', 'sync_enabled': False})
+    Mailbox.create({'email': 'stopped@company.test', 'provider': 'imap',
+                    'sync_enabled': False, 'sync_failure_count': 5})
+    Mailbox.search([('email', '=', 'sales@company.test')]).sync_level = 'both'
+    for number, mailbox in enumerate(Mailbox.search([], order='id'), start=1):
+        mailbox.write({'last_sync_date': f'2026-11-{number:02d} 08:00:00',
+                       'last_sent_sync_date': f'2026-11-{number:02d} 09:00:00',
+                       'last_check_date': f'2026-11-{number:02d} 10:00:00'})
+    error = {'code': 'outgoing.send_failed', 'flow': 'outgoing', 'message': 'rehearsal',
+             'mailbox_id': Mailbox.search([('email', '=', 'info@company.test')]).id}
+    env['pan.mail.error'].sudo().create([dict(error), dict(error)])
+    env.flush_all()
+    with open(SNAPSHOT, 'w') as out:
+        json.dump(snapshot(env), out)
+    # Enough of it is there to make the comparison mean something.
+    before = snapshot(env)
+    check(phase, 'three providers seeded with their credentials',
+          {row['provider'] for row in before['accounts'].values()} == {'outlook', 'gmail', 'imap'}
+          and before['accounts']['imap:info@company.test']['password_encrypted'] == 'imap-password'
+          and before['accounts']['gmail:google@company.test']['refresh_token_encrypted']
+          == 'google-refresh', json.dumps(before['accounts'])[:600])
+
+
+def survived(phase, env):
+    with open(SNAPSHOT) as out:
+        before = json.load(out)
+    after = json.loads(json.dumps(snapshot(env)))
+    # 58.0.0 turns a sync the module stopped itself on again.
+    if 'sync_retry_at' in env['pan.mail.mailbox']._fields:
+        before['mailboxes']['stopped@company.test']['sync_enabled'] = 'True'
+    for part in before:
+        if not isinstance(before[part], dict):
+            check(phase, f'{part} unchanged', before[part] == after[part])
+            continue
+        check(phase, f'{part}: none lost, none added', sorted(before[part]) == sorted(after[part]),
+              f'{sorted(before[part])} / {sorted(after[part])}')
+        for key, row in before[part].items():
+            now = after[part].get(key)
+            moved = {n: (v, (now or {}).get(n)) for n, v in row.items()
+                     if (now or {}).get(n) != v} if isinstance(row, dict) else \
+                ({} if row == now else {key: (row, now)})
+            check(phase, f'{part} {key}: every value as it was', not moved, moved)
+
+    def rows(query):
+        env.cr.execute(query)
+        return [row[0] for row in env.cr.fetchall()]
+
+    # One trace per script in migrations/ that a 42.x database crosses: Odoo
+    # skips a folder it does not recognise without a word.
+    if 'cursor_ids' in env['pan.mail.mailbox']._fields:
+        # Counted in SQL: the fields above fall back, the rows do not.
+        moved = rows('SELECT count(*) FROM pan_mail_mailbox_cursor WHERE last_sync_date IS NOT NULL')
+        check(phase, '43.0.0: every mailbox has its cursor row', moved[0] == len(after['mailboxes']),
+              f'{moved[0]} of {len(after["mailboxes"])}')
+    if 'state' in env['pan.mail.error']._fields:
+        states = rows("SELECT state FROM pan_mail_error WHERE message = 'rehearsal' ORDER BY state")
+        check(phase, '53.0.0: the newest recent error is open, the rest resolved',
+              states == ['open', 'resolved'], states)
+    done = rows("SELECT value FROM ir_config_parameter WHERE key = 'pan_mail_pro.first_run_done'")
+    check(phase, '54.0.0: the first run counts as done', done == ['True'], done)
+
+
+# ---------------------------------------------------------------------------
+# Phase 1, on FROM_TAG: a customer database as it stands.
 # ---------------------------------------------------------------------------
 
 def seed(env):
     phase = 'seed'
     env['pan.mail.domain'].set_domains(['company.test'])
     # Paired first, as on a real database: an account needs a connected
-    # instance. The pairing as 19.0.54 makes it: start, poll (the key), first heartbeat
+    # instance. The pairing before 19.0.57 makes it: start, poll (the key), first heartbeat
     # (a signed entitlement), all against the stand-in.
     License = env['pan.mail.license']
     License.action_connect()
@@ -127,7 +257,7 @@ def seed(env):
     check(phase, 'signed entitlement stored', bool(link.signature and link.entitlement_json))
     check(phase, 'license entitled (plan own)', link.is_entitled() and link.plan == 'own',
           f'status={link.status} plan={link.plan} err={link.last_error}')
-    check(phase, 'sync_allowed on 19.0.54', License.sync_allowed())
+    check(phase, 'sync_allowed before the upgrade', License.sync_allowed())
     User = env['res.users'].with_context(no_reset_password=True, tracking_disable=True)
     sales = User.create({
         'name': 'Sales Person', 'login': 'sales@company.test',
@@ -150,6 +280,7 @@ def seed(env):
     sales.x_default_mailbox_id = personal
 
     send_one(phase, env)
+    seed_every_provider(phase, env)
     env.cr.commit()
 
 
@@ -172,6 +303,7 @@ def after_upgrade(env):
     check(phase, f'pan_mail_pro installed at {want}',
           mp.state == 'installed' and mp.latest_version == want,
           f'{mp.state} {mp.latest_version}')
+    survived(phase, env)
     License = env['pan.mail.license']
     link = License.current()
     apps_link = env['pan.apps.link'].current()
