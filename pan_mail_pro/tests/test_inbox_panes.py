@@ -90,6 +90,18 @@ class TestInboxPanes(TransactionCase):
             self.assertIn('o_mailpro_%s"' % name, self.template,
                           'no pane element carries o_mailpro_%s' % name)
 
+    def test_the_record_pane_mounts_no_chatter(self):
+        """A hidden chatter still fetches the remote images of every mail it
+        draws (#549), so the pane's form gets an empty component for one.
+        `tools/ui_check.py` watches the requests; this is the half that can
+        be read without a browser."""
+        source = read('static', 'src', 'js', 'conversation_view', 'conversation_view.js')
+        pane = source.split('export class OdooRecordPane')[1].split('\nexport class ')[0]
+        self.assertIn('mailproRecordPane: true', pane)
+        self.assertIn('if (this.env.mailproRecordPane)', source)
+        self.assertIn('Chatter: RecordPaneChatter', source)
+        self.assertIn('<t t-name="pan_mail_pro.RecordPaneChatter"/>', self.template)
+
     def test_the_old_names_are_gone(self):
         """A rename that leaves no check behind is a rename that comes back."""
         # `LEGACY` is the one line allowed to spell the old keys: it reads a

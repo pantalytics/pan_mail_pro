@@ -35,9 +35,14 @@ import { user } from "@web/core/user";
 import { SearchModel } from "@web/search/search_model";
 import { SearchBar } from "@web/search/search_bar/search_bar";
 import { View } from "@web/views/view";
+import { FormRenderer } from "@web/views/form/form_renderer";
+import { patch } from "@web/core/utils/patch";
+// For its order only: the renderer's `mailComponents`, which the record pane
+// changes, are set by this patch, so it has to be in place first.
+import "@mail/chatter/web/form_renderer";
 import { ConfirmationDialog } from "@web/core/confirmation_dialog/confirmation_dialog";
 import { defineProps } from "@pan_mail_pro/compat/owl";
-import { fetchFollowers, storeModel, storeRecords, threadModel } from "@pan_mail_pro/compat/store";
+import { fetchThread, storeModel, storeRecords, threadModel } from "@pan_mail_pro/compat/store";
 import { Dropdown } from "@web/core/dropdown/dropdown";
 import { useDropdownState } from "@web/core/dropdown/dropdown_hooks";
 import { _t } from "@web/core/l10n/translation";
@@ -193,6 +198,44 @@ const QUOTE_MARKERS = [
 // not fetched on open (`hold_remote_images`, #316). Show images moves them back.
 const HELD_ATTRIBUTES = ["src", "srcset", "background", "poster", "style"];
 
+/**
+ * What the form in the record pane mounts where its chatter would be.
+ *
+ * Nothing on screen, and that has to mean no messages either. The pane used
+ * to mount Odoo's chatter and hide it, and an image in a message that is
+ * not displayed is still fetched: every remote image the conversation beside
+ * it was holding back went out on open (#549). The one thing the form needs
+ * from a chatter is the record's attachments, on a form that previews them
+ * (an invoice and its PDF).
+ */
+class RecordPaneChatter extends Component {
+    static template = "pan_mail_pro.RecordPaneChatter";
+    static propsSchema = ["*"];
+
+    setup() {
+        this.props = useProps();
+        const store = useService("mail.store");
+        onMounted(() => {
+            if (this.props.hasAttachmentPreview) {
+                const { threadModel: model, threadId: id } = this.props;
+                fetchThread(threadModel(store).insert({ model, id }), ["attachments"]);
+            }
+        });
+    }
+}
+defineProps(RecordPaneChatter);
+
+// The component and not `mailLayout()`: answering "NONE" there would take the
+// attachment preview along, and misses a form with its chatter in the sheet.
+patch(FormRenderer.prototype, {
+    setup() {
+        super.setup(...arguments);
+        if (this.env.mailproRecordPane) {
+            this.mailComponents = { ...this.mailComponents, Chatter: RecordPaneChatter };
+        }
+    },
+});
+
 /** The record pane, isolated so a form-view failure cannot take the page. */
 export class OdooRecordPane extends Component {
     static template = "pan_mail_pro.OdooRecordPane";
@@ -219,6 +262,8 @@ export class OdooRecordPane extends Component {
                 ...this.env.config,
                 setDisplayName: () => {},
             },
+            // Read by the form's renderer, above: no chatter in this pane.
+            mailproRecordPane: true,
         });
         onError((error) => {
             console.warn("[Mail Pro] record pane fell back", error);
@@ -2428,7 +2473,7 @@ export class ConversationView extends Component {
      * read and write access the list needs to offer Add Followers.
      */
     loadFollowers() {
-        fetchFollowers(this.recordThread, this.orm);
+        fetchThread(this.recordThread, ["followers"]);
     }
 
     /** The wizard closed: whoever it added is on the list now. */

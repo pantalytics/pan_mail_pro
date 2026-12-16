@@ -1543,6 +1543,9 @@
         <View t-props="this.props.viewProps"/>
     </t>
 
+    <!-- Where the form's chatter would be: see RecordPaneChatter. -->
+    <t t-name="pan_mail_pro.RecordPaneChatter"/>
+
     <t t-name="pan_mail_pro.OdooRecordPane">
         <div class="o_mailpro_odoo_record_inner h-100">
             <t t-if="!this.state.failed">

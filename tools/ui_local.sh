@@ -36,7 +36,7 @@ DB="pan_ui_${SERIES//./_}"
 TREE=$REPO
 if [ "$SERIES" != "$MANIFEST_SERIES" ]; then
     TREE=$(mktemp -d)
-    git -C "$REPO" ls-files -z --cached --others --exclude-standard | (cd "$REPO" && xargs -0 cp --parents -t "$TREE")
+    git -C "$REPO" ls-files -z --cached --others --exclude-standard | (cd "$REPO" && tar --null -T - -cf -) | tar -xf - -C "$TREE"
     "$REPO/tools/cut_series.sh" "$SERIES" "$TREE"
     echo "Measuring against Odoo $SERIES on a copy cut for it; not a release verdict."
 fi
