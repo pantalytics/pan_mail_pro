@@ -8,9 +8,10 @@ and the record pane without its chatter, reading through
 Door 1's button ships in 19.0.15.3.0: **Open in mail** in every chatter on a
 record that carries mail, opening the Inbox on that conversation or, when the
 record carries more than one thread, on its list. Still on paper: door 1's
-more-messages-elsewhere line, and the customer view with its timeline, whose
-read method (`customer_timeline`) shipped and is tested, so what is left of it
-is markup. Drafts ship in 19.0.17.0.0: a third
+more-messages-elsewhere line, and the customer view with its timeline. Its
+read method (`customer_timeline`) shipped ahead of the screen and was removed
+in 19.0.44.0.0 (#286) because nothing called it; it comes back with the
+screen. Drafts ship in 19.0.17.0.0: a third
 folder in the mailbox list, a **Save draft** beside Send, and the unsent answer
 on the conversation it belongs to. *All mailboxes*, the one folder that spans
 them, ships in 19.0.18.4.0: the row, the mailbox on every list row that needs
@@ -58,8 +59,8 @@ The screen is four panes:
    thread is filed on. Unread is weight, not a badge, and it is the only state
    on a row: a mailbox has read and unread, and a state of ours ("needs reply")
    is a second inbox to keep correct. Over it, a header with the folder's name
-   and nothing else. The filters -- unread, and the two unfiled ones (on a
-   contact only, linked to nothing) -- live in the search bar at the top,
+   and nothing else. The filters -- unread, and the unfiled one (linked to a
+   contact; linked to nothing went in 19.0.44.0.0, #149) -- live in the search bar at the top,
    behind the arrow on its end, where Odoo's control panel keeps both ways of
    narrowing a list. Each one is named in the bar as a facet, so a short list
    is never short for a reason nobody can see, and removed where it is named.

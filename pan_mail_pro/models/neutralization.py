@@ -25,8 +25,10 @@ encryption, but both depend on this.
 **On a copy, mail is shown, not sent** (pan_mail_pro#379). Outgoing mail is
 routed as production would route it and handed to Odoo's own mail server, so
 the host's catcher shows it (`mail.mail._send_on_staging`); incoming mail is
-not read at all (ARCHITECTURE.md §9.9 says why). The settings page and the
-Inbox say so in one line: "This is a copy. Mail is shown, not sent."
+not read at all (ARCHITECTURE.md §9.9 says why). Every screen that would
+offer something a copy refuses says so in one line instead (`copy_line`), and
+shows what production configured without a red count the copy caused
+(docs/plans/staging.md).
 
 **A copy can be connected** (pan_mail_pro#384). Connect, Check approval and
 the heartbeat run on a copy too, and say so with `staging: true`; the
@@ -52,6 +54,15 @@ from .hosting import host_says_copy
 # catcher shows. `ir.mail_server` reads the From back from it, and it is what
 # still names the route when a host's mail server rewrites the From.
 COPY_FROM_HEADER = 'X-Mail-Pro-Mailbox'
+
+
+def copy_line(env):
+    """The label a copy's screens carry (the Mail Pro canvas, V11): a word,
+    not a sentence.
+    The views that cannot call this (Settings, the mailbox, the provider, the
+    Inbox) carry the same words, and `tests/test_copy_screens.py` holds them
+    to it."""
+    return env._('Staging')
 
 
 def database_is_neutralized(env):
@@ -98,6 +109,23 @@ def entitlement_says_staging(env):
     return isinstance(payload, dict) and payload.get('staging') is True
 
 
+def pan_apps_says_staging(env):
+    """True when pan_apps, connected, holds a signed answer that says this
+    Odoo is staging (its `pan.apps.link.staging`, docs/plans/
+    pan-apps-as-base.md). The Mail Pro answer pan_apps carries says so as
+    well and lands in `entitlement_json`, but pan_apps' own answer arrives
+    first and stands without it. SQL and a table check first, for the
+    reasons `entitlement_says_staging` gives."""
+    env.cr.execute("SELECT to_regclass('pan_apps_link') IS NOT NULL")
+    if not env.cr.fetchone()[0]:
+        return False
+    env['pan.apps.link'].flush_model(['staging', 'status'])
+    env.cr.execute(
+        "SELECT staging FROM pan_apps_link WHERE status = 'active' ORDER BY id LIMIT 1")
+    row = env.cr.fetchone()
+    return bool(row and row[0])
+
+
 def database_is_copy(env):
     """True when Mail Pro behaves as on a copy: outgoing mail goes to Odoo's
     own mail server, nothing is read, no credential is decrypted.
@@ -106,5 +134,8 @@ def database_is_copy(env):
     platform's signed answer says it is staging. The last two matter where
     the first is missing: a copy the platform bills nothing, or an Odoo.sh
     branch that is not production, must not send as production does,
-    whatever its host left set."""
-    return database_sees_a_copy(env) or entitlement_says_staging(env)
+    whatever its host left set. pan_apps' own answer counts the same
+    (`pan_apps_says_staging`): one signed say-so from Pantalytics is enough.
+    """
+    return (database_sees_a_copy(env) or entitlement_says_staging(env)
+            or pan_apps_says_staging(env))

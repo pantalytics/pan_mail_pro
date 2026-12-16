@@ -99,6 +99,19 @@ and to nothing else. A production key restored onto a copy whose database id
 changed meets `wrong_database` at its first heartbeat, and Connect again on
 the copy pairs it as staging. Signing a mailbox in still stops on a copy
 (`microsoft_start`), because that is a credential for a live mailbox.
+
+**pan_apps carries it once it can** (docs/plans/pan-apps-as-base.md in
+odoo-pantalytics-app-store, step 3). pan_apps is the one module that connects
+an Odoo to Pantalytics. While it is connected, its daily heartbeat carries
+`_heartbeat_body()` unchanged as the `mail_pro` section (`models/pan_apps.py`),
+the platform answers it with this module's own heartbeat logic, and the
+signed answer it hands back (`pan.apps.link.entitlement('mail_pro')`) is
+stored on this row by the same `_store_answer` the own heartbeat uses, so
+every reader keeps reading one row. While that answer stands (`carried()`)
+the own daily heartbeat is not sent, and the minute-pushes go through
+pan_apps. Without it, the own key and heartbeat work exactly as before: a
+database paired here keeps its key, and nothing changes for it until
+pan_apps is connected and answered for it.
 """
 import base64
 import hashlib
@@ -113,14 +126,17 @@ import requests
 
 from odoo import _, api, fields, models, release
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tools import format_date, format_datetime
 from odoo.http import request
 
 from . import encryption_utils
 from .hosting import edition, hosting
-from .ir_http import warn_if_schema_behind
+from .ir_http import (
+    SCHEMA_BEHIND_CODE, missing_columns, version_behind, warn_if_schema_behind,
+)
 from .neutralization import database_is_copy, database_sees_a_copy
 from .pan_mail_error import MAX_CODES_REPORTED
-from .res_users import _referer_path
+from .res_users import SETTINGS_URL, _referer_path
 
 _logger = logging.getLogger(__name__)
 
@@ -156,6 +172,16 @@ DASHBOARD_PATH = '/admin/mail-pro'
 # The server accepts this many rule rows; the ladder has six, so the cap only
 # guards against a rule name that is somehow not one of ours.
 MAX_RULE_ENTRIES = 20
+# What the heartbeat itself cannot go without: the link it reports for and
+# the ledger whose codes it carries. With one of these behind the code it
+# waits for `-u`; with any other table behind it goes out, carrying
+# `schema.behind` and leaving out what it cannot read (#479).
+HEARTBEAT_TABLES = ('pan_mail_license', 'pan_mail_error')
+
+
+def _tables_behind(env):
+    """The tables with a column (or the whole table) `-u` has not made."""
+    return {column.split('.', 1)[0] for column in missing_columns(env)}
 
 # The floor under a setup push. It is the server's own minimum interval: a
 # second heartbeat inside a minute is refused there, so asking sooner buys
@@ -185,6 +211,14 @@ DEAD_STATUSES = ('invalid', 'revoked')
 # plan, a lapsed answer), and connecting again does not change that answer.
 PAIRING_STATUSES = ('not_connected', 'pending') + DEAD_STATUSES
 
+# Mail Pro's code on pan_apps' heartbeat (docs/plans/pan-apps-as-base.md in
+# odoo-pantalytics-app-store): the section it adds, and the answer it reads.
+CARRIED_CODE = 'mail_pro'
+# What pan_apps' `app_status` may say without it being a refusal: a status
+# an entitlement carries (it lapsed, or was never answered), or a refusal
+# pan_apps itself keeps the last entitlement over.
+CARRIED_NOT_REFUSED = ('', 'too_soon', 'bad_request', 'canceled') + ENTITLED_STATUSES
+
 # Where Connect was pressed, for the way back from the approval page to land
 # on (#380). The platform sends every approval to one fixed path on this
 # Odoo's address (`/mail_pro/pantalytics/return`) and carries nothing else
@@ -196,6 +230,10 @@ CONNECT_BACK_KEY = 'pan_mail_pantalytics_back'
 # parameter rather than a field on the row, so it survives Disconnect and
 # Connect, which is when the row's own answer is thrown away and re-fetched.
 IMPROVE_REFUSED_PARAM = 'pan_mail_pro.improve_refused'
+
+# What the account page and Settings' row call broken: a red count, the
+# status in red, and the row that fixes it.
+BROKEN_STATUSES = ('past_due', 'canceled', 'revoked', 'invalid')
 
 STATUS_SELECTION = [
     ('not_connected', 'Not Connected'),
@@ -395,15 +433,115 @@ class PanMailLicense(models.Model):
             paused = link.incoming_paused()
             link.mail_paused = paused
             link.check_again = bool(
-                link.sudo().key_encrypted and link.status in ENTITLED_STATUSES
+                link._reports_in() and link.status in ENTITLED_STATUSES
                 and (not link.is_entitled() or paused))
+
+    # The account page as rows (`mailpro_rows`): what Pantalytics last said
+    # and who connected, the actions in the link colour, and last the
+    # connection, which is pan_apps'. A click is `action_open_row(key)`.
+    rows = fields.Text(compute='_compute_rows')
+
+    @api.depends_context('uid', 'lang', 'tz')
+    def _compute_rows(self):
+        statuses = dict(self._fields['status']._description_selection(self.env))
+        for link in self:
+            when = link._when
+            broken = link.status in BROKEN_STATUSES
+            # A fact, grey like the others: the red is the reason row below,
+            # and the count is on the Settings row that opens this page.
+            status = {'key': 'status', 'label': _('Status'),
+                      'value': statuses.get(link.status, ''), 'chevron': False}
+            facts = [
+                status,
+                {'key': 'plan', 'label': _('Plan'), 'value': link.plan or '',
+                 'chevron': False},
+                {'key': 'valid_until', 'label': _('Valid Until'),
+                 'value': when(link.valid_until, date_only=True), 'chevron': False},
+                {'key': 'connected_by', 'label': _('Connected By'),
+                 'value': link.connected_by_name or '', 'chevron': False},
+                {'key': 'connected_on', 'label': _('Connected On'),
+                 'value': when(link.connected_on), 'chevron': False},
+                {'key': 'last_check', 'label': _('Last Check'),
+                 'value': when(link.last_check), 'chevron': False},
+            ]
+            if link.message:
+                facts.append({'key': 'message', 'label': _('From Pantalytics'),
+                              'value': link.message, 'chevron': False})
+            groups = [{'rows': facts}]
+            # Why it is red, first: what Pantalytics last refused, and the
+            # status in its own words, with the one row that fixes it.
+            reason = []
+            if link.last_error:
+                reason.append({'key': 'last_error', 'label': link.last_error,
+                               'tone': 'danger', 'chevron': False})
+            if broken:
+                reason.append({'key': 'status_reason', 'label': statuses.get(link.status, ''),
+                               'tone': 'danger', 'chevron': False})
+            elif self._pan_apps_waiting():
+                # Not broken: waiting on the first answer, and when it is asked.
+                reason.append({'key': 'waiting', 'label': self.waiting_message(),
+                               'tone': 'muted', 'chevron': False})
+            # Usage and the invoice live at Pantalytics: a row out, named for
+            # what is wrong when something is (no plan, a payment that
+            # failed, the month's mails used without a card), not a copy of
+            # the numbers.
+            if link.status == 'canceled':
+                dashboard = _('Choose a Plan')
+            elif link.status == 'past_due':
+                dashboard = _('Update Payment')
+            elif link.mail_paused:
+                dashboard = _('Add a Card')
+            else:
+                dashboard = _('Usage and Billing')
+            dashboard_row = {'key': 'dashboard', 'label': dashboard, 'action': True,
+                             'chevron': False}
+            actions = [dashboard_row]
+            if broken and link.status in ('canceled', 'past_due'):
+                reason.append(dashboard_row)
+                actions = []
+            elif broken:
+                reason.append({'key': 'connect_again', 'label': _('Connect Again'),
+                               'action': True, 'chevron': False})
+            if reason:
+                groups.insert(0, {'rows': reason})
+            if link.check_again:
+                actions.append({'key': 'check_again', 'label': _('Check Again'),
+                                'action': True, 'chevron': False})
+            if actions:
+                groups.append({'rows': actions})
+            # The connection itself is pan_apps' (Connect, Disconnect, its
+            # status): one row there, the way every app on this Odoo reaches it.
+            groups.append({'rows': [{
+                'key': 'connection', 'label': _('Connection'),
+                'value': self._pan_apps_status()}]})
+            link.rows = json.dumps({'groups': groups})
+
+    def _when(self, value, date_only=False):
+        """A moment as the reader's language and time zone write it."""
+        if not value:
+            return ''
+        if date_only:
+            return format_date(self.env, fields.Datetime.context_timestamp(self, value).date())
+        return format_datetime(self.env, value, dt_format='medium')
+
+    def action_open_row(self, key):
+        """What a row of the account page does: the same three methods its
+        buttons called."""
+        self.ensure_one()
+        if key == 'dashboard':
+            return self.action_open_dashboard()
+        if key == 'check_again':
+            return self.action_check_approval()
+        if key in ('connect_again', 'connection'):
+            return self.action_open_pan_apps()
+        return False
 
     @api.depends('status')
     def _compute_display_name(self):
         # The breadcrumb above the account page; the row has no name of its
         # own and "pan.mail.license,1" is not one.
         for link in self:
-            link.display_name = _('Pantalytics account')
+            link.display_name = _('Pantalytics Account')
 
     # -------------------------------------------------------------------------
     # The account page
@@ -418,7 +556,7 @@ class PanMailLicense(models.Model):
         self.ensure_one()
         return {
             'type': 'ir.actions.act_window',
-            'name': _('Pantalytics account'),
+            'name': _('Pantalytics Account'),
             'res_model': self._name,
             'res_id': self.id,
             'view_mode': 'form',
@@ -611,7 +749,12 @@ class PanMailLicense(models.Model):
         status = link.status if link else 'not_connected'
         tail = _(' Until then incoming mail is not synced and no new mailbox '
                  'can be connected. Sending keeps working.')
-        if status == 'not_connected':
+        if self._pan_apps_waiting():
+            head = self.waiting_message()
+        elif status in DEAD_STATUSES and link.last_error and not link.sudo().key_encrypted:
+            # Refused through pan_apps (`_take_carried`): its reason, not a key's.
+            head = link.last_error
+        elif status == 'not_connected':
             head = _('Connect this Odoo instance to Pantalytics to use Mail Pro: '
                      'Settings, Mail Pro, Connect to Pantalytics.')
         elif status == 'pending' and link.pairing_expired():
@@ -699,16 +842,30 @@ class PanMailLicense(models.Model):
 
     @api.model
     def action_connect_open(self):
-        """Connect, then the approval page in this tab: Settings' button and
-        the Inbox's gate both press this one.
+        """Connect, then the approval page in this tab: the Inbox's gate, the
+        account row and Connect Again all press this one.
 
-        The same tab, because a new one opened after this call answers is no
-        longer the click, and Brave and Safari block it. Approve on that page
-        sends the browser back to `/mail_pro/pantalytics/return`, which
-        collects the key and lands where Connect was pressed, so there is
-        nothing left to press afterwards."""
-        link = self.action_connect()
-        return {'type': 'ir.actions.act_url', 'url': link.verify_url, 'target': 'self'}
+        The pairing is pan_apps' (decision 2026-12-10: one connection to
+        Pantalytics). It carries where Connect was pressed (`pan_apps_back`:
+        the gate names its screen in `pan_mail_back`, otherwise the RPC's
+        Referer, Settings named in full) and, on a copy, `staging`, so Approve
+        on the platform's page lands back here through
+        `/pan_apps/pantalytics/return`, with the key collected and nothing
+        left to press. The same tab, because a new one opened after this call
+        answers is no longer the click, and Brave and Safari block it.
+        pan_apps already connected: its settings, not a second pairing."""
+        self._check_admin()
+        Apps = self.env['pan.apps.link']
+        if Apps.current().status == 'active':
+            return self.action_open_pan_apps()
+        back = self.env.context.get('pan_mail_back')
+        if back is None and request:
+            back = _referer_path()
+        if not self.env['pan.mail.setup'].sudo().is_ready():
+            # Connect is step 1; the provider is step 2, on Settings. The
+            # Inbox would only say "No mailbox yet" (Rutger's test, 6 Nov).
+            back = SETTINGS_URL
+        return Apps.with_context(pan_apps_back=back or False).action_connect()
 
     def _remember_back(self):
         """Keep where Connect was pressed, for the return route to land on.
@@ -737,9 +894,18 @@ class PanMailLicense(models.Model):
         link = self.current()
         if link:
             link.collect_on_return()
+        apps = self.env['pan.apps.link'].current()
+        if apps.status == 'pending' and self.env.user.has_group('base.group_system'):
+            # The same collection pan_apps' return route makes.
+            try:
+                apps.action_check_approval()
+            except UserError as error:
+                _logger.info('[License] collecting pan_apps\' key: %s', error)
+            link = self.current()
         return {
             'connected': bool(link) and link.sync_allowed(),
-            'pairs': not link or link.status in PAIRING_STATUSES,
+            'pairs': apps.status != 'active' and (
+                not link or link.status in PAIRING_STATUSES),
         }
 
     def action_check_approval(self):
@@ -754,12 +920,12 @@ class PanMailLicense(models.Model):
         """
         self.ensure_one()
         self._check_admin()
-        if self.key_encrypted and self.status in ENTITLED_STATUSES and (
+        if self._reports_in() and self.status in ENTITLED_STATUSES and (
                 not self.is_entitled() or self.incoming_paused()):
             # Connected, but the answer never came (or lapsed), or it paused
             # incoming over the month's mails: ask again now rather than at
             # the next daily heartbeat.
-            self._heartbeat_guarded()
+            self._report_in()
             return False
         token = encryption_utils.decrypt_link_secret(self.env, self.device_token_encrypted)
         if self.status != 'pending' or not token:
@@ -868,6 +1034,214 @@ class PanMailLicense(models.Model):
         })
 
     # -------------------------------------------------------------------------
+    # Carried by pan_apps (docs/plans/pan-apps-as-base.md, step 3)
+    # -------------------------------------------------------------------------
+
+    @api.model
+    def carried(self):
+        """Does pan_apps report for Mail Pro now?
+
+        Yes once pan_apps is connected and holds a signed, current answer for
+        `mail_pro` (`pan.apps.link.entitlement`). Until then, and as soon as
+        that stops (disconnected, refused, lapsed), this row's own key and own
+        heartbeat do it exactly as before: a database paired through Mail Pro
+        keeps working whatever pan_apps does, and the platform adopts its
+        installation when pan_apps reports it.
+        """
+        return self.env['pan.apps.link'].entitlement(CARRIED_CODE) is not None
+
+    @api.model
+    def _pan_apps_connected(self):
+        link = self.env['pan.apps.link'].current()
+        return bool(link) and link.status == 'active'
+
+    @api.model
+    def _pan_apps_key(self):
+        """pan_apps' installation key while pan_apps is connected, else False.
+
+        A database paired only through pan_apps has no key of Mail Pro's
+        own; the platform takes this one for Mail Pro's own routes too (the
+        Microsoft start), and names the Mail Pro installation pan_apps
+        carries on this Odoo. Read as the system, and never kept here."""
+        link = self.env['pan.apps.link'].current()
+        return (link.key or False) if link and link.status == 'active' else False
+
+    @api.model
+    def _pan_apps_connects(self):
+        """Is Mail Pro connected through pan_apps: pan_apps holds a live key
+        and the platform has not refused Mail Pro through it
+        (`pan.apps.link.app_status`)."""
+        return bool(self._pan_apps_key()) and \
+            self.env['pan.apps.link'].app_status(CARRIED_CODE) in CARRIED_NOT_REFUSED
+
+    @api.model
+    def _pan_apps_owes_a_section(self):
+        """pan_apps is connected and has never carried Mail Pro: no
+        `pan.apps.entitlement` row for it, the row its first section makes
+        whatever the answer. A database with a key of Mail Pro's own keeps
+        its own heartbeat, as before."""
+        if not self._pan_apps_key():
+            return False
+        # No section can go out while a table it reads is behind the code.
+        if _tables_behind(self.env).intersection(HEARTBEAT_TABLES):
+            return False
+        link = self.current()
+        if link and link.sudo().key_encrypted:
+            return False
+        return not self.env['pan.apps.entitlement'].sudo().search_count(
+            [('code', '=', CARRIED_CODE)], limit=1)
+
+    @api.model
+    def _pan_apps_waiting(self):
+        """pan_apps carried Mail Pro and got neither an entitlement nor a
+        refusal back: a transient answer (too_soon, bad_request), one pan_apps
+        could not verify, or one that lapsed. Mail Pro has no key of its own
+        to fall back on, so without this it waits for pan_apps' next daily
+        heartbeat. `_retry_if_stuck` asks again every RETRY_MINUTES, and the
+        account page and the sign-in refusal say so (`waiting_message`)."""
+        link = self.current()
+        if link and (link.sudo().key_encrypted or link.is_entitled()):
+            return False
+        return self._pan_apps_connects() and not self.carried()
+
+    @api.model
+    def _next_retry(self):
+        """When `_retry_if_stuck` asks again: RETRY_MINUTES after the last
+        attempt, which `_carried_section` stamps on the row."""
+        link = self.current()
+        now = fields.Datetime.now()
+        if not link or not link.last_check or self._pan_apps_owes_a_section():
+            return now
+        return max(now, link.last_check + timedelta(minutes=RETRY_MINUTES))
+
+    @api.model
+    def waiting_message(self):
+        """The one line a customer waiting on the first answer reads."""
+        return _('Pantalytics has not confirmed Mail Pro for this Odoo instance '
+                 'yet. It is asked again automatically at %s.') % self._when(
+                     self._next_retry())
+
+    @api.model
+    def _pan_apps_status(self):
+        """pan_apps' connection in the words the account page shows."""
+        link = self.env['pan.apps.link'].current()
+        return {
+            'active': _('Connected'),
+            'pending': _('Waiting for Approval'),
+            'revoked': _('Disconnected'),
+            'invalid': _('Key Refused'),
+        }.get(link.status if link else '', _('Not Connected'))
+
+    @api.model
+    def action_open_pan_apps(self):
+        """pan_apps' own connection, the one Mail Pro connects through.
+
+        Connected or waiting for approval: its block in Settings, where its
+        status and Check approval are. Not connected: its Connect
+        (`action_connect_open`), the approval page in this tab, which brings
+        the browser back where Connect was pressed with the key collected. Mail Pro's own pairing is no longer offered;
+        a database paired that way keeps its key until pan_apps connects."""
+        self._check_admin()
+        Apps = self.env['pan.apps.link']
+        apps = Apps.current()
+        if apps.status in ('active', 'pending'):
+            return {
+                'type': 'ir.actions.act_window',
+                'name': _('Settings'),
+                'res_model': 'res.config.settings',
+                'view_mode': 'form',
+                'target': 'inline',
+                'context': {'module': 'general_settings', 'bin_size': False},
+            }
+        return self.action_connect_open()
+
+    def _reports_in(self):
+        """Can this row ask Pantalytics anything: its own key, or pan_apps."""
+        self.ensure_one()
+        return bool(self.sudo().key_encrypted) or self.carried()
+
+    def _report_in(self):
+        """One heartbeat now, through whichever door reports for Mail Pro."""
+        self.ensure_one()
+        if self.carried():
+            self.env['pan.apps.link'].current()._heartbeat_guarded()
+        else:
+            self._heartbeat_guarded()
+
+    @api.model
+    def _carried_section(self):
+        """Mail Pro's section of pan_apps' heartbeat: `_heartbeat_body()`,
+        unchanged, which the platform hands to Mail Pro's own heartbeat logic.
+        None while pan_apps is not connected, and while a table the body
+        needs is behind the code (as `_cron_heartbeat` waits for `-u`).
+
+        The row is made here when pan_apps is the only link this database
+        has, so the answer has somewhere to land and the push clocks
+        (`setup_reported`, `errors_reported`, `last_check`) somewhere to run.
+        """
+        if not self._pan_apps_connected():
+            return None
+        if _tables_behind(self.env).intersection(HEARTBEAT_TABLES):
+            return None
+        link = self.current() or self.sudo().create({})
+        body = link._heartbeat_body()
+        link._note_reported(body, now=fields.Datetime.now())
+        return body
+
+    @api.model
+    def _take_carried(self):
+        """pan_apps' answer for `mail_pro`, onto this row.
+
+        A signed entitlement is stored as the own heartbeat stores one
+        (`_store_answer`); pan_apps checked its signature and database id
+        against the same platform key. A refusal (`app_status`) is shown
+        only on a row with no key of its own: one with a key goes back to its
+        own heartbeat, which `carried()` now says no to, and that answer is
+        the one that counts.
+        """
+        Link = self.env['pan.apps.link']
+        payload = Link.entitlement(CARRIED_CODE)
+        now = fields.Datetime.now()
+        link = self.current()
+        if payload is not None:
+            (link or self.sudo().create({}))._store_answer(payload, False, now)
+            return
+        status = Link.app_status(CARRIED_CODE)
+        if not link or link.sudo().key_encrypted or status in CARRIED_NOT_REFUSED:
+            return
+        _logger.warning('[License] Pantalytics refused Mail Pro through pan_apps: %s', status)
+        link.write({
+            'status': 'revoked' if status == 'revoked' else 'invalid',
+            'last_check': now,
+            'last_error': _('Mail Pro on this Odoo instance belongs to another '
+                            'Pantalytics workspace. Remove it there, or connect '
+                            'this Odoo instance to that workspace.')
+            if status == 'owned_elsewhere' else
+            _('Pantalytics did not confirm Mail Pro for this Odoo instance '
+              '(%s).') % status,
+            'entitlement_json': False, 'signature': False, 'valid_until': False,
+        })
+
+    @api.model
+    def _drop_carried(self):
+        """pan_apps was disconnected: the answer it brought no longer stands.
+
+        Only an answer that came through pan_apps is dropped, and that is the
+        one stored without a signature of its own (`_take_carried`); an
+        answer the own heartbeat stored keeps standing. A row with a key of
+        its own then asks its own heartbeat at once; one without goes back to
+        not connected, as Disconnect leaves it."""
+        link = self.current()
+        if not link or not link.entitlement_json or link.signature:
+            return
+        link.write({'entitlement_json': False, 'signature': False, 'valid_until': False})
+        if link.sudo().key_encrypted:
+            link._heartbeat_guarded()
+        else:
+            link.write({'status': 'not_connected', 'plan': False, 'improve': False,
+                        'improve_host': False, 'improve_token': False})
+
+    # -------------------------------------------------------------------------
     # Heartbeat
     # -------------------------------------------------------------------------
 
@@ -876,15 +1250,23 @@ class PanMailLicense(models.Model):
         # The schema first, like the fetch cron (#280): `current()` reads
         # every stored column of the link, so a column `-u` has not added yet
         # was a traceback a day and no heartbeat.
-        if warn_if_schema_behind(self.env, _logger, 'License'):
+        # Since #479, only a table the heartbeat itself needs stops it: with
+        # any other table behind, the heartbeat is how Pantalytics hears so.
+        paused = warn_if_schema_behind(self.env, _logger, 'License')
+        if paused and _tables_behind(self.env).intersection(HEARTBEAT_TABLES):
             return
         # Guarded, like every other caller: a heartbeat that raises would
         # otherwise take the cron's transaction with it, and with it the
         # `setup_reported` / `errors_reported` it had just written, so the
         # fetch cron would push the same report again a minute later.
+        # While pan_apps carries Mail Pro, its own daily heartbeat is the one
+        # that reports for us: a second one the same day would meet the
+        # platform's too_soon, and say nothing the first did not.
         link = self.current()
-        if link:
+        if link and not self.carried():
             link._heartbeat_guarded()
+        if paused:
+            return
         # The net under `pan.mail.account`'s own call: an own app nobody
         # signs in through any more goes, once a day at the latest (#369).
         self.env['pan.mail.provider']._forget_unused_own_registration()
@@ -897,16 +1279,30 @@ class PanMailLicense(models.Model):
 
         Incoming paused over the month's mails asks again on the same clock:
         a card added at Pantalytics, or the 1st of the month, lifts it on the
-        platform, and only an answer brings that here."""
+        platform, and only an answer brings that here.
+
+        pan_apps connected before Mail Pro was installed (Apps, then
+        Activate) has never sent a `mail_pro` section: its connect heartbeat
+        carried none and its next one is a day away. Until it has, this asks
+        pan_apps for one on the next run, with no clock of its own: the
+        `pan.apps.entitlement` row the first section makes ends it, and the
+        platform's floor between two heartbeats bounds it meanwhile."""
+        if self._pan_apps_owes_a_section():
+            self.env['pan.apps.link'].current()._heartbeat_guarded()
+            return
+        if self._pan_apps_waiting():
+            if self._next_retry() <= fields.Datetime.now():
+                self.env['pan.apps.link'].current()._heartbeat_guarded()
+            return
         link = self.current()
-        if (not link or not link.key_encrypted
+        if (not link or not link._reports_in()
                 or link.status not in ENTITLED_STATUSES
                 or (link.is_entitled() and not link.incoming_paused())):
             return
         if link.last_check and fields.Datetime.now() - link.last_check < timedelta(
                 minutes=RETRY_MINUTES):
             return
-        link._heartbeat_guarded()
+        link._report_in()
 
     @api.model
     def _report_setup_if_changed(self):
@@ -925,7 +1321,7 @@ class PanMailLicense(models.Model):
         for as long as it stays down.
         """
         link = self.current()
-        if not link or not link.key_encrypted:
+        if not link or not link._reports_in():
             return
         signature = setup_signature(self._setup_report())
         if signature == (link.setup_reported or ''):
@@ -933,7 +1329,7 @@ class PanMailLicense(models.Model):
         if link.last_check and fields.Datetime.now() - link.last_check < timedelta(
                 seconds=SETUP_PUSH_SECONDS):
             return
-        link._heartbeat_guarded()
+        link._report_in()
 
     @api.model
     def _report_errors_if_new(self):
@@ -948,7 +1344,7 @@ class PanMailLicense(models.Model):
         mailbox failing a hundred times today is one code, reported once.
         """
         link = self.current()
-        if not link or not link.key_encrypted:
+        if not link or not link._reports_in():
             return
         since = fields.Datetime.now() - timedelta(hours=24)
         signature = errors_signature(self._error_report(since))
@@ -957,7 +1353,7 @@ class PanMailLicense(models.Model):
         if link.last_check and fields.Datetime.now() - link.last_check < timedelta(
                 seconds=SETUP_PUSH_SECONDS):
             return
-        link._heartbeat_guarded()
+        link._report_in()
 
     def _heartbeat_guarded(self):
         """A heartbeat that cannot take the caller's transaction down with it."""
@@ -982,12 +1378,7 @@ class PanMailLicense(models.Model):
 
         now = fields.Datetime.now()
         report = self._heartbeat_body()
-        # What this one is about to report, recorded before the answer comes
-        # back rather than after: `_report_setup_if_changed` reads it to know
-        # whether the setup answers have moved since we last said so, and an
-        # attempt that never arrives must not turn into one a minute.
-        self.setup_reported = setup_signature(report['setup'])
-        self.errors_reported = errors_signature(report['errors'])
+        self._note_reported(report)
         try:
             code, body = self._post(
                 '/api/v1/license/heartbeat', report, key=key)
@@ -1047,6 +1438,28 @@ class PanMailLicense(models.Model):
             Error._record('license.heartbeat_failed', detail=problem)
             return
 
+        self._store_answer(payload, signature, now)
+
+    def _note_reported(self, report, now=None):
+        """What a heartbeat is about to report, recorded before the answer
+        comes back rather than after: `_report_setup_if_changed` and
+        `_report_errors_if_new` read it to know whether the answers have moved
+        since we last said so, and an attempt that never arrives must not turn
+        into one a minute. `now` also stamps `last_check`, the clock those two
+        and `_retry_if_stuck` wait on, for a heartbeat pan_apps sends."""
+        vals = {
+            'setup_reported': setup_signature(report.get('setup') or {}),
+            'errors_reported': errors_signature(report.get('errors') or []),
+        }
+        if now:
+            vals['last_check'] = now
+        self.write(vals)
+
+    def _store_answer(self, payload, signature, now):
+        """Keep a verified entitlement on the row: the one place either
+        source writes it, so every reader (`is_entitled`, `mail_usage`,
+        `database_is_copy`, the account page) reads one row whichever way the
+        answer came."""
         status = payload.get('status')
         self.write({
             'status': status if status in dict(STATUS_SELECTION) else 'invalid',
@@ -1136,35 +1549,12 @@ class PanMailLicense(models.Model):
         counts around them, and both are what the customer reads on their own
         Link Coverage screen and routing log.
         """
-        Mailbox = self.env['pan.mail.mailbox'].sudo()
-        mailboxes = Mailbox.search_count([])
         since = fields.Datetime.now() - timedelta(hours=24)
         errors = self._error_report(since)
-        stale = any(e['code'] == 'incoming.sync_stale' for e in errors)
-        rules = self.env['pan.mail.routing.log'].rule_counts_since(since)
-        mails = self._mail_counts_since(since)
         body = {
             'db_uuid': self._db_uuid(),
             'module_version': self._module_version(),
             'odoo_version': release.major_version,
-            'mailboxes_connected': self.env['pan.mail.account'].sudo().search_count(
-                [('connected', '=', True)]),
-            'mails_sent_24h': mails['outgoing'],
-            'mails_received_24h': mails['incoming'],
-            # The meter (#599): whole UTC days, which a second heartbeat on
-            # the same day restates. The two 24h numbers above stay for a
-            # platform from before them.
-            'mails_by_day': self._mails_by_day(),
-            'sync_ok': (not stale and not Mailbox.search_count([('state', '=', 'error')])
-                        if mailboxes else None),
-            # The setup steps as `pan.mail.setup` answers them, which is the
-            # same answer the checklist on the settings page draws. Four
-            # booleans about this database's configuration; a step name can
-            # carry nothing else.
-            'setup': self._setup_report(),
-            'coverage': self.env['pan.mail.coverage'].counts_since(since),
-            'rules': rules[:MAX_RULE_ENTRIES],
-            'corrections': sum(r['corrected'] for r in rules),
             # What failed here in the last day, as codes and counts
             # (`pan.mail.error.CODES`): the server draws one `heartbeat_error`
             # per code, which is how a release that breaks sending for one
@@ -1187,9 +1577,57 @@ class PanMailLicense(models.Model):
             # so an Odoo that changed edition is right the next day.
             'edition': edition(self.env),
         }
+        body.update(self._heartbeat_counts(since, errors))
         if database_sees_a_copy(self.env):
             body['staging'] = True
         return body
+
+    def _heartbeat_counts(self, since, errors):
+        """The counts of the heartbeat, each one only when every table it
+        reads is in step with the code.
+
+        A database behind the code (#479) still sends its heartbeat, so the
+        `schema.behind` in `errors` reaches Pantalytics; a count it cannot
+        read is left out, which the platform reads as "not reported", never
+        as zero. The sync and setup answers read more than one can list, so
+        they wait for a database with nothing behind.
+        """
+        behind = _tables_behind(self.env)
+
+        def fresh(*tables):
+            return not behind.intersection(tables)
+
+        counts = {}
+        Mailbox = self.env['pan.mail.mailbox'].sudo()
+        if fresh('pan_mail_account'):
+            counts['mailboxes_connected'] = self.env['pan.mail.account'].sudo().search_count(
+                [('connected', '=', True)])
+        if fresh('pan_mail_mailbox', 'mail_message'):
+            mails = self._mail_counts_since(since)
+            counts['mails_sent_24h'] = mails['outgoing']
+            counts['mails_received_24h'] = mails['incoming']
+            # The meter (#599): whole UTC days, which a second heartbeat on
+            # the same day restates. The two 24h numbers above stay for a
+            # platform from before them.
+            counts['mails_by_day'] = self._mails_by_day()
+        if not behind:
+            stale = any(e['code'] == 'incoming.sync_stale' for e in errors)
+            mailboxes = Mailbox.search_count([])
+            counts['sync_ok'] = (
+                not stale and not Mailbox.search_count([('state', '=', 'error')])
+                if mailboxes else None)
+            # The setup steps as `pan.mail.setup` answers them, which is the
+            # same answer the checklist on the settings page draws. Four
+            # booleans about this database's configuration; a step name can
+            # carry nothing else.
+            counts['setup'] = self._setup_report()
+        if fresh('mail_message'):
+            counts['coverage'] = self.env['pan.mail.coverage'].counts_since(since)
+        if fresh('pan_mail_routing_log'):
+            rules = self.env['pan.mail.routing.log'].rule_counts_since(since)
+            counts['rules'] = rules[:MAX_RULE_ENTRIES]
+            counts['corrections'] = sum(r['corrected'] for r in rules)
+        return counts
 
     @api.model
     def _error_report(self, since):
@@ -1202,13 +1640,22 @@ class PanMailLicense(models.Model):
         memory, a cron Odoo switched off) is `active` and reads healthy by
         state alone. The form already says it is stale; this says it to us.
         """
-        Mailbox = self.env['pan.mail.mailbox'].sudo()
-        stale = len(Mailbox.search([('state', '=', 'active')]).filtered(
-            lambda mailbox: mailbox._sync_is_stale()))
+        behind = _tables_behind(self.env)
         errors = self.env['pan.mail.error'].codes_since(since)
+        # A stale mailbox reads the mailbox and its cursor; while a table is
+        # behind the code that read is what would fail, so it waits.
+        stale = 0 if behind else len(
+            self.env['pan.mail.mailbox'].sudo().search([('state', '=', 'active')]).filtered(
+                lambda mailbox: mailbox._sync_is_stale()))
         if stale:
             errors = ([{'code': 'incoming.sync_stale', 'count': stale}]
                       + errors)[:MAX_CODES_REPORTED]
+        # Said in this same heartbeat, not only from the ledger: the row is
+        # written on a cursor of its own, which a running cron's transaction
+        # does not see until its next run (#479).
+        if (behind or version_behind(self.env)) and SCHEMA_BEHIND_CODE not in {
+                e['code'] for e in errors}:
+            errors = ([{'code': SCHEMA_BEHIND_CODE, 'count': 1}] + errors)[:MAX_CODES_REPORTED]
         return errors
 
     @api.model
@@ -1280,7 +1727,8 @@ class PanMailLicense(models.Model):
         Pantalytics Mail Pro app (`pan.mail.provider.registration`).
 
         Sent under the installation key the heartbeat uses, so only a
-        connected Odoo can start one. The answer is a single-use state (15
+        connected Odoo can start one: Mail Pro's own, or pan_apps' on a
+        database connected through pan_apps alone (`_pan_apps_key`). The answer is a single-use state (15
         minutes), the app's client id and the platform's redirect URI, where
         Microsoft answers and which sends the browser on to `return_url`.
         Nothing about the person or the mailbox goes out: the address is
@@ -1298,9 +1746,18 @@ class PanMailLicense(models.Model):
         link = self.current()
         key = encryption_utils.decrypt_link_secret(self.env, link.key_encrypted) \
             if link and link.key_encrypted else False
-        if not key or link.status in ('not_connected', 'pending'):
+        if link and link.status in ('not_connected', 'pending'):
+            key = False
+        # Mail Pro's own key while it has a live one; pan_apps' otherwise,
+        # which the platform resolves to the Mail Pro it carries here.
+        apps_key = self._pan_apps_key()
+        start = {'return_url': return_url}
+        if key and (link.status not in DEAD_STATUSES or not apps_key):
+            code, body = link._post(MS_START_PATH, start, key=key)
+        elif apps_key:
+            code, body = self.env['pan.apps.link']._call(MS_START_PATH, start, key=apps_key)
+        else:
             raise UserError(pantalytics_not_connected())
-        code, body = link._post(MS_START_PATH, {'return_url': return_url}, key=key)
         if code == 200 and body.get('status') == 'ok':
             answer = {name: body.get(name) for name in ('state', 'client_id', 'redirect_uri')}
             if all(answer.values()) and str(answer['redirect_uri']).startswith('https://'):

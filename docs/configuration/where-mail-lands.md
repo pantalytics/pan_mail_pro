@@ -17,7 +17,7 @@ it came through.
 Odoo stores a message's document as a model name and a record id, a pointer
 with no foreign key, which cannot be grouped or clicked. And every note, system
 log and internal chat lives in the same table as your customer email. So "show
-me all mail with this customer" has no answer in a standard database. This
+me all mail with this customer" has no answer in standard Odoo. This
 screen is that answer.
 
 Group by mailbox, by direction, or by document to see the shape of your
@@ -44,13 +44,13 @@ arriving safely but nobody is looking at it, because nothing was created for
 anyone to work on. See [Incoming Email Sync](incoming-sync.md) for routing to a
 team.
 
-This report is calculated inside your own database and nothing about it is sent
+This report is calculated inside your own Odoo instance and nothing about it is sent
 anywhere. It is a question you ask, not a history that is stored, so the numbers
 cannot go stale.
 
-## Mail Routing log
+## Mail Log
 
-**Settings → Technical → Email → Mail Pro → Mail Routing**
+**Settings → Technical → Email → Mail Pro → Mail Log**
 
 One row per delivered email, recording which rule placed it, how confident that
 rule was, and every candidate it considered and rejected.
@@ -93,7 +93,7 @@ stopping at the first confident answer:
    `threadId` on Gmail, scoped to the mailbox that saw it
 4. **Subject and participants**: only ever a suggestion, never acted on alone
 
-If a reply lands somewhere unexpected, open its row in Mail Routing: the rule
+If a reply lands somewhere unexpected, open its row in the Mail Log: the rule
 that placed it and the candidates it passed over are both recorded there.
 
 The most common cause is that the original message was never synced, so there

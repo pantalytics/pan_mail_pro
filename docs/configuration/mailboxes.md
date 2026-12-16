@@ -4,7 +4,7 @@ Mailboxes define which email addresses can be used to send and receive emails in
 
 ## Accessing Mailbox Configuration
 
-Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the arrow on step 4 of the checklist)
+Click the **Mailboxes** row of **Settings > Mail Pro**.
 
 ## Mailbox Types
 
@@ -13,27 +13,37 @@ Go to **Settings → Technical → Email → Mail Pro → Mailboxes** (the arrow
 - **Purpose:** Individual user's email
 - **Visibility:** Only the owner
 - **Credentials:** the owner's own sign-in, or on IMAP/SMTP the account's login and password
-- **Creation:** Auto-created when the user connects their account
-  (IMAP/SMTP: created by an administrator, alongside the account)
+- **Creation:** made when the user connects their account (IMAP/SMTP: added
+  by an administrator, alongside the account)
 
 ### Shared Mailbox
 
 - **Purpose:** Team email addresses (sales@, support@, info@)
 - **Visibility:** All users
-- **Credentials (Microsoft 365):** each sender uses their own token, and needs
-  SendAs permission in Microsoft 365
+- **Credentials (Microsoft 365):** the owner's sign-in reads and sends it, so
+  the owner needs **Full Access** and **Send As** on the mailbox in the
+  Microsoft 365 admin center. Give both before you add the mailbox; Exchange
+  can take up to an hour to apply them
 - **Credentials (Gmail):** the address is its own Workspace user, so the
-  mailbox needs no owner. Open it and press **Sign in as this address**, then
-  sign in to Google as that address
+  mailbox needs no owner. Open it, open its **Owner** row and click
+  **Sign In** under the red row, then sign in to Google as that address
 - **Credentials (IMAP/SMTP):** the address has its own account with a login
   and password
 
 ### The notification mailbox
 
-Not a third type: a tick box, **Notification Mailbox**, on the one mailbox
-that sends the system email (user invitations, password resets, activity
-reminders). It sends with its owner's credentials and is required before any
-mailbox may sync.
+Not a third type: a switch, **Notification Mailbox**, under **Advanced** on
+the one mailbox that sends Odoo's system email (user invitations, password
+resets, activity reminders). It sends with its owner's sign-in.
+
+The first administrator to sign in gets their own mailbox switched on as the
+notification mailbox. While no mailbox has the switch on, the administrator's
+own mailbox sends system email to colleagues only; mail to customers waits
+until one is switched on.
+
+To move it, for example to `notifications@` (which has to exist at Microsoft
+or Google first), add that mailbox and switch on **Notification Mailbox**
+there. Only one mailbox has it at a time.
 
 ## Providers
 
@@ -45,24 +55,8 @@ Every mailbox names the provider that services it:
 | Gmail | OAuth 2.0, connected by the user (a shared address is authorized once, on its own) |
 | IMAP / SMTP | Server, login and password, entered by an admin |
 
-### IMAP / SMTP mailboxes
-
-There is no consent screen, so the credentials are entered once per address:
-
-1. Go to **Settings → Technical → Email → Mail Pro → Email Accounts** and create an account.
-2. Set **Provider** to *IMAP / SMTP* and fill in the email address. Known
-   hosters (Soverin) fill in their own servers automatically.
-3. Enter the IMAP server, the SMTP server, the login (defaults to the address)
-   and the password.
-4. Press **Test Connection**. Both halves are checked - a mailbox that can read
-   but not send is not usable.
-5. Leave **Odoo User** empty for a shared address such as `info@`; set it for a
-   person's own mailbox.
-6. Create the mailbox itself with the same address and provider *IMAP / SMTP*.
-
-Mail sent from Odoo is filed in the Sent folder, which is detected from the
-server. If your server names it something unusual, set **Sent Folder** on the
-account.
+An IMAP/SMTP address needs its account first, with server, login and
+password: see [IMAP/SMTP Setup](../getting-started/imap-setup.md).
 
 ## Creating a Mailbox
 
@@ -72,26 +66,36 @@ account.
      Send From dropdown shows, so there is no separate display name
    - **Owner:** The user whose credentials the mailbox sends with (Personal,
      and Shared on Microsoft 365). The type follows from it: an owner on their
-     own address is personal, no owner is shared
+     own address is personal, no owner is shared. A new mailbox starts with
+     you as owner
 3. Save
 
-Once saved, a personal mailbox no longer shows its owner: whoever connected
-the address owns it. To give it to someone else, archive the mailbox and have
-them connect. A shared mailbox keeps **Owner** on its form.
+A new mailbox asks for its owner and nothing else until it is saved. On a
+personal mailbox the owner cannot be changed: whoever connected the address
+owns it. To give it to someone else, archive the mailbox and have them
+connect. A shared mailbox keeps its owner editable on the **Owner** level.
+
+The mailbox made at your first sign-in starts with its sync off. **Start Sync**
+switches it on, and so does the first mail you send to a customer from it, so
+the answers come in.
 
 There is nothing to test by hand. Mail Pro checks every hour who can read and
 send from the mailbox, and if a send fails, the email says why.
 
-## Mailbox Settings
+## The mailbox page
 
-| Field | Description |
-|-------|-------------|
-| Mailbox | The address to send from, and the label in every dropdown |
-| Type | Personal or Shared, derived from the owner |
-| Notification Mailbox | Ticked on the one mailbox that sends the system email |
-| Owner | The user whose credentials are used. Shown on a shared mailbox only |
-| Sync level | How much of the mailbox is read; replies to Odoo's own mail always are |
-| Team | Alias for routing incoming emails |
+The page is grouped rows: a label, a grey value and a chevron. A row opens
+its own level; a red count marks only what is broken, and the level says why
+with the fix as a row under it.
+
+| Row | What it holds |
+|-----|---------------|
+| Owner | The user whose credentials are used, and Signed In As. A sign-in that does not work shows its reason in red with **Sign In** under it |
+| Sync | On or off. Its level holds the Sync switch, the Sync Level (how much of the mailbox is read; replies to Odoo's own mail always are), Import From, Last Run, Runs and **Run Now** |
+| Routing | Where a new conversation goes: a team's alias, or the sender's contact when empty |
+| Mail Log | Where each incoming mail landed and why; the value counts today's |
+| Advanced | Notification Mailbox (the one mailbox that sends the system email), Access (who can read and send, with **Check Now**) and Errors |
+| Archive | A red row at the end. Mail Pro stops reading and sending with the address |
 
 ## Order in the Inbox
 

@@ -3,17 +3,15 @@
 //
 // The slider is Bootstrap's `form-range`, so its thumb, track and focus ring
 // are the theme's in both colour schemes. What is ours is the intro above it,
-// the stop names under it and the grid: a 1px rule for depth, green only for
-// "in Odoo".
+// the stop names under it and the grid: a 1px rule for depth, and the
+// accent for "in Odoo". Nothing green: green says "fine", and a mark says
+// "in", not "fine".
 
 // Light and dark: Odoo compiles this file once per colour scheme, see the
 // palette at the top of conversation_view.scss.
 $mailpro-dark: if(global-variable-exists(o-webclient-color-scheme),
                   $o-webclient-color-scheme == dark, false);
 $mailpro-ink: if($mailpro-dark, #fff, #001d21);
-// The done dot's green, the one colour that means the same in both schemes.
-$mailpro-sync-yes: #1f9d63;
-$mailpro-sync-yes-ink: if($mailpro-dark, #5cc996, #157a4b);
 // The Inbox's muted grey and accent text (conversation_view.scss): both clear
 // 4.5:1 on either scheme's page, which the theme's primary does not in dark.
 $mailpro-sync-muted: if($mailpro-dark, #99a5a6, #5c6570);
@@ -121,6 +119,14 @@ $mailpro-sync-flash: 0.4s;
         }
     }
 
+    // A phone has no room for four names side by side: only the chosen one
+    // is written under the track, the grid below says what it means.
+    @media (max-width: 575.98px) {
+        .o_mailpro_sync_stop:not(.o_mailpro_sync_stop_on) {
+            visibility: hidden;
+        }
+    }
+
     .o_mailpro_sync_grid {
         width: 100%;
         margin-top: 1rem;
@@ -223,12 +229,19 @@ $mailpro-sync-flash: 0.4s;
     }
 
     .o_mailpro_sync_on {
-        background: rgba($mailpro-sync-yes, 0.16);
-        color: $mailpro-sync-yes-ink;
+        background: rgba($mailpro-sync-accent, 0.14);
+        color: $mailpro-sync-accent;
     }
 
     .o_mailpro_sync_off {
         border: 1.5px dashed rgba($mailpro-ink, 0.35);
+    }
+
+    // The row no stop brings in: a word, not an empty mark waiting for a
+    // stop that never comes (#513).
+    .o_mailpro_sync_no {
+        font-size: 0.82rem;
+        color: $mailpro-sync-muted;
     }
 
     // A row whose Odoo mark just changed: a bar at its start and the mark
@@ -258,4 +271,10 @@ $mailpro-sync-flash: 0.4s;
     0% { transform: scale(0.6); }
     60% { transform: scale(1.18); }
     100% { transform: scale(1); }
+}
+
+// On the Sync Level level the slider sits under the rows (Set By): one
+// width for every block on a level, the rows' own.
+.o_mailpro_level .o_mailpro_sync_level {
+    max-width: 46rem;
 }

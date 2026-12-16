@@ -33,6 +33,8 @@ def _disable_smtp_servers(env):
             'still work. It is disabled when the first mailbox is created.'
         )
 
+    _open_settings_after_install(env)
+
     # Enable "Use Leads" in CRM settings
     # Mail Pro requires leads for incoming email routing
     try:
@@ -43,6 +45,23 @@ def _disable_smtp_servers(env):
             _logger.info('[Mail Pro] Enabled "Use Leads" in CRM settings')
     except Exception as e:
         _logger.warning(f'[Mail Pro] Could not enable Use Leads: {e}')
+
+
+def _open_settings_after_install(env):
+    """Land an Apps install on Settings, Mail Pro, where the setup steps are.
+
+    Without it the install reloads onto the first app on the home screen
+    (Discuss, on a fresh database), and nothing says where setup lives.
+    `ir.module.module.next()` runs the open `ir.actions.todo` after an
+    install; this is that row, made here and not in a data file so an
+    upgrade never makes it again. A reinstall over mailboxes is already set
+    up and gets none.
+    """
+    if env['pan.mail.mailbox'].with_context(active_test=False).search_count([]):
+        return
+    action = env.ref('pan_mail_pro.action_pan_mail_settings_after_install', raise_if_not_found=False)
+    if action:
+        env['ir.actions.todo'].create({'action_id': action.id, 'sequence': 1})
 
 
 def _restore_smtp_servers(env):

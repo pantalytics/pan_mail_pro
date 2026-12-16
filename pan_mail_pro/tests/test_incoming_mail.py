@@ -11,12 +11,18 @@ from odoo.tests import TransactionCase, tagged
 from odoo.tools import mute_logger
 import unittest
 
+from freezegun import freeze_time
+
+from psycopg2 import errors as pg_errors
+
 from odoo.addons.pan_mail_pro.models.mail_provider_client import (
     FOLDER_INBOX,
     FOLDER_SENT,
     ThrottledError,
 )
-from odoo.addons.pan_mail_pro.models.pan_mail_fetcher import INTERNAL_DOMAINS_CTX
+from odoo.addons.pan_mail_pro.models.pan_mail_fetcher import (
+    INTERNAL_DOMAINS_CTX, LATE_LISTING_MINUTES,
+)
 from odoo.addons.pan_mail_pro.models.pan_mail_mailbox import (
     IDLE_WRITE_EVERY_MINUTES, SYNC_FAILURE_LIMIT,
 )
@@ -699,6 +705,79 @@ class TestThrottleInsideABatch(TransactionCase):
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
+class TestConcurrentUpdate(TransactionCase):
+    """`could not serialize access due to concurrent update`, seen in the
+    ledgers of two instances as `incoming.message_failed`.
+
+    Another transaction wrote a row this run writes too. The message is
+    fine and so is the mailbox, and the same transaction cannot get past it.
+    So the run is taken back whole, cursor included, and nothing is counted
+    or recorded: the next run reads the same mail again.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env['pan.mail.domain'].set_domains(['gate-fixture.test'])
+        cls.processor = cls.env['pan.mail.fetcher']
+        cls.mailbox = cls.env['pan.mail.mailbox'].create({
+            'email': 'inbox@company.test',
+            'state': 'active',
+        })
+        cls.mailbox.last_sync_date = datetime(2026, 5, 12, 9, 0, 0)
+
+    def _run(self, action):
+        messages = [{
+            'provider_message_id': f'g{n}',
+            'message_id': f'<msg-{n}@test>',
+            'subject': f'Message {n}',
+            'date': datetime(2026, 5, 12, 10, n, 0),
+        } for n in (1, 2)]
+        env = self.env
+
+        def fake_process_message(self_, mailbox, message, folder):
+            if message['provider_message_id'] == 'g2':
+                raise pg_errors.SerializationFailure(
+                    'could not serialize access due to concurrent update')
+            env['res.partner'].create({'name': 'landed-before-the-conflict'})
+            return True
+
+        with patch.object(type(self.env['microsoft.graph.client']), 'fetch_messages',
+                          return_value=messages, autospec=True), \
+             patch.object(type(self.processor), '_process_message', fake_process_message), \
+             patch.object(type(self.mailbox), '_has_working_credentials',
+                          return_value=True, autospec=True), \
+             patch.object(type(self.env['pan.mail.setup']), 'is_ready',
+                          return_value=True, autospec=True):
+            return action()
+
+    def test_the_cron_takes_the_run_back_and_counts_nothing(self):
+        before = self.mailbox.last_sync_date
+        self._run(self.processor._cron_fetch_incoming_mail)
+
+        self.assertEqual(self.mailbox.last_sync_date, before,
+                         'the cursor did not move past the message that met the conflict')
+        self.assertFalse(self.env['res.partner'].search(
+            [('name', '=', 'landed-before-the-conflict')]),
+            'the pass is taken back whole, so the next run reads it all again')
+        self.assertEqual(self.mailbox.state, 'active')
+        self.assertFalse(self.mailbox.sync_failure_count)
+        self.assertFalse(self.mailbox.sync_retry_at)
+        self.assertFalse(self.mailbox.error_message)
+        self.assertFalse(self.env['pan.mail.error'].search(
+            [('mailbox_id', '=', self.mailbox.id)]))
+
+    def test_sync_now_lets_odoo_retry_the_click(self):
+        """A request that meets one is retried by Odoo itself, from the
+        top; turning it into a failure sentence would stop that."""
+        with self.assertRaises(pg_errors.SerializationFailure):
+            self._run(self.mailbox.action_sync_now)
+        self.assertFalse(self.mailbox.sync_failure_count)
+        self.assertFalse(self.env['pan.mail.error'].search(
+            [('mailbox_id', '=', self.mailbox.id)]))
+
+
+@tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestTransientSyncFailures(TransactionCase):
     """Issue #82: one bad minute at the provider is not a broken mailbox.
 
@@ -722,6 +801,9 @@ class TestTransientSyncFailures(TransactionCase):
     def _run(self, failing=True):
         Mailbox = type(self.mailbox)
         IncomingProcessor = type(self.processor)
+        # The backoff a failed run set has run out, as it would have by the
+        # cron's next turn at this mailbox.
+        self.mailbox.sync_retry_at = False
 
         def fake_process_mailbox(self_, mailbox):
             if failing:
@@ -746,13 +828,14 @@ class TestTransientSyncFailures(TransactionCase):
         self.assertEqual(self.mailbox.sync_failure_count, 1)
         self.assertIn('503', self.mailbox.error_message)
 
-    def test_it_gives_up_once_the_failures_stop_looking_temporary(self):
+    def test_it_calls_it_broken_once_the_failures_stop_looking_temporary(self):
         with mute_logger('odoo.addons.pan_mail_pro.models.pan_mail_fetcher'):
             for _ in range(SYNC_FAILURE_LIMIT):
                 self._run()
 
         self.assertEqual(self.mailbox.state, 'error')
         self.assertEqual(self.mailbox.sync_failure_count, SYNC_FAILURE_LIMIT)
+        self.assertTrue(self.mailbox.sync_enabled, 'broken is not off: it keeps trying')
 
     def test_a_mailbox_in_error_is_still_read(self):
         """The half that made it permanent. A mailbox that can still be read
@@ -887,15 +970,63 @@ class TestPerFolderCursor(MailProTestCase):
                          datetime(2026, 5, 12, 10, 0))
 
     def test_an_idle_folder_inside_the_window_holds_its_cursor(self):
-        """#471: the jump to now() is a write on the mailbox row, so an empty
-        folder whose cursor moved less than IDLE_WRITE_EVERY_MINUTES ago stays
-        put. One older than that still jumps (the test above)."""
-        recent = fields.Datetime.now() - timedelta(minutes=IDLE_WRITE_EVERY_MINUTES - 1)
+        """#471: the move is a write, so an empty folder whose cursor is less
+        than IDLE_WRITE_EVERY_MINUTES behind the margin stays put. One older
+        than that still moves (the test above)."""
+        recent = fields.Datetime.now() - timedelta(
+            minutes=LATE_LISTING_MINUTES + IDLE_WRITE_EVERY_MINUTES - 1)
         self.mailbox.write({'last_sent_sync_date': recent})
 
         self._sync({FOLDER_INBOX: [self._msg(1, datetime(2026, 5, 12, 10, 0))]})
 
         self.assertEqual(self.mailbox.last_sent_sync_date, recent)
+
+    def test_a_mail_listed_late_is_not_stepped_over(self):
+        """The provider stamps a mail, lists nothing, and lists it a minute
+        later. Both folders, with their own cursor and without one."""
+        for own in (datetime(2026, 7, 10), False):
+            with self.subTest(sent_cursor=own), \
+                    freeze_time('2026-09-08 12:00:30') as clock:
+                self.mailbox._write_sync_state({
+                    'last_sync_date': datetime(2026, 9, 8, 9), 'last_sent_sync_date': own})
+                stamped = datetime(2026, 9, 8, 12, 0, 28)
+                self._sync({})
+                clock.tick(timedelta(minutes=1))
+                self._sync({})
+                self.assertLess(self.since[FOLDER_INBOX], stamped)
+                self.assertLess(self.since[FOLDER_SENT], stamped)
+                self.assertEqual(self.mailbox.last_sync_date, datetime(2026, 9, 8, 11, 50, 30))
+
+                # Mail arrives in the inbox; the Sent folder keeps its own place.
+                self._sync({FOLDER_INBOX: [self._msg(1, stamped)]})
+                self._sync({})
+                self.assertEqual(self.since[FOLDER_INBOX], stamped)
+                self.assertLess(self.since[FOLDER_SENT], stamped)
+
+    def test_a_quiet_hour_writes_the_cursor_a_handful_of_times(self):
+        with freeze_time('2026-09-08 12:00:00') as clock:
+            self.mailbox._write_sync_state({
+                'last_sync_date': datetime(2026, 9, 8, 11),
+                'last_sent_sync_date': datetime(2026, 9, 8, 11)})
+            seen = set()
+            for _minute in range(60):
+                self._sync({})
+                seen.add(self.mailbox.last_sync_date)
+                clock.tick(timedelta(minutes=1))
+        self.assertLessEqual(len(seen), 60 // IDLE_WRITE_EVERY_MINUTES)
+        self.assertEqual(sorted(seen)[0], datetime(2026, 9, 8, 11, 50))
+
+    def test_an_empty_run_never_moves_the_cursor_back(self):
+        """Skip Missed Mail puts the cursors at now: the mail before it was
+        left out on purpose, and the margin must not bring it in."""
+        with freeze_time('2026-09-08 12:00:00') as clock:
+            self.mailbox._write_sync_state({'last_sync_date': datetime(2026, 9, 8, 12),
+                                            'last_sent_sync_date': False})
+            for _minute in range(20):
+                self._sync({})
+                self.assertGreaterEqual(self.mailbox.last_sync_date, datetime(2026, 9, 8, 12))
+                self.assertGreaterEqual(self.mailbox.last_sent_sync_date, datetime(2026, 9, 8, 12))
+                clock.tick(timedelta(minutes=1))
 
     def test_an_idle_run_inside_the_window_writes_no_mailbox(self):
         """#471: the cron wrote every mailbox every minute, and that write

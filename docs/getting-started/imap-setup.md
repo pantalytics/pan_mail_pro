@@ -3,21 +3,18 @@
 Use this when your mail is not at Microsoft 365 or Google Workspace: Soverin,
 Fastmail, your own mail server, or any host that offers IMAP and SMTP.
 
-An IMAP mailbox has no consent screen, so there is no app registration and no
-global credential to configure. Each mailbox is given a server, a login and a
-password once.
+There is no app to register and no sign-in screen. Each address gets a
+server, a login and a password once, entered by an administrator.
 
-## Step 1: Create the account
+Before you start, connect this Odoo to Pantalytics: the **Pantalytics
+Account** row of **Settings > Mail Pro**.
 
-1. Go to **Settings → Mail Pro** and press the arrow on step 1, which opens the account list (the same list sits under **Settings → Technical → Email → Mail Pro → Email Accounts**, visible in developer mode)
-2. Create a new account
-3. Set **Provider** to *IMAP / SMTP*
-4. Fill in the email address
+## Step 1: Your own account
 
-Known hosters fill in their own servers automatically: typing a `@soverin.net`
-address sets the Soverin servers and ports for you. Anything else is typed in.
-
-## Step 2: Enter the servers
+1. Go to **Settings > Mail Pro** and click **Email Provider**
+2. Set **Provider** to **Other (IMAP/SMTP)** and click **Sign In**. Your own
+   account opens, with your address filled in
+3. Enter the servers and the password:
 
 | Field | Typical value |
 |-------|---------------|
@@ -30,62 +27,55 @@ address sets the Soverin servers and ports for you. Anything else is typed in.
 | Login | defaults to the email address |
 | Password | the mailbox password, or an app password |
 
-If your host requires an **app-specific password** (most do when two-factor
-authentication is on), generate one there and use it here. A normal account
-password will simply be refused.
+Known hosts fill in their own servers: a `@soverin.net` address sets the
+Soverin servers and ports for you.
 
-## Step 3: Test the connection
+If your host requires an **app password** (most do with two-factor
+authentication on), create one there and use it here. A normal password is
+refused.
 
-Press **Test Connection**.
+4. Save, then click **Test Connection**. It checks reading and sending both
 
-Both halves are checked, reading and sending, because a mailbox that can read
-but not send is broken in a way you would otherwise only discover the first time
-someone tries to reply to a customer.
+## Step 2: Internal domains and your mailbox
 
-## Step 4: Decide whether it has an owner
+1. On **Settings > Mail Pro**, open **Email Provider**, click **Internal
+   Domains** and add your company's mail domain. Nothing syncs until this
+   list has an entry
+2. Open the **Mailboxes** row, click **New**, and add your own address with
+   yourself as **Owner**. It syncs from then on
+3. Open the mailbox, and under **Advanced** switch on **Notification
+   Mailbox** if Odoo's system email should go out from it
 
-**Leave Odoo User empty** for a shared address such as `info@` or `sales@`. The
-address is then its own account, visible to everyone, sending with its own
-credentials.
+## Colleagues and shared addresses
 
-**Set Odoo User** for a person's own mailbox. It then behaves as a personal
-mailbox: only that user sees it in the composer.
+Colleagues cannot connect an IMAP mailbox themselves. For each address, an
+administrator adds an account under **Settings > Technical > Email > Mail Pro
+> Email Accounts** (developer mode), the same way as step 1:
 
-## Step 5: Create the mailbox
+- **Set Odoo User** for a person's own mailbox. Only that user sees it in the
+  composer.
+- **Leave Odoo User empty** for a shared address such as `info@` or `sales@`.
+  The address is its own account, visible to everyone.
 
-1. Go to **Settings → Technical → Email → Mail Pro → Mailboxes**
-2. Create a mailbox with the same address
-3. Set **Provider** to *IMAP / SMTP*
-4. Configure sending and incoming sync as described in
-   [Mailboxes](../configuration/mailboxes.md)
-
-Mailboxes on all three providers live in that one list.
+Then add the mailbox with the same address from the **Mailboxes** row. See
+[Mailboxes](../configuration/mailboxes.md).
 
 ## The Sent folder
 
-Plain SMTP does not file a copy of what it sends, so Mail Pro appends the sent
-copy to your Sent folder itself. That is why mail sent from Odoo also shows up
-in your own mail client.
+Plain SMTP does not file a copy of what it sends, so Mail Pro puts the copy
+in your Sent folder itself. That is why mail sent from Odoo shows up in your
+own mail client too.
 
-The folder is detected from the server's `\Sent` special-use flag. When a server
-names it something unusual, override it with **Sent Folder** on the account.
-
-Filing the copy is best-effort: if the append fails the mail has still been
-delivered, so it is logged rather than treated as a send failure.
+Mail Pro finds the folder from the server's `\Sent` flag. If your server names
+it differently, set **Sent Folder** on the account. If filing the copy fails,
+the mail was still delivered; it is logged, not reported as a failed send.
 
 ## Known limitations
 
-**Threading.** IMAP gives no thread identifier, so Mail Pro threads on the
-`References` chain of the message itself. This is standard RFC 5322 behaviour
-and works across mail clients: it just means that a correspondent whose client
-strips those headers starts a new thread.
+**Threading.** IMAP has no thread id, so Mail Pro threads on the `References`
+header of each mail. A correspondent whose mail client strips that header
+starts a new thread.
 
-**Sync granularity.** The IMAP `SEARCH SINCE` command only understands dates,
-not times, and it uses the server's clock. Mail Pro therefore asks for a wider
-window than it needs and narrows it in Odoo. You may see the sync look at
-messages it then skips; that is expected.
-
-## Next Steps
-
-Proceed to [Mailboxes](../configuration/mailboxes.md) to configure sending and
-incoming sync.
+**Sync window.** IMAP searches by date, not time, on the server's clock. Mail
+Pro asks for a wider window and narrows it in Odoo, so the sync may look at
+mails it then skips. That is expected.

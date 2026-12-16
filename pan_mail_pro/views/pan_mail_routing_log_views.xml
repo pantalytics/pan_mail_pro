@@ -5,18 +5,19 @@
         <field name="name">pan.mail.routing.log.list</field>
         <field name="model">pan.mail.routing.log</field>
         <field name="arch" type="xml">
-            <list string="Mail Routing" create="false"
+            <list string="Mail Log" create="false"
                   decoration-warning="needs_review and not reviewed"
                   decoration-muted="reviewed">
                 <field name="date"/>
                 <field name="mailbox_id"/>
                 <field name="email_from" string="From"/>
                 <field name="subject"/>
+                <!-- Colour only where something wants a person: a mail
+                     that found no record. A new record is the system
+                     working, so it is grey like a link. -->
                 <field name="outcome" widget="badge"
-                       decoration-success="outcome == 'threaded'"
-                       decoration-info="outcome == 'created'"
                        decoration-warning="outcome == 'fallback'"/>
-                <field name="target_name" string="Landed on"/>
+                <field name="landed_on" string="Landed On"/>
                 <field name="rule" optional="show"/>
                 <field name="confidence" optional="hide"/>
                 <field name="candidate_count" string="Candidates" optional="hide"/>
@@ -32,11 +33,11 @@
         <field name="name">pan.mail.routing.log.form</field>
         <field name="model">pan.mail.routing.log</field>
         <field name="arch" type="xml">
-            <form string="Mail Routing" create="false">
+            <form string="Mail Log" create="false">
                 <header>
                     <button name="action_open_target" type="object"
                             string="Open Destination" class="btn-primary"
-                            invisible="not model"/>
+                            invisible="not landed_on"/>
                     <button name="action_open_suggestion" type="object"
                             string="Open Suggestion"
                             invisible="not suggested_model"/>
@@ -57,7 +58,7 @@
                         </group>
                         <group string="Decision">
                             <field name="outcome" readonly="1"/>
-                            <field name="target_name" readonly="1"/>
+                            <field name="landed_on" readonly="1"/>
                             <field name="rule" readonly="1"/>
                             <field name="confidence" readonly="1"/>
                             <field name="thread_id" readonly="1"/>
@@ -94,7 +95,7 @@
         <field name="name">pan.mail.routing.log.search</field>
         <field name="model">pan.mail.routing.log</field>
         <field name="arch" type="xml">
-            <search string="Mail Routing">
+            <search string="Mail Log">
                 <field name="subject"/>
                 <field name="email_from"/>
                 <field name="target_name"/>
@@ -102,11 +103,11 @@
                 <filter name="needs_review" string="Needs Review"
                         domain="[('needs_review', '=', True), ('reviewed', '=', False)]"/>
                 <separator/>
-                <filter name="outcome_threaded" string="Linked"
+                <filter name="outcome_threaded" string="On an Existing Record"
                         domain="[('outcome', '=', 'threaded')]"/>
-                <filter name="outcome_created" string="New Record"
+                <filter name="outcome_created" string="On a New Record"
                         domain="[('outcome', '=', 'created')]"/>
-                <filter name="outcome_fallback" string="No Match"
+                <filter name="outcome_fallback" string="On the Contact"
                         domain="[('outcome', '=', 'fallback')]"/>
                 <separator/>
                 <filter name="today" string="Today"
@@ -130,7 +131,7 @@
 
     <!-- Action -->
     <record id="action_pan_mail_routing_log" model="ir.actions.act_window">
-        <field name="name">Mail Routing</field>
+        <field name="name">Mail Log</field>
         <field name="res_model">pan.mail.routing.log</field>
         <field name="view_mode">list,form</field>
         <field name="help" type="html">
@@ -138,14 +139,16 @@
         </field>
     </record>
 
-    <!-- Menu: Settings → Technical → Email → Mail Routing.
-         Mailbox Manager for the same reason as Mailboxes: the ACL already
-         says they may read and work this log. -->
+    <!-- Menu: Settings → Technical → Email → Mail Pro → Mail Log, a
+         day-to-day screen beside Mailboxes, Runs and Issues (the Mail Pro
+         canvas, B2). It carried the administrator group up to 19.0.7.x and
+         developer mode from 19.0.51.0.0, and the loader only removes a
+         group named with a minus, so both are named. -->
     <menuitem id="menu_pan_mail_routing_log"
-              name="Mail Routing"
+              name="Mail Log"
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_routing_log"
               sequence="50"
-              groups="pan_mail_pro.group_mail_mailbox_manager"/>
+              groups="-base.group_system,-base.group_no_one,pan_mail_pro.group_mail_mailbox_manager"/>
 
 </odoo>

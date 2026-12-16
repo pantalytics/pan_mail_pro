@@ -92,6 +92,10 @@ class PanMailMailboxAccess(models.Model):
         `can_read` is always the check's to write. `can_send` only where the
         check could answer it: an `unknown` from the check leaves what a
         real send last said, which is better evidence than no evidence.
+
+        An outage is not a refusal (`outage`): a question the provider was
+        down for keeps its last answer and the sentence that goes with it.
+        Only a pair never checked before has the outage itself to show.
         """
         row = self._row(mailbox, account)
         vals = {
@@ -99,6 +103,14 @@ class PanMailMailboxAccess(models.Model):
             'checked_date': fields.Datetime.now(),
             'error': answer.get('error') or False,
         }
+        if answer.get('outage'):
+            if answer['can_read'] == 'unknown':
+                del vals['can_read']
+            if row.checked_date and 'no' not in (answer['can_read'], answer['can_send']):
+                if row.can_read == 'no' and answer['can_read'] == 'yes':
+                    vals['error'] = False
+                else:
+                    del vals['error']
         if answer['can_send'] != 'unknown':
             vals['can_send'] = answer['can_send']
         row.write(vals)
