@@ -144,6 +144,16 @@ class TestMicrosoftLadder(TransactionCase):
         self.assertIn('no mailbox at info@ticomit.test', answer['error'])
         self.assertEqual(len(fake.paths), 1)
 
+    def test_a_user_without_a_mailbox_is_not_called_a_group(self):
+        """notifications@ was made as a user, so the address exists and
+        "does not exist" sent the administrator looking for nothing."""
+        fake = GraphFake(graph_refusal('MailboxNotEnabledForRESTAPI', 404))
+        answer = self._inspect(fake, 'notifications@emovr.test')
+        self.assertEqual((answer['kind'], answer['can_read'], answer['can_send']),
+                         ('none', 'no', 'no'))
+        self.assertEqual(answer['error'], 'notifications@emovr.test is a user in '
+                                          'Microsoft 365 without a mailbox.')
+
     def test_a_room_is_not_an_address_mail_leaves_from(self):
         fake = GraphFake(graph_response(200, {'id': 'x'}),
                          graph_response(200, {'value': 'room'}))

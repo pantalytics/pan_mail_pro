@@ -87,8 +87,8 @@ MAIL_USERS='alice:secret@company.test,bob:secret@company.test'
 
 cleanup() {
     if [ -z "${KEEP_DB:-}" ]; then
-        docker rm -f "$DB" >/dev/null 2>&1 || true
-        docker rm -f "$MAIL" >/dev/null 2>&1 || true
+        docker rm -fv "$DB" >/dev/null 2>&1 || true
+        docker rm -fv "$MAIL" >/dev/null 2>&1 || true
         docker network rm "$NET" >/dev/null 2>&1 || true
     fi
 }
@@ -99,7 +99,7 @@ trap cleanup EXIT
 # where there are no service containers. 16 for every series: 20 uses
 # any_value(), which Postgres added in 16, and 18 and 19 run on 16 as well.
 # ---------------------------------------------------------------------------
-docker rm -f "$DB" >/dev/null 2>&1 || true
+docker rm -fv "$DB" >/dev/null 2>&1 || true
 docker network create "$NET" >/dev/null 2>&1 || true
 docker run -d --name "$DB" --network "$NET" \
     -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD=odoo -e POSTGRES_DB=postgres \
@@ -123,7 +123,7 @@ docker exec "$DB" pg_isready -h localhost -U odoo >/dev/null
 # ---------------------------------------------------------------------------
 # GreenMail. Same network as Odoo, so the test reaches it by container name.
 # ---------------------------------------------------------------------------
-docker rm -f "$MAIL" >/dev/null 2>&1 || true
+docker rm -fv "$MAIL" >/dev/null 2>&1 || true
 docker run -d --name "$MAIL" --network "$NET" \
     -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.startup.timeout=60000 -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=${MAIL_USERS}" \
     "$MAIL_IMAGE" >/dev/null

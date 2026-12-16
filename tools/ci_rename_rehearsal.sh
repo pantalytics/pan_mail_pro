@@ -62,7 +62,7 @@ PAN_APPS_DIR=$(mktemp -d)
 "$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR" "$SERIES"
 cleanup() {
     if [ -z "${KEEP_DB:-}" ]; then
-        docker rm -f "$DB" >/dev/null 2>&1 || true
+        docker rm -fv "$DB" >/dev/null 2>&1 || true
         docker network rm "$NET" >/dev/null 2>&1 || true
     fi
     [ -n "$OLD_ADDONS" ] && rm -rf "$OLD_ADDONS"
@@ -71,7 +71,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker rm -f "$DB" >/dev/null 2>&1 || true
+docker rm -fv "$DB" >/dev/null 2>&1 || true
 docker network create "$NET" >/dev/null 2>&1 || true
 docker run -d --name "$DB" --network "$NET" \
     -e POSTGRES_USER=odoo -e POSTGRES_PASSWORD=odoo -e POSTGRES_DB=postgres \
