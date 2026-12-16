@@ -2427,6 +2427,13 @@ export class ConversationView extends Component {
         return !!this.state.selected?.model && this.state.conversation.can_post !== false;
     }
 
+    /** The server said no to posting here, on a tab that would carry Reply
+     * or Log note: one line says so where the button would be. */
+    get cannotPost() {
+        return !!this.state.selected?.model && this.state.conversation.can_post === false
+            && ["mail", "all"].includes(this.state.tab);
+    }
+
     /** The number beside a tab, drawn only when there is one. */
     tabCount(tab) {
         if (tab === "files") {
@@ -2929,9 +2936,11 @@ export class ConversationView extends Component {
         // Said out loud, the way "Draft saved." is: the button that was
         // pressed is gone with the composer, and the message appearing in
         // the thread is something a screen reader is never told about.
-        this.notification.add(
-            this.composer.state.mode === "note" ? _t("Note logged.") : _t("Email sent."),
-            { type: "success" });
+        const mode = this.composer.state.mode;
+        if (mode !== "reply") {
+            this.notification.add(
+                mode === "note" ? _t("Note logged.") : _t("Email sent."), { type: "success" });
+        }
         // Send left with the composer; the conversation's head is what the
         // keyboard goes back to, or New email when a new mail leaves no head.
         this.focusAfterRender([".o_mailpro_conversation_title", ".o_mailpro_new"]);
@@ -2948,6 +2957,25 @@ export class ConversationView extends Component {
             this.readConversation({ openNewest: true }),
             this.refresh({ keepSelection: true }),
         ]);
+        if (mode === "reply") {
+            // Read off the row it made: a reply still in the mail queue
+            // wears Sending, and a toast saying "sent" beside it is two
+            // answers at once.
+            this.notification.add(
+                this.newestSending() ? _t("Sending.") : _t("Email sent."), { type: "success" });
+        }
+    }
+
+    /** Whether the newest mail of the open conversation is still queued. */
+    newestSending() {
+        const messages = this.state.conversation?.messages || [];
+        let newest = null;
+        for (const message of messages) {
+            if (!newest || message.id > newest.id) {
+                newest = message;
+            }
+        }
+        return Boolean(newest?.sending);
     }
 
     /**

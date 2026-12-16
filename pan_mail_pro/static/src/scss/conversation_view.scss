@@ -1264,6 +1264,12 @@ $mailpro-band-gutter: 3.5rem;
         font-size: 0.8125rem;
         line-height: 1.6;
         color: $mailpro-ink-soft;
+        // A long link or an unbroken string breaks at the card's edge
+        // instead of running past it and out of sight.
+        max-width: 100%;
+        overflow-wrap: anywhere;
+
+        pre { white-space: pre-wrap; }
     }
 
     // In line with the body it is about.
@@ -1350,6 +1356,15 @@ $mailpro-band-gutter: 3.5rem;
         // for a pane. One column here, so a value is never half a word.
         .o_inner_group { grid-template-columns: minmax(0, 1fr) !important; }
 
+        // And the groups themselves one under the other: Bootstrap's
+        // `col-lg-6` puts two of them side by side from a window's width,
+        // which in a pane of 20rem cut every value off at the right.
+        .o_group > .o_inner_group {
+            flex: 0 0 100% !important;
+            width: 100% !important;
+            max-width: 100% !important;
+        }
+
         // The form's statusbar buttons render inside the pane, and one of
         // them is a filled primary. Four actions on the right, the loudest of
         // them not Reply, is not "one primary action per screen". They stay
@@ -1403,6 +1418,13 @@ $mailpro-band-gutter: 3.5rem;
     .o_mailpro_zoomed .o_mailpro_odoo_record .o_inner_group,
     .o_mailpro_zoom_leaving .o_mailpro_odoo_record .o_inner_group {
         grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+
+    .o_mailpro_zoomed .o_mailpro_odoo_record .o_group > .o_inner_group,
+    .o_mailpro_zoom_leaving .o_mailpro_odoo_record .o_group > .o_inner_group {
+        flex: 0 0 50% !important;
+        width: 50% !important;
+        max-width: 50% !important;
     }
 
 
