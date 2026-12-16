@@ -375,6 +375,26 @@ class TestLinkPicker(TransactionCase):
         rows = self.Conversation.link_targets(search='Contact')
         self.assertEqual(rows[0]['model'], 'res.partner')
 
+    def test_a_search_for_a_customer_name_finds_the_customer(self):
+        """New email: a hurried reader types the customer, not "Contact".
+
+        The row names the record, so it answers both steps at once.
+        """
+        rows = self.Conversation.link_targets(search='Vandermolen')
+        found = {(row['model'], row.get('res_id')) for row in rows if row.get('record')}
+        self.assertIn(('res.partner', self.customer.id), found)
+        self.assertIn(('res.partner', self.contact.id), found)
+        self.assertNotIn(('res.partner', self.other.id), found)
+        record = next(row for row in rows if row.get('res_id') == self.customer.id)
+        self.assertEqual(record['label'], self.customer.display_name)
+        self.assertTrue(record['model_label'])
+        self.assertFalse(record.get('unlink'))
+
+    def test_a_search_finds_a_lead_by_its_name(self):
+        rows = self.Conversation.link_targets(search='Pers revisie')
+        self.assertIn(('crm.lead', self.theirs.id),
+                      {(row['model'], row.get('res_id')) for row in rows})
+
     def test_the_picker_is_for_internal_users(self):
         """A portal user is refused at the door; an internal user gets the
         picker, and what it offers is bounded by `has_access('write')`."""

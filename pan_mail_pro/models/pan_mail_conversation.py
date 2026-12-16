@@ -162,6 +162,8 @@ COUNT_CAP = 99
 # database with four hundred models or ten thousand quotes shows twelve and
 # lets the reader type.
 MAX_LINK_TARGETS = 12
+# Records by name per kind of record, under a search in the link picker.
+MAX_RECORDS_PER_KIND = 3
 
 # How many thread links door 1 reads to count the threads on one record. The
 # number decides one thing -- open the conversation, or let the reader pick --
@@ -2204,7 +2206,37 @@ class PanMailConversation(models.AbstractModel):
         ], limit=60).mapped('model')
         ordered = ([name for name in known if name in found]
                    + [name for name in found if name not in known])
-        return self._link_target_rows(ordered)
+        kinds = self._link_target_rows(ordered)
+        return kinds + self._link_record_rows(search.strip(), known)
+
+    def _link_record_rows(self, search, known):
+        """Records whose name matches, for a search that names a customer.
+
+        Somebody who opens New email types the customer's name, not "Contact".
+        So a search also asks the kinds of record step one offers by default
+        for records by that name, a few each, and a row found here answers
+        both steps at once. Only records the reader may write, the same test
+        `_link_target_rows` makes of the model.
+        """
+        if len(search) < 2:
+            return []
+        rows = []
+        for kind in self._link_target_rows(known + self._other_mail_models()):
+            Model = self.env[kind['model']]
+            records = Model.search(
+                [('display_name', 'ilike', search)], limit=MAX_RECORDS_PER_KIND)
+            for record in records._filtered_access('write'):
+                rows.append({
+                    'model': kind['model'],
+                    'res_id': record.id,
+                    'label': record.display_name,
+                    'model_label': kind['label'],
+                    'icon': kind['icon'],
+                    'record': True,
+                })
+            if len(rows) >= MAX_LINK_TARGETS:
+                break
+        return rows[:MAX_LINK_TARGETS]
 
     def _unlink_row(self, current_model, partner_id):
         """Unlink: the way back to the contact, or nothing.

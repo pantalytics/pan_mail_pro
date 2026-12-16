@@ -14,7 +14,7 @@
                    placeholder="Search contact, lead, order..."
                    t-on-input="this.onSearch"/>
             <ul class="o_mailpro_link_list">
-                <li t-foreach="this.state.rows" t-as="row" t-key="row.model + (row.unlink ? '-unlink' : '')">
+                <li t-foreach="this.state.rows" t-as="row" t-key="row.model + (row.res_id ? '-' + row.res_id : '') + (row.unlink ? '-unlink' : '')">
                     <button type="button" class="o_mailpro_link_row"
                             t-att-class="{ o_mailpro_link_row_current: row.current, o_mailpro_link_row_unlink: row.unlink }"
                             t-on-click="() => this.choose(row)">
@@ -28,6 +28,7 @@
                         <!-- Where the conversation is now, so the top row
                              reads as "another one of these". -->
                         <span t-if="row.current" class="o_mailpro_link_row_note">where it is now</span>
+                        <span t-if="row.record" class="o_mailpro_link_row_note" t-esc="row.model_label"/>
                     </button>
                 </li>
             </ul>
