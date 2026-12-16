@@ -14,7 +14,8 @@ WANT=$(number < pan_mail_pro/__manifest__.py)
 behind=0
 for path in tools/series/*/; do
     series=$(basename "$path")
-    git fetch -q --no-tags --depth=1 origin "$series"
+    # No --depth: on a full clone that cuts the history the port script reads.
+    git fetch -q --no-tags origin "$series"
     have=$(git show FETCH_HEAD:pan_mail_pro/__manifest__.py | number)
     if python3 -c "import sys;v=lambda s:[int(p) for p in s.split('.')];sys.exit(v(sys.argv[1])>=v(sys.argv[2]))" "$have" "$WANT"; then
         echo "::error::$series is at $have, this release is $WANT. Run tools/port_series.sh --pr, merge the ports, then run this job again."
