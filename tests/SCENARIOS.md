@@ -1,0 +1,98 @@
+# Mail Pro scenarios
+
+The user stories, taken from what the product promises (docs/product-brief.md:
+setup that finishes, mail from a person that lands on a record, the
+conversation with the record beside it; docs/plans/mvp.md: a new admin from
+Install to the first incoming mail on the right record in 15 minutes, on
+Microsoft 365 and Google, on Odoo.sh, Cloudpepper and self-hosted, a staging
+copy included). Not from the code. One line per flow.
+
+Kinds: happy, edge, error, rights, version (18/19/20, Community/Enterprise),
+upgrade, UI.
+Kept at the repository root, outside the module, so it never ships and never asks
+for a version bump.
+How proven: **suite** (`tools/ci.sh test`, a real Odoo), **browser**
+(`tools/ui_check.py` in CI, Odoo 19 only), **rehearsal** (a `tools/` script
+run by hand, not in CI), **manual** (TESTPLAN.md, a real tenant), **API**
+(calls against a running platform stack), **hurried** (somebody who does not
+know the screens, timed).
+Status: ✓ proven, ✗ known gap, ? unproven.
+
+Cross-repository flows (pan_apps, the platform) are also in odoo-mcp-pro-admin
+`docs/plans/platform-scenarios.md`; the seam is written down on both sides.
+
+## Getting it running
+
+| Flow | Kinds | How proven | Status |
+|---|---|---|---|
+| Install Mail Pro on a fresh Odoo 19, with pan_apps on the path | happy, version | suite (fresh), suite (module-only, as Odoo.sh deploys it) | ✓ |
+| Install on Odoo 18 and 20 | version | suite (`--series`, the checkout cut per series) | ✓ |
+| Install from Apps > Pantalytics Apps, Mail Pro arriving through the store | happy, cross-repo | none in this repository; the store's half is pan_apps' and the platform's | ? |
+| Install without pan_apps available (Apps store, Odoo.sh with one submodule) | error, version | docs/getting-started/installation.md says to add both; nothing checks it | ? |
+| Settings > Mail Pro shows one card, rows appear one step at a time, next step says Set Up | happy, UI | suite (`test_first_run`, `test_setup_rows`), browser (`settings`, `FirstRun`) | ✓ |
+| Connect the Pantalytics account through pan_apps, approve, land back where Connect was pressed | happy, cross-repo | suite (`test_pan_apps_connection`, `test_inbox_gate`), browser with the platform stood in (`pan_apps_status`, `pan_apps_approved`) | ✓ against a stand-in, ? against a real platform stack |
+| Closed tab instead of the way back: waiting, then the key is collected | edge | suite (`test_license`, `test_pan_apps_carried` waiting cases) | ✓ |
+| A database that paired through Mail Pro itself keeps its key, pan_apps takes over later | upgrade, cross-repo | suite (`test_pan_apps_carried`), rehearsal (`tools/ci_pan_apps_migration.sh`) | ✓ in the suite, rehearsal not in CI |
+| Mail Pro's section rides pan_apps' heartbeat and the signed answer lands on the license | happy, cross-repo | suite against a mocked platform answer | ✓ module side, ? against the platform's real `apps/pan_apps_carried.py` |
+| pan_apps disconnected: Mail Pro's carried answer dropped, incoming stops, sending goes on | error, cross-repo | suite (`_drop_carried` cases) | ✓ |
+| Sign in with Microsoft 365 through the Pantalytics app | happy | suite (routes, stand-in Graph), manual (TESTPLAN A'0, real consent) | ? real consent not walked this release |
+| Sign in with Microsoft 365 through an own Azure app | happy, edge | suite, browser (`provider_level_own_app`) | ✓ stand-in, ? real consent |
+| Sign in with Google (own Google Cloud client) | happy | suite (`test_google_provider`, `test_gmail_address_sign_in`), manual | ? real consent; redirect URI on the 20 dev instance not registered |
+| Connect an IMAP/SMTP mailbox | happy | suite (fake imaplib, and GreenMail in `test_imap_live`) | ✓ |
+| A sign-in from another tenant, or a consumer Google account | error, rights | suite (`test_identity`) | ✓ |
+| First sign-in claims the person's own mailbox and proposes the company domain | happy | suite, browser (`domain_suggestion`) | ✓ |
+| A new admin from Install to the first incoming mail on the right record in 15 minutes | happy, UI | hurried (timed walk per provider, per host) | ? never measured end to end on a local stack |
+
+## Sending
+
+| Flow | Kinds | How proven | Status |
+|---|---|---|---|
+| A reply from a record goes out as the person, from their own mailbox | happy | suite (`test_outgoing_mail`, `test_mailbox_routing`) | ✓ |
+| Pick another mailbox in the composer's Send From | happy, rights | suite (`test_mailbox_permission`), browser | ✓ |
+| Nobody may send from a mailbox that is not theirs to send from | rights | suite (`test_mailbox_permission`) | ✓ |
+| A mail that cannot go out says why on the mail, and Send Again works | error | suite (`test_failed_mail`, `test_failed_reply`), browser (`retry_button`) | ✓ |
+| Mail server away: the mail is kept and goes out once, later | error | suite (`test_outage`) | ✓ |
+| The customer's reply threads under the mail Odoo sent | happy | suite (`test_outgoing_threading`, `test_reply_sync`) | ✓ |
+| Over the month's free mails without a card: sending goes on, incoming waits | edge, cross-repo | suite (`test_mail_limit`), browser (`settings_mail_limit`) | ✓ module side, ? with a real invoice through the platform |
+| Mail reaches an outside recipient through a real host | happy | manual (TESTPLAN, a real mailbox) | ? |
+
+## Receiving
+
+| Flow | Kinds | How proven | Status |
+|---|---|---|---|
+| A reply lands on its record with no setting | happy | suite (`test_incoming_sync`, `test_mail_matcher`) | ✓ |
+| Sync levels: replies only up to everyone, each keeping more | happy, UI | suite (`test_sync_level_slider`, `test_user_sync_level`), browser (`sync_slider`) | ✓ |
+| Internal mail between our own domains is never synced; no domain set means nothing syncs | rights, error | suite (`test_internal_domains`, `test_incoming_gates`) | ✓ |
+| A synced mail notifies nobody (no copy back to the sender) | edge | suite (`test_sync_sends_nothing`) | ✓ |
+| New mail routed to a team creates a lead or a ticket | happy, version | suite (CRM); Helpdesk is Enterprise only | ✗ Helpdesk has no automated test |
+| One expired sign-in does not stop the others | error | provider tests touch it (19.0.60.0.0); no one test pins it | ? |
+| Why did this mail land here: the Mail Log answers | happy | suite (`test_routing_log`) | ✓ |
+
+## The Inbox
+
+| Flow | Kinds | How proven | Status |
+|---|---|---|---|
+| Four panes: mailboxes, conversations, the conversation, the Odoo record | happy, UI | browser (`conversation_view`, `panes`) | ✓ on 19, ? on 18 and 20 (by hand, `tools/ui_local.sh --series`) |
+| Reply in the pane, save a draft, leave and come back | happy, UI | suite (`test_drafts`), browser (`drafts`, `draft_on_leaving`) | ✓ |
+| Link a conversation to another record, or make the record there | happy, UI | suite (`test_linking`), browser (`linking`, `creating`) | ✓ |
+| Read state follows the mailbox | happy | suite (`test_read_state`), browser (`read_state`) | ✓ |
+| Read your own mailbox live, add a mail to Odoo | happy, rights | suite (`test_live_mailbox`), browser (`live_folder`) | ✓ |
+| Somebody else's mailbox is not readable, not even for an admin who logs in as them | rights | suite (`test_conversation_api`, `test_live_verify`) | ✓ |
+| Not connected: the Inbox shows one card with one button | edge, UI | browser (`inbox_not_connected`) | ✓ |
+| Open in mail from a record's chatter | happy | browser (`chatter_door`) | ✓ |
+| Phone width: one pane at a time, a way back from each | UI | browser (`phone`, `swipe`) | ✓ on 19 |
+| Dark mode readable | UI, version | browser with a community stand-in (`dark_mode`) | ✓ stand-in, ? on real Enterprise |
+| Enterprise web client loads with the module (no white screen) | version | none in CI (community image only) | ✗ |
+
+## Copies, upgrades, rollout
+
+| Flow | Kinds | How proven | Status |
+|---|---|---|---|
+| A staging copy shows production's setup and sends nothing out | edge | suite (`test_copy`, `test_copy_screens`, `test_neutralized`), browser (`copy_screens`) | ✓ |
+| A copy connects as staging of its production, through pan_apps too | edge, cross-repo | suite (`test_staging`), browser (`inbox_gate_on_copy`) | ✓ stand-in |
+| Upgrade from the last release with crons running | upgrade | suite (`--mode=upgrade`, `test_upgrade_columns`) | ✓ |
+| Upgrade from a database paired before pan_apps | upgrade, cross-repo | rehearsal (`tools/ci_pan_apps_migration.sh`) | ? not in CI |
+| Release on 18, 19 and 20 with the same version | version | `tools/ci_series_level.sh` on the release PR | ✓ |
+| Every instance runs the release (Cloudpepper ran `-u`) | upgrade | `tools/fleet_versions.sh`, by hand | ? |
+| Nothing on a screen in technical words, no empty rows | UI | browser (`no_empty_fact_rows`, `rows_only_report`), suite (`test_ui_reasons`, `test_field_labels`) | ✓ |
+| A hurried user finds the Inbox, replies and links one mail without help | UI | hurried | ? not run yet |
