@@ -248,11 +248,36 @@ STATUS_SELECTION = [
 
 
 def _server_url():
-    return (os.environ.get(ENV_URL) or LICENSE_URL).rstrip('/')
+    """The platform, as pan_apps names it: one address for both modules.
+
+    Mail Pro's own variable still wins when it is set, for the stacks that
+    set it; a stack that names only pan_apps' stand-in no longer sends Mail
+    Pro's own calls to production behind its back. Both set and different
+    is two platforms at once, refused.
+    """
+    from odoo.addons.pan_apps.models import platform  # noqa: PLC0415 - a dependency, loaded late
+    own = (os.environ.get(ENV_URL) or '').strip().rstrip('/')
+    apps = (os.environ.get(platform.ENV_URL) or '').strip().rstrip('/')
+    if own and apps and own != apps:
+        raise UserError(_('%(own)s and %(apps)s name two different platforms.',
+                          own=ENV_URL, apps=platform.ENV_URL))
+    if own:
+        return own
+    if not apps:
+        return LICENSE_URL
+    try:
+        return platform.server_url().rstrip('/')
+    except platform.PlatformError as error:
+        raise UserError(str(error)) from error
 
 
 def _public_key():
-    return os.environ.get(ENV_PUBLIC_KEY) or PUBLIC_KEY
+    """The key that checks the platform's signature, from the same place
+    `_server_url` takes the address: a stand-in's key with its address."""
+    from odoo.addons.pan_apps.models import platform  # noqa: PLC0415
+    return ((os.environ.get(ENV_PUBLIC_KEY) or '').strip()
+            or (os.environ.get(platform.ENV_PUBLIC_KEY) or '').strip()
+            or PUBLIC_KEY)
 
 
 def canonical_json(payload):
@@ -824,8 +849,10 @@ class PanMailLicense(models.Model):
             raise UserError(_('Too many connection attempts from this Odoo instance. '
                               'Try again in a few minutes.'))
         if code != 200 or body.get('status') != 'started':
-            raise UserError(_('Pantalytics did not accept the request (HTTP %s). '
-                              'Try again later.') % code)
+            _logger.warning('[License] The link start was refused: HTTP %s %s',
+                            code, body.get('status'))
+            raise UserError(_('Pantalytics did not accept the request. '
+                              'Try again later.'))
         link.write({
             'status': 'pending',
             'user_code': body['user_code'],
@@ -954,8 +981,9 @@ class PanMailLicense(models.Model):
             # Our server, or the proxy in front of it, did not answer properly.
             # That is a bad minute on our side (a deploy restarts it), not a
             # verdict on this code: keep the pairing and say so.
-            return self._notify(_('Pantalytics did not answer (HTTP %s). Try again '
-                                  'in a minute; the code stays valid.') % code, 'warning')
+            _logger.warning('[License] The approval check got HTTP %s', code)
+            return self._notify(_('Pantalytics did not answer. Try again '
+                                  'in a minute; the code stays valid.'), 'warning')
         # expired, collected, unknown: this pairing cannot finish. Start over.
         self._clear_pairing()
         self.status = 'not_connected' if not self.key_encrypted else self.status
@@ -1164,9 +1192,26 @@ class PanMailLicense(models.Model):
         """One heartbeat now, through whichever door reports for Mail Pro."""
         self.ensure_one()
         if self.carried():
-            self.env['pan.apps.link'].current()._heartbeat_guarded()
+            if not self._pan_apps_failed_lately():
+                self.env['pan.apps.link'].current()._heartbeat_guarded()
         else:
             self._heartbeat_guarded()
+
+    @api.model
+    def _pan_apps_failed_lately(self):
+        """pan_apps' last heartbeat failed less than RETRY_MINUTES ago.
+
+        The clock for every heartbeat Mail Pro asks of pan_apps. Mail Pro's
+        own stamps (`last_check`, `setup_reported`, `errors_reported`) are
+        written inside pan_apps' heartbeat, and a failed one rolls them back
+        with it; pan_apps' own row keeps its `last_check` and `last_error`.
+        Without this, a platform that is down got one heartbeat a minute
+        from the fetch cron, each waiting out its timeout before the sync.
+        """
+        apps = self.env['pan.apps.link'].current()
+        return bool(
+            apps and apps.last_error and apps.last_check
+            and fields.Datetime.now() - apps.last_check < timedelta(minutes=RETRY_MINUTES))
 
     @api.model
     def _carried_section(self):
@@ -1217,8 +1262,11 @@ class PanMailLicense(models.Model):
                             'Pantalytics workspace. Remove it there, or connect '
                             'this Odoo instance to that workspace.')
             if status == 'owned_elsewhere' else
-            _('Pantalytics did not confirm Mail Pro for this Odoo instance '
-              '(%s).') % status,
+            _('This copy of Odoo needs its own connection: Settings, Mail Pro, '
+              'Connect again.')
+            if status == 'wrong_database' else
+            _('Pantalytics could not confirm Mail Pro for this Odoo instance. '
+              'Try again later, or contact support.'),
             'entitlement_json': False, 'signature': False, 'valid_until': False,
         })
 
@@ -1240,6 +1288,30 @@ class PanMailLicense(models.Model):
         else:
             link.write({'status': 'not_connected', 'plan': False, 'improve': False,
                         'improve_host': False, 'improve_token': False})
+
+    @api.model
+    def _pan_apps_refused(self, status):
+        """pan_apps' own connection was refused (`invalid`) or revoked.
+
+        An answer it carried for Mail Pro stood until its `valid_until`,
+        up to two weeks, while the account page said Active and nothing
+        asked again. A row with a key of its own goes back to its own
+        heartbeat (`_drop_carried`). A row without one takes pan_apps' status,
+        and the reason names where to fix it: the Connection row below.
+        """
+        link = self.current()
+        if not link:
+            return
+        if link.sudo().key_encrypted:
+            self._drop_carried()
+            return
+        link.write({
+            'status': 'revoked' if status == 'revoked' else 'invalid',
+            'last_check': fields.Datetime.now(),
+            'last_error': _('Pantalytics no longer accepts the connection of this '
+                            'Odoo instance: Settings, Mail Pro, Connect again.'),
+            'entitlement_json': False, 'signature': False, 'valid_until': False,
+        })
 
     # -------------------------------------------------------------------------
     # Heartbeat
@@ -1285,13 +1357,15 @@ class PanMailLicense(models.Model):
         Activate) has never sent a `mail_pro` section: its connect heartbeat
         carried none and its next one is a day away. Until it has, this asks
         pan_apps for one on the next run, with no clock of its own: the
-        `pan.apps.entitlement` row the first section makes ends it, and the
-        platform's floor between two heartbeats bounds it meanwhile."""
+        `pan.apps.entitlement` row the first section makes ends it. A failed
+        one waits RETRY_MINUTES (`_pan_apps_failed_lately`)."""
         if self._pan_apps_owes_a_section():
-            self.env['pan.apps.link'].current()._heartbeat_guarded()
+            if not self._pan_apps_failed_lately():
+                self.env['pan.apps.link'].current()._heartbeat_guarded()
             return
         if self._pan_apps_waiting():
-            if self._next_retry() <= fields.Datetime.now():
+            if (self._next_retry() <= fields.Datetime.now()
+                    and not self._pan_apps_failed_lately()):
                 self.env['pan.apps.link'].current()._heartbeat_guarded()
             return
         link = self.current()
@@ -1421,11 +1495,13 @@ class PanMailLicense(models.Model):
             Error._record('license.heartbeat_failed', detail=reason)
             return
         if code != 200:
-            reason = _('Heartbeat failed (HTTP %s).') % code
+            _logger.warning('[License] The heartbeat got HTTP %s', code)
+            reason = _('Pantalytics did not answer.')
             self.write({'last_check': now, 'last_error': reason})
             # A 5xx is a bad minute on our side, retried in ten; anything
             # else is an answer this module did not expect and should hear of.
-            Error._record('license.heartbeat_failed', detail=reason,
+            # The code stays in the ledger (Technical, Issues), off the page.
+            Error._record('license.heartbeat_failed', detail='%s (HTTP %s)' % (reason, code),
                           level='warning' if code >= 500 else 'error')
             return
 
@@ -1778,8 +1854,17 @@ class PanMailLicense(models.Model):
         if code == 503:
             raise UserError(_('Signing in with Microsoft is not available right '
                               'now. Try again later.'))
-        raise UserError(_('Pantalytics could not start the Microsoft sign-in '
-                          '(HTTP %s). Try again in a minute.') % code)
+        # A refusal that names its reason: trying again will not change it.
+        refused = body.get('status')
+        if refused == 'owned_elsewhere':
+            raise UserError(_('Mail Pro on this Odoo instance belongs to another '
+                              'Pantalytics workspace. Remove it there, or connect '
+                              'this Odoo instance to that workspace.'))
+        if refused == 'wrong_database':
+            raise UserError(_('This copy of Odoo needs its own connection to '
+                              'Pantalytics before you can sign in with Microsoft.'))
+        raise UserError(_('Pantalytics could not start the Microsoft sign-in. '
+                          'Try again in a minute.'))
 
     # -------------------------------------------------------------------------
     # Plumbing

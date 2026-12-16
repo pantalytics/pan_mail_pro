@@ -39,6 +39,15 @@ class PanAppsLink(models.Model):
         if CARRIED_CODE in (sent.get('apps') or {}):
             self.env['pan.mail.license']._take_carried()
 
+    def write(self, vals):
+        result = super().write(vals)
+        # pan_apps' own key refused or revoked: what it carried for Mail Pro
+        # no longer stands either, and the account page says so at once
+        # rather than "Active" until the stored answer lapses.
+        if vals.get('status') in ('invalid', 'revoked'):
+            self.env['pan.mail.license']._pan_apps_refused(vals['status'])
+        return result
+
     def action_disconnect(self):
         result = super().action_disconnect()
         self.env['pan.mail.license']._drop_carried()

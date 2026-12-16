@@ -44,6 +44,10 @@ class _Platform:
         self.calls = []
         self.apps = None
         self.staging = False
+        # `(code, body)` for pan_apps' own heartbeat, or an exception to
+        # raise: the platform refusing it, or out of reach.
+        self.refuse = None
+        self.down = None
 
     def signed(self, payload):
         signature = self.private.sign(platform.canonical_json(payload))
@@ -51,6 +55,10 @@ class _Platform:
 
     def __call__(self, path, body, key=None, method='POST', **kwargs):
         self.calls.append((path, body))
+        if path == platform.HEARTBEAT_PATH and self.down is not None:
+            raise self.down
+        if path == platform.HEARTBEAT_PATH and self.refuse is not None:
+            return self.refuse
         if path == platform.HEARTBEAT_PATH:
             answer = self.signed({
                 'app': 'pan_apps', 'db_uuid': self.uuid, 'status': 'active',
@@ -283,6 +291,64 @@ class TestPanAppsCarried(TransactionCase):
         error = self.License.not_allowed_error()
         self.assertIn('another Pantalytics workspace', error)
         self.assertNotIn('no longer recognises', error)
+
+    def test_a_refusal_never_shows_a_status_code(self):
+        self.platform.apps = {'mail_pro': {'status': 'unknown_app'}}
+        pan_apps = self.connect_pan_apps()
+        for status in ('unknown_app', 'bad_answer', 'wrong_database'):
+            with self.subTest(status=status):
+                self.platform.apps = {'mail_pro': {'status': status}}
+                pan_apps._heartbeat_guarded()
+                error = self.License.current().last_error
+                self.assertTrue(error)
+                self.assertNotIn(status, error, 'a platform code on screen')
+
+    def test_pan_apps_refused_takes_mail_pro_with_it(self):
+        """pan_apps' own heartbeat refused at the door (a restored copy,
+        a revoked key): the answer it carried stood for two weeks, the page
+        said Active and sync went on. It stops at once and says where to
+        fix it."""
+        self.carry()
+        pan_apps = self.connect_pan_apps()
+        self.assertTrue(self.License.sync_allowed())
+        self.platform.refuse = (403, {'status': 'wrong_database'})
+        pan_apps._heartbeat_guarded()
+        self.assertEqual(pan_apps.status, 'invalid')
+        link = self.License.current()
+        self.assertEqual(link.status, 'invalid')
+        self.assertFalse(self.License.sync_allowed())
+        self.assertFalse(link.valid_until)
+        error = self.License.not_allowed_error()
+        self.assertIn('Connect again', error)
+        self.assertNotIn('asked again automatically', error)
+        self.assertNotEqual(self.account_row().get('value'), 'Connected')
+
+    def test_pan_apps_refused_hands_a_mail_pro_key_back(self):
+        link = self.paired_through_mail_pro()
+        self.carry(plan='carried')
+        pan_apps = self.connect_pan_apps()
+        self.own_answer = {}
+        self.platform.refuse = (401, {'status': 'invalid'})
+        pan_apps._heartbeat_guarded()
+        self.assertTrue(self.own_calls[-1].endswith(OWN_HEARTBEAT))
+        self.assertTrue(link.key_encrypted)
+
+    def test_a_platform_that_is_down_is_asked_once_per_window(self):
+        """Mail Pro installed after pan_apps' connect owes a section, and a
+        platform out of reach used to get one pan_apps heartbeat a minute
+        from the fetch cron. Once per RETRY_MINUTES now."""
+        License = type(self.License)
+        with patch.object(License, '_carried_section', return_value=None):
+            self.connect_pan_apps()
+        self.platform.down = platform.PlatformError('no route')
+        beats = len(self.platform.heartbeats())
+        for _minute in range(3):
+            self.License._retry_if_stuck()
+        self.assertEqual(len(self.platform.heartbeats()), beats + 1)
+        apps = self.Link.current()
+        apps.sudo().write({'last_check': datetime.now() - timedelta(minutes=11)})
+        self.License._retry_if_stuck()
+        self.assertEqual(len(self.platform.heartbeats()), beats + 2)
 
     def test_a_refusal_leaves_a_mail_pro_key_to_its_own_heartbeat(self):
         link = self.paired_through_mail_pro()

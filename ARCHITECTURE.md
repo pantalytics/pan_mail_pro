@@ -3676,6 +3676,14 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   billing exists.
 - `PAN_MAIL_PRO_LICENSE_URL` and `PAN_MAIL_PRO_LICENSE_PUBLIC_KEY` point a
   deployment at a staging server. Environment only, never a settings field.
+  Unset, Mail Pro takes pan_apps' `PAN_APPS_SERVER_URL` and
+  `PAN_APPS_PUBLIC_KEY`, so a stack that names only pan_apps' stand-in does
+  not send Mail Pro's own calls to production; both URLs set and different
+  is refused (19.0.60.1.0).
+- pan_apps' own connection refused or revoked (`pan.apps.link.write` to
+  `invalid` / `revoked`) takes what it carried for Mail Pro with it at once
+  (`_pan_apps_refused`), and every heartbeat Mail Pro asks of pan_apps waits
+  RETRY_MINUTES after a failed one (`_pan_apps_failed_lately`).
 - **Where the entitlement comes from: pan_apps first, the own key as the
   way back** (19.0.56.0.0, odoo-pantalytics-app-store
   `docs/plans/pan-apps-as-base.md`, step 3). `pan_apps` is the one module

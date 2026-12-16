@@ -312,7 +312,8 @@ class TestLicense(TransactionCase):
         self.assertEqual(link.user_code, 'ABCD-EFGH')
         self.assertTrue(link.device_token_encrypted)
         self.assertEqual(action['params']['type'], 'warning')
-        self.assertIn('502', action['params']['message'])
+        self.assertIn('Try again in a minute', action['params']['message'])
+        self.assertNotIn('502', action['params']['message'], 'a status code is not a sentence')
 
     def test_a_failed_first_heartbeat_keeps_the_key_and_is_retried(self):
         """The key arrives, the heartbeat behind it hits a 503: the instance
@@ -328,6 +329,7 @@ class TestLicense(TransactionCase):
         self.assertEqual(len(row), 1)
         self.assertEqual(row.level, 'warning')
         self.assertIn('503', row.message)
+        self.assertNotIn('503', link.last_error, 'the page shows words, not a code')
         self.assertIn('failed', self.License.not_allowed_error())
         self.assertNotIn('Connect this Odoo instance', self.License.not_allowed_error())
 
