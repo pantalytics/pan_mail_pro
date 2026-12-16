@@ -2294,6 +2294,83 @@ class Checks:
         page.wait_for_selector('.o_mailpro_inbox', timeout=30000)
         page.wait_for_timeout(2500)
 
+    # A host no seeded mail names, so any request to it is the mail below.
+    IMAGE_HOST = 'images.sender.example'
+
+    def held_images(self):
+        """A remote image is not fetched until the reader asks (#549).
+
+        The mail's own pane held its images back while the record pane beside
+        it drew the same mail once more, in the chatter Odoo mounts under
+        every form, hidden by a stylesheet: what is not displayed is still
+        fetched. Only the wire shows that, so this watches the wire. No
+        request on opening a linked conversation, one once Show images is
+        pressed, and Odoo's own chatter on the record's own page as Odoo
+        made it.
+        """
+        page, call = self.page, self.call
+        mailbox = call('pan.mail.mailbox', 'search', [('email', '=', 'sales@example.com')])
+        sender = call('res.partner', 'create', {
+            'name': 'Beeldpost B.V.', 'email': 'news@beeldpost.example'})
+        lead = call('crm.lead', 'create', {'name': 'Brochure aanvraag', 'partner_id': sender})
+        mail = call('mail.message', 'create', {
+            'model': 'crm.lead', 'res_id': lead, 'message_type': 'email',
+            'subject': 'Onze brochure', 'author_id': sender,
+            'email_from': 'news@beeldpost.example', 'x_direction': 'incoming',
+            'x_mailbox_id': mailbox[0],
+            'body': '<p>Bekijk de brochure.</p><img src="https://%s/brochure.png" width="20" '
+                    'height="20">' % self.IMAGE_HOST})
+        fetched = []
+        pattern = f'https://{self.IMAGE_HOST}/**'
+
+        def image(route):
+            fetched.append(route.request.url)
+            route.fulfill(status=200, content_type='image/svg+xml',
+                          body='<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>')
+
+        action = dict(module_menu_actions(call)).get('Inbox')
+        page.route(pattern, image)
+        try:
+            page.goto(f'{self.base}/odoo/action-{action}', wait_until='domcontentloaded')
+            row = '.o_mailpro_item:has-text("Onze brochure")'
+            page.wait_for_selector(row, timeout=30000)
+            page.click(row)
+            try:
+                page.wait_for_selector('.o_mailpro_images_held', timeout=15000)
+                page.wait_for_selector('.o_mailpro_odoo_record .o_form_view .o_form_sheet', timeout=15000)
+            except Exception:
+                self.fail('the mail with a remote image opened without its held line or its record')
+                return
+            page.wait_for_timeout(3000)
+            self.shot('inbox-images-held.png')
+            if fetched:
+                self.fail(f'opening a linked conversation fetched {len(fetched)} remote image(s) '
+                          'before the reader asked')
+            if page.query_selector('.o_mailpro_odoo_record .o-mail-Message'):
+                self.fail("the record pane draws the record's messages")
+            self.error_free('a mail with held images')
+
+            before = len(fetched)
+            page.click('.o_mailpro_images_held button')
+            if not self.until(lambda: len(fetched) > before):
+                self.fail('Show images fetched no image')
+
+            # The record's own page is Odoo's, chatter and all.
+            page.goto(f'{self.base}/odoo/m-crm.lead/{lead}', wait_until='domcontentloaded')
+            try:
+                page.wait_for_selector(
+                    '.o-mail-Chatter .o-mail-Message:has-text("Bekijk de brochure.")', timeout=30000)
+            except Exception:
+                self.fail("the record's own page lost its chatter")
+        finally:
+            page.unroute(pattern)
+            call('mail.message', 'unlink', [mail])
+            call('crm.lead', 'unlink', [lead])
+            call('res.partner', 'unlink', [sender])
+            page.goto(f'{self.base}/odoo/action-{action}', wait_until='domcontentloaded')
+            page.wait_for_selector('.o_mailpro_inbox', timeout=30000)
+            page.wait_for_timeout(2500)
+
     def retry_button(self):
         """Retry behind the red envelope (Odoo 19 and 20; on 18 the envelope
         opens Odoo's own Sending Failures, and that is what is checked there).
@@ -6579,6 +6656,7 @@ def main():
         checks.slow_network()
         checks.retry_button()
         checks.chatter_door()
+        checks.held_images()
         checks.live_folder()
         checks.linking()
         checks.read_state()

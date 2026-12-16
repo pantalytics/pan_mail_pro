@@ -22,7 +22,10 @@ FROM=$(python3 -c "import ast;print('.'.join(ast.literal_eval(open('$TREE/pan_ma
 # The module's manifest and the CI-only addons' (kept as __manifest__.ci in
 # the repository, tools/ci_addons_stage.sh says why).
 for manifest in "$TREE/pan_mail_pro/__manifest__.py" "$TREE"/tools/ci_addons/*/__manifest__.ci; do
-    [ -f "$manifest" ] && sed -i "s/'version': '${FROM}\./'version': '${SERIES}./" "$manifest"
+    [ -f "$manifest" ] || continue
+    # A suffix after -i is the one form GNU and macOS sed both take.
+    sed -i.bak "s/'version': '${FROM}\./'version': '${SERIES}./" "$manifest"
+    rm "$manifest.bak"
 done
 if [ -f "$OVERLAY/REMOVE" ]; then
     while read -r path; do
@@ -35,6 +38,7 @@ find "$OVERLAY" -type f ! -name REMOVE ! -name MANIFEST.sed ! -name README.md | 
     cp "$file" "$TREE/$rel"
 done
 if [ -f "$OVERLAY/MANIFEST.sed" ]; then
-    sed -i -f "$OVERLAY/MANIFEST.sed" "$TREE/pan_mail_pro/__manifest__.py"
+    sed -i.bak -f "$OVERLAY/MANIFEST.sed" "$TREE/pan_mail_pro/__manifest__.py"
+    rm "$TREE/pan_mail_pro/__manifest__.py.bak"
 fi
 echo "Cut for Odoo $SERIES in $TREE"

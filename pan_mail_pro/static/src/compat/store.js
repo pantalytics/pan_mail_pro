@@ -17,18 +17,12 @@ export function storeRecords(model) {
 }
 
 /**
- * Load what the thread's follower list needs. 19 and 20 fetch them by name;
- * 18 has only the "load more" page, which starts after the last follower it
- * has and reads its id off nothing on a fresh thread, so there the first
- * page is asked for the way that method asks for the next one.
+ * Load the named parts of a thread ("followers", "attachments") the way the
+ * chatter does, the reader's read and write access included. The method is
+ * `fetchData` on 18 and `fetchThreadData` from 19 on.
  */
-export async function fetchFollowers(thread, orm) {
-    if (!thread) {
-        return;
+export async function fetchThread(thread, requestList) {
+    if (thread) {
+        await (thread.fetchThreadData || thread.fetchData).call(thread, requestList);
     }
-    if (thread.fetchThreadData) {
-        return thread.fetchThreadData(["followers"]);
-    }
-    const data = await orm.call(thread.model, "message_get_followers", [[thread.id], false]);
-    thread.store.insert(data);
 }
