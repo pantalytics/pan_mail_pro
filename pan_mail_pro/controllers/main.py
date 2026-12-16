@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 import logging
 
-from odoo import http, _
+from odoo import fields, http, _
 from odoo.exceptions import AccessError, UserError
 from odoo.http import request
 
@@ -397,6 +397,9 @@ class MailProOAuthController(http.Controller):
             )
             _logger.info('[OAuth] Connected %s account %s for Odoo user %s',
                          provider, email, user.login)
+            # Read before the next line fills a blank in: an admin with no
+            # address who signs in as info@ is not info@.
+            known = [user.email, user.login]
             # A user with no address on the record (a fresh Odoo.sh admin)
             # gets the one the provider just vouched for. One that is there
             # stays, whatever it says: "Signed in as" shows a difference, and
@@ -433,7 +436,7 @@ class MailProOAuthController(http.Controller):
                         setup.propose_internal_domains(
                             user, email, client.tenant_domains(tokens['access_token']))
                     if not request.env['pan.mail.domain'].configuration_error():
-                        self._claim_personal_mailbox(user, provider, email)
+                        self._claim_personal_mailbox(user, provider, email, known)
                         setup.propose_notification_mailbox(user, email)
             except Exception as exception:  # noqa: BLE001 - recorded, the account stays
                 _logger.exception('[OAuth] Connected %s, but its mailbox could not be '
@@ -620,14 +623,15 @@ class MailProOAuthController(http.Controller):
             mailboxes.write({'state': 'draft', 'error_message': False})
             _logger.info('[OAuth] Reset %s mailbox(es) from error to draft', len(mailboxes))
 
-    def _claim_personal_mailbox(self, user, provider, email):
+    def _claim_personal_mailbox(self, user, provider, email, known):
         """Give the user the personal mailbox for the address they just authorized.
 
         Creating it here is what makes "connect" a single click: the address is
         the one the provider just told us about, so there is nothing left to ask.
-        An address that already has a mailbox is never repurposed - it may be a
-        shared mailbox somebody configured deliberately - only an unowned
-        personal one is claimed.
+        An address that already has a mailbox is never repurposed: it may be a
+        shared mailbox somebody configured deliberately. The exception is the
+        person's own address with no owner on it (`_is_waiting_for`); `known`
+        is what their user record said before this sign-in.
         """
         if not email:
             return
@@ -667,7 +671,34 @@ class MailProOAuthController(http.Controller):
             # the reason it exists, so it comes back.
             existing.write({'owner_user_id': user.id, 'active': True})
             _logger.info('[OAuth] Assigned existing mailbox %s to %s', email, user.login)
+        elif self._is_waiting_for(existing, user, known):
+            # Personal from here on, so it starts where a personal mailbox
+            # does: replies only, from today. Whoever made the row chose its
+            # level for a mailbox nobody could read yet.
+            existing.write({'owner_user_id': user.id, 'sync_level': 'replies',
+                            'sync_start_date': fields.Datetime.now()})
+            if not user.x_default_mailbox_id:
+                user.sudo().write({'x_default_mailbox_id': existing.id})
+            _logger.info('[OAuth] %s had no owner, is now the mailbox of %s',
+                         email, user.login)
 
+    @staticmethod
+    def _is_waiting_for(mailbox, user, known):
+        """A mailbox made before its person signed in: no owner, at the
+        address on the user's own record. Without an owner it reads as shared
+        for good, is never checked and never synced.
+
+        info@ is not: no person carries it, so signing in as it leaves it the
+        team's. Nor is one archived, routed to a team, or the default sender
+        of a colleague, who could not send from it any more.
+        """
+        own = {_same_address(address) for address in known if address}
+        return (mailbox.active and not mailbox.owner_user_id and not mailbox.alias_id
+                and _same_address(mailbox.email) in own
+                and not request.env['res.users'].sudo().with_context(
+                    active_test=False).search_count([
+                        ('x_default_mailbox_id', '=', mailbox.id),
+                        ('id', '!=', user.id)], limit=1))
 
     @staticmethod
     def _claim_alias_mailbox(user, provider, email):
