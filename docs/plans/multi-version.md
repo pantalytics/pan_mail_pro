@@ -340,12 +340,16 @@ delta and are still moving on the `20.0` branch.
 - **Odoo 17 and below.** Nobody asked, and the Inbox is built on 18+'s
   `@mail` store.
 - **Enterprise in CI.** No source on the runner. Hand-walked per release.
-- **A `migrations/` folder per series.** The 19.0 scripts stay on every
-  branch: Odoo never runs a folder of another series (above the target on
-  18, below the installed version on 20), the lint check only looks at the
-  manifest's own series, and the tests that drive those scripts carry
-  `@on_series('19.0')` and skip elsewhere. A fresh series has no customer
-  database to migrate, so it starts without folders of its own.
+- **A `migrations/` folder per series.** Odoo never runs a folder named after
+  another series: `19.0.43.0.0` is above the target on 18 and below the
+  installed version on 20. Since 18 and 20 have databases of their own
+  (first release 34.0.0), every script newer than that is in a folder named
+  with the module's three numbers (`migrations/43.0.0/`). Odoo reads those
+  on every series and compares the module part only, so the same bytes run
+  on all three and do not run again when a database moves from 19 to 20.
+  `tools/ci_lint.sh` refuses a new series-prefixed folder. The ones up to
+  `19.0.32.0.0` stay as they are, and the tests that drive them carry
+  `@on_series('19.0')`.
 - **Follow and Unfollow in the Inbox on 18.** 18's follower list holds the
   followers and Add Followers; the toggle is a button of the chatter's
   own, and the Inbox has no chatter. On 18 the Followers button opens the
@@ -393,7 +397,7 @@ Mark a box in the PR that does the work, with the version or the date.
 
 - [x] Branch cut from `main` (2026-11-03, 3b50391: main 9e34702 cut by `tools/cut_series.sh 20.0`, manifest `20.0.34.0.0`, `security/ir.access.csv`, drift check green byte for byte). Cut after #376 merged: the drift check compares a series branch with its merge base on `main` cut for the series
 - [x] Spike: `ir.access.csv` holds all 17 ACL rows and 7 rules (2026-11-03, 16 rows, `scripts/`-less: the file is written by hand on the branch); the permission tests that ran pass, the three Inbox access tests are the design question above
-- [ ] The mail.message visibility lesson re-measured against `res_access_read`; the "Linked to nothing" folder behaves as on 19; `_search` raising instead of filtering decided
+- [ ] The mail.message visibility lesson re-measured against `res_access_read`; the "Linked to nothing" filter is gone since 19.0.44.0.0 (#149); `_search` raising instead of filtering decided
 - [x] `static/src/compat/chatter.js`, the 20 path in `tools/series/20.0` (2026-11-03)
 - [x] `compat.py`: `get_param`/`set_param` and `config_bool`; `_notify_thread` positional; the two test helpers (2026-11-03)
 - [x] Tracking rows without `mail.tracking.value`, `user_writeable=True` on the `res.users` fields, `ir.attachment` without `datas` (`compat.attachment_bytes`, fixtures on `raw`), the Files tab's store payload, `odoo.http` moves in the tests (2026-11-03)

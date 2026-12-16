@@ -17,7 +17,14 @@
 #
 # Env:
 #   KEEP_DB=1      leave the Postgres container running afterwards
+#   TEST_TAGS=... run only these (default pan_mail_pro), e.g.
+#                  /pan_mail_pro:TestCopyScreens while iterating
 #   LOG_DIR=path   where to write the Odoo logs (default: repo root)
+#   PAN_APPS_REF=  the pan_apps ref to fetch (default: the branch for the
+#                  series, tools/pan_apps_fetch.sh), or
+#   PAN_APPS_SRC=  a local checkout of odoo-pantalytics-app-store to take it from
+#   ODOO_IMAGE=    the Odoo image repository (default odoo), e.g.
+#                  mirror.gcr.io/library/odoo when Docker Hub rate-limits
 #
 # .github/workflows/ci.yml calls this file instead of inlining docker commands,
 # so what CI runs and what you can run yourself cannot drift apart.
@@ -69,9 +76,9 @@ if [ -n "$WANT_SERIES" ] && [ "$WANT_SERIES" != "$SERIES" ]; then
 fi
 echo "Testing against Odoo ${SERIES} (mode: ${MODE})"
 
-NET=pan_ci_net
-DB=pan_ci_db
-MAIL=pan_ci_mail
+NET=pan_ci_net${PAN_CI_SUFFIX:-}
+DB=pan_ci_db${PAN_CI_SUFFIX:-}
+MAIL=pan_ci_mail${PAN_CI_SUFFIX:-}
 # GreenMail speaks real IMAP4 and SMTP, so tests/test_imap_live.py exercises the
 # protocols instead of a fake imaplib. The test users are declared here because
 # GreenMail takes them on the command line; login is the local part.
@@ -118,7 +125,7 @@ docker exec "$DB" pg_isready -h localhost -U odoo >/dev/null
 # ---------------------------------------------------------------------------
 docker rm -f "$MAIL" >/dev/null 2>&1 || true
 docker run -d --name "$MAIL" --network "$NET" \
-    -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=${MAIL_USERS}" \
+    -e GREENMAIL_OPTS="-Dgreenmail.setup.test.all -Dgreenmail.startup.timeout=60000 -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=${MAIL_USERS}" \
     "$MAIL_IMAGE" >/dev/null
 
 # The JVM needs a few seconds. Waiting on the IMAP greeting rather than on the
@@ -133,6 +140,13 @@ for _ in $(seq 1 60); do
     echo -n "."
     sleep 1
 done
+
+# ---------------------------------------------------------------------------
+# pan_apps, the module Mail Pro depends on, from its own repository: on an
+# addons path entry of its own, the way Cloudpepper attaches each repository.
+# ---------------------------------------------------------------------------
+PAN_APPS_DIR=$(mktemp -d)
+"$REPO/tools/pan_apps_fetch.sh" "$PAN_APPS_DIR" "$SERIES"
 
 # 1 while the mount is the whole repository: a test that reads a repository
 # file (tests/common.py's repo_file) then fails when it is missing rather than
@@ -151,11 +165,12 @@ odoo_run() {
     # symlink, which resolves inside the mount too, so both shapes load.
     docker run --rm --network "$NET" \
         -v "${tree}:/mnt/extra-addons:ro" \
+        -v "${PAN_APPS_DIR}:/mnt/pan-apps:ro" \
         -e PAN_TEST_IMAP_HOST="$MAIL" "${repo_env[@]}" \
-        --entrypoint odoo "odoo:${SERIES}" \
+        --entrypoint odoo "${ODOO_IMAGE:-odoo}:${SERIES}" \
         -d "$db" \
         --db_host="$DB" --db_port=5432 --db_user=odoo --db_password=odoo \
-        --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons \
+        --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/pan-apps \
         --stop-after-init --max-cron-threads=0 "$@"
 }
 
@@ -164,6 +179,7 @@ cleanup_all() {
     cleanup
     [ -n "$BASE_ADDONS" ] && rm -rf "$BASE_ADDONS"
     [ -n "$CUT_TREE" ] && rm -rf "$CUT_TREE"
+    rm -rf "$PAN_APPS_DIR"
     return 0
 }
 trap cleanup_all EXIT
@@ -200,7 +216,7 @@ if [ "$MODE" = "fresh" ] || [ "$MODE" = "module-only" ]; then
     # --log-handler=odoo.tools.convert:DEBUG turns "Invalid view <name>
     # definition" with an empty context into a real traceback.
     odoo_run "$TREE" ci_test \
-        -i "$MODULES" --test-enable --test-tags=pan_mail_pro \
+        -i "$MODULES" --test-enable --test-tags="${TEST_TAGS:-pan_mail_pro}" \
         --without-demo=all --log-level=info \
         --log-handler=odoo.tools.convert:DEBUG 2>&1 | tee "$LOG"
 

@@ -1,110 +1,107 @@
 # Connect to Pantalytics
 
 Mail Pro works on an Odoo instance that is connected to a Pantalytics account.
-It is step 1 of the setup checklist. Until it is done, the Settings page shows
-that one step and the Inbox one button: sending through Odoo's own mail server
-keeps working, incoming mail is not synced and no mailbox can be connected.
+The connection is made by Pantalytics Apps, and it is the first row of
+**Settings > Mail Pro**: **Pantalytics Account**. If you activated Mail Pro
+from **Apps**, you approved it then and the row is already connected. Until it is connected, the Settings page shows only that row and
+the Inbox shows only **Connect to Pantalytics**. Sending through Odoo's own
+mail server keeps working; no mailbox can be connected yet.
 
-You need a Pantalytics account. If you do not have one yet, you create it on
-the page the button opens, or beforehand at
-<a href="https://mcp.pantalytics.com/admin/mail-pro" target="_blank">mcp.pantalytics.com/admin/mail-pro</a>,
-with your work email address. Forgotten password and the verification mail
-are handled on that sign-in page. Colleagues can be added to the same
-workspace afterwards, under **Members**.
+You need a Pantalytics account with your work email address. If you do not
+have one, you create it on the page the row opens. Colleagues can join the
+same workspace later, under **Members**.
 
 ## Connect
 
-1. Go to **Settings** and scroll to **Mail Pro**
-2. Press **Connect to Pantalytics**. The page moves to `mcp.pantalytics.com`,
-   with a short code already filled in
+1. Go to **Settings > Mail Pro**
+2. Click the **Pantalytics Account** row, which reads **Set Up**. The page
+   moves to `mcp.pantalytics.com`
 3. Sign in with your Pantalytics account, or create one
-4. Check that the page names this Odoo instance, and press **Approve**
-5. You land back in Odoo. Step 1 now shows the name of your Pantalytics
-   workspace (or **Connected**) and steps 2 to 5 appear below it. The arrow on step 1 opens the account page:
-   who connected it and when, the plan and its valid-until date, **Usage and
-   billing**, and **Disconnect**
+4. Check that the page names this Odoo instance, and approve
+5. You land back in Odoo. The row shows your workspace name and the **Email
+   Provider** row appears below it
 
-Came back without approving? The Settings page shows the code and a link to
-the Pantalytics page. Approved but
-Odoo still says it is waiting? Press **Check approval**. Connected, but the
-page still says incoming mail is not synced? Open step 1 and press **Check
-again** on the account page: the instance asks Pantalytics once more, which
-it also does by itself every ten minutes.
+Came back without approving? Click the row again: it opens the approval page
+once more, or picks up the approval if you gave it. The same connection shows
+under **Settings > General Settings > Pantalytics Apps**, with **Connect to
+Pantalytics** and **Check approval**.
 
 Only an administrator of the Pantalytics workspace can approve. If the page
-says the Odoo instance is already connected to a workspace you do not
-administer, ask an administrator of that workspace to approve instead.
+says this Odoo instance belongs to a workspace you do not administer, ask an
+administrator of that workspace.
 
-## What it means
+## The account page
 
-- **Status: Active, plan free.** A connected instance starts on Free: 100
-  mails a day. Pro is 1,000 a day and Max 5,000, one button on the
-  **Billing** page of your workspace at `mcp.pantalytics.com/admin/billing`; every
-  Odoo instance in the workspace gets the plan's limit within a day. Over the
-  limit, mail waits until the next day, it is never refused. The limit is not
-  enforced by this version of the module yet; you will hear before it is.
-- **Once a day** the instance reports in and receives a signed answer. If
-  Pantalytics cannot be reached, the last answer stays valid for 14 days;
-  after that, incoming sync pauses until the next successful check. Sending
-  never stops for a licence reason.
-- **Disconnect**, on the account page behind the arrow on step 1, forgets
-  the key. You can connect again at any time; the instance keeps its place in
-  the workspace.
+Once connected, the **Pantalytics Account** row opens a page with the status,
+the plan, **Valid Until**, who connected it and when, and the last check.
+**Usage and Billing** opens your workspace at Pantalytics. **Connection**
+opens the Pantalytics Apps settings.
+
+A red count on the row means something needs you. The page says what, with
+the fix under it: **Add a Card**, **Update Payment**, **Choose a Plan** or
+**Connect Again**. **Check Again** asks Pantalytics at once; the instance also
+asks by itself every ten minutes while something is wrong.
+
+## Price
+
+Every connected Odoo instance gets 500 mails a month free, sent and received
+together. The first import of a mailbox does not count. Above that it is EUR
+6 per 100, billed monthly through your Pantalytics workspace.
+
+Used the 500 without a card on the workspace? Incoming sync waits until you
+add one, or until the next month. Sending never stops.
+
+## Once a day
+
+The instance reports in once a day and gets a signed answer back. If
+Pantalytics cannot be reached, the last answer stays valid until its **Valid
+Until** date; after that incoming sync pauses until the next good check.
+Sending never stops for a licence reason.
 
 ## On a staging copy
 
-A staging copy of your Odoo, or a restored backup, connects the same way:
-press **Connect to Pantalytics** on the copy. The Pantalytics page then asks
-which production it is a copy of. Pick it and press **Link**. A copy is never
-billed, and its mails never count toward the month.
+A staging copy of your Odoo instance, or a restored backup, connects the same
+way. The Pantalytics page asks which production it is a copy of. A copy is
+never billed and its mails do not count. The row then reads **Staging**.
 
 On a copy, Mail Pro sends nothing through Microsoft, Google or your mail
 server and reads no mailbox. Outgoing mail goes to the copy's own Odoo mail
-server, so you can look at it there. Settings and the Inbox both say "This is
-a copy. Mail is shown, not sent."
+server, so you can look at it there.
 
-A copy restored with production's connection usually has a database id of
-its own. Settings then says **No longer connected to Pantalytics**; press
-**Connect again** to link it as a copy.
+A copy restored with production's connection usually has an id of its own.
+The row then shows a red **1**; click it to connect the copy again.
 
 ## What leaves your server
 
-One request a day to `mcp.pantalytics.com`, carrying: the database
-id, the Mail Pro and Odoo version, how many accounts are connected, whether
-sync is healthy, and for the last 24 hours how many mails were linked to a
-document, to a contact only, or to nothing, per matching rule how often it
-decided and how often somebody overruled it, and how many conversations were
-linked by hand. A staging copy also says that it is one, as a yes or no.
-Counts and rule names. When you connect, the Odoo URL is sent
-too so the approval page can name this instance, and the email address of the
-Pantalytics account that approved is stored in Odoo, on the account page
-behind step 1 of the Settings checklist.
-Never an address from your mail, a subject, a body or a name. See
-[Security](../security.md).
+One report a day to `mcp.pantalytics.com`: the instance id, the Mail Pro and
+Odoo version, how many accounts are connected, whether sync is healthy, how
+many mails were sent and received, and for the last 24 hours how many mails
+were linked to a document, to a contact only, or to nothing, per matching
+rule. A staging copy also says that it is one. Counts and rule names only,
+never an address from your mail, a subject, a body or a name.
+
+When you connect, the Odoo URL is sent too, so the approval page can name
+this instance. See [Security](../security.md).
 
 ## Help improve Mail Pro
 
 Off unless an administrator of your Pantalytics workspace turns it on, under
-**Workspace settings** at `mcp.pantalytics.com/admin/workspace/settings`. When it is on, the Mail Pro
-inbox in the browser reports which screens, tabs and buttons are used and
-records the session with every word, every field and every attribute masked:
-a wireframe, never a mail, an address, a name or a subject. It covers Mail
-Pro's own screens and nothing else in your Odoo, and it goes to Pantalytics
-only, never to a third party directly. Recordings are kept 30 days.
+**Workspace settings** at Pantalytics. When it is on, the Mail Pro Inbox
+reports which screens, tabs and buttons are used, and records the session
+with every word, field and attribute masked: a wireframe, never a mail, an
+address, a name or a subject. It covers Mail Pro's own screens only and goes
+to Pantalytics only. Recordings are kept 30 days.
 
 An Odoo administrator can refuse it for one instance by switching off **Help
-improve Mail Pro** at the bottom of **Settings, Mail Pro**. Telling the people
-who use your Odoo is your part.
+improve Mail Pro** at the bottom of **Settings > Mail Pro**. Telling the
+people who use your Odoo is your part.
 
 ## Problems
 
-- **"Could not reach Pantalytics."** This server cannot make outgoing HTTPS
-  requests to `mcp.pantalytics.com`. Ask whoever runs the server.
-- **"Pantalytics did not answer (HTTP 502)."** A bad minute on our side. Try
-  again; the code stays valid for 15 minutes.
-- **"This code is no longer valid."** The code expired or was used. Press
-  **Connect to Pantalytics** for a new one.
+- **Connecting says the server or Pantalytics "did not answer".** Try again
+  in a minute. If it keeps failing, this server probably cannot make outgoing
+  HTTPS requests to `mcp.pantalytics.com`; ask whoever runs it.
 - **A user sees "Connect this Odoo instance to Pantalytics" when connecting
   their mailbox.** The instance is not connected, or its connection lapsed.
-  An administrator connects it under Settings, Mail Pro. Existing accounts
-  can still reconnect.
+  An administrator connects it under **Settings > Mail Pro**. Existing
+  accounts can still reconnect.

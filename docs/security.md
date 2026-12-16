@@ -1,6 +1,7 @@
 # Security
 
-Mail Pro is designed with security as a priority, following the principle of least privilege.
+Mail Pro asks for the least it needs: delegated permissions only, and every
+credential encrypted at rest.
 
 ## Authentication
 
@@ -19,7 +20,8 @@ user, never as an administrator.
 
 | Aspect | Implementation |
 |--------|----------------|
-| Protocol | OAuth 2.0 Authorization Code Flow |
+| Protocol | OAuth 2.0 Authorization Code Flow; on Microsoft 365 with PKCE and no client secret |
+| App | Microsoft 365: the Pantalytics Mail Pro app, registered once by Pantalytics, so you register nothing in Azure. Google Workspace: an OAuth client in your own Google Cloud project |
 | Identity Provider | Microsoft Entra ID (Azure AD) or Google |
 | Permission Type | Delegated only |
 | Token Lifetime | Access: 1 hour, Refresh: provider policy (Microsoft: 90 days of inactivity) |
@@ -55,7 +57,7 @@ user, never as an administrator.
 The access check itself (can this sign-in read the mailbox, did the send go
 through) needs nothing beyond the permissions above.
 
-**Note:** All permissions are delegated. Users authorize their own accounts.
+All permissions are delegated. Users authorize their own accounts.
 
 #### Google Workspace
 
@@ -80,26 +82,19 @@ and a password, and can do whatever that login can do on that server.
 
 ### Encryption at Rest
 
-Every credential the module holds, OAuth access and refresh tokens, IMAP/SMTP
-passwords, and the provider's own client secret, is encrypted before storage:
+Every credential the module holds is encrypted before storage: OAuth access
+and refresh tokens, IMAP/SMTP passwords, and the client secret of a Google app
+or an older own Azure app:
 
 - **Algorithm:** Fernet (AES-128-CBC with HMAC)
 - **Key:** A random 32-byte key generated on first use and stored in
-  `ir.config_parameter` under `pan_mail_pro.encryption_key` (renamed from
-  `x_pan_outlook_pro.encryption_key` by the 19.0.6.0.0 migration; the code
-  still adopts a key found under the old name rather than minting a new one)
+  `ir.config_parameter` under `pan_mail_pro.encryption_key`
 - **Storage:** Encrypted in PostgreSQL
 
-> **Key and ciphertext live in the same database.** A database dump therefore
-> contains both, which makes any backup of this database credential material and
-> means it must be handled to the same standard as the tokens themselves. Restoring
-> a production dump into a test environment carries working OAuth tokens with it;
-> revoke or clear `pan.mail.account` rows after such a restore.
->
-> An earlier version of this document stated the key was derived from the Odoo
-> database UUID. That was never what the code did (`models/encryption_utils.py`),
-> and derivation from a value stored in the same database would not have changed
-> the property above.
+> **Key and ciphertext live in the same database.** A backup of your Odoo
+> instance therefore contains both, so handle it like the tokens themselves. On
+> a restored copy Mail Pro reads no credential and sends nothing through your
+> provider (see [Installation](getting-started/installation.md#on-a-staging-copy)).
 
 For deployments that need the key held outside the database, set the
 `PAN_MAIL_ENCRYPTION_KEY` environment variable; when present it takes precedence
@@ -111,16 +106,16 @@ over the stored parameter and nothing is written to `ir.config_parameter`.
 - A refresh token is replaced when the provider issues a new one; Google
   usually does not, so the stored one is kept
 - Tokens are never logged or exposed in error messages
-- Tokens are cleared on disconnect, and removed altogether when the database
-  is neutralized (a staging or test copy)
+- Tokens are cleared on disconnect, and removed when Odoo neutralizes a copy
+  (a staging or test copy)
 
 ## Shared Mailbox Access
 
 - **Microsoft 365:** each user authenticates with their own account and needs
   **SendAs permission** on the shared address. No shared credentials.
 - **Google Workspace:** the shared address is its own Workspace account,
-  signed in once by a mailbox manager with **Sign in as this address** on the
-  mailbox. Mail Pro stores the tokens only when Google names exactly that
+  signed in once by a mailbox manager with **Sign In** on the mailbox's
+  **Owner** row. Mail Pro stores the tokens only when Google names exactly that
   address. Its refresh token is stored like any other, with no Odoo user
   attached.
 - **IMAP/SMTP:** the address's login and password, entered by an administrator
@@ -164,9 +159,10 @@ User → Odoo → Microsoft Graph API / Gmail API / IMAP+SMTP host
 4. Call made to the provider
 5. Response processed in Odoo
 
-The one exception is the daily heartbeat to `mcp.pantalytics.com`, the
-whole of which is: the database id, the Mail Pro and Odoo version, how many
-accounts are connected, whether sync is healthy, and the last 24 hours of link
+The one exception is the daily report to `mcp.pantalytics.com`, sent through
+Pantalytics Apps, the whole of which is: the instance id, the Mail Pro and Odoo version, how many
+accounts are connected, whether sync is healthy, how many mails were sent and
+received, and the last 24 hours of link
 coverage as counts and rule names, and on a staging copy a yes that it is one;
 plus the Odoo URL once, when the instance
 is connected, so the approval page can name it. Never an address, a subject, a
@@ -188,4 +184,4 @@ All email operations are logged:
 
 - **GDPR:** User data processed per the provider's data processing terms
 - **Data residency:** Determined by the provider's tenant configuration
-- **Odoo data:** Stored in your Odoo database location
+- **Odoo data:** Stored where your Odoo instance runs

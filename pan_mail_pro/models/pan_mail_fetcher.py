@@ -9,7 +9,7 @@ Provider-neutral: everything here reads the normalized message shape documented
 in `mail_provider_client.py`. No Graph, Gmail or other wire-specific key should
 ever appear below this line.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 import logging
 from typing import NamedTuple
 from markupsafe import Markup
@@ -25,8 +25,10 @@ from .mail_provider_client import (
 from .mail_message import READ_MIRROR_CTX
 from .neutralization import database_is_copy
 from .ir_http import warn_if_schema_behind
+from .pan_mail_domain import address_domain, address_key
 from .pan_mail_mailbox import idle_write_due
-from .pan_mail_sync_run import RUN_CTX
+from .pan_mail_sync_run import (
+    CONCURRENCY_ERRORS, RUN_CTX, SENT_FOLDER_MARK, error_text, failure_kind)
 
 _logger = logging.getLogger(__name__)
 
@@ -43,6 +45,10 @@ FOLDER_CURSOR_FIELDS = {
 # Messages read per folder per run. Ascending, so a backlog is worked oldest
 # first over several runs; the cursor is what makes that terminate.
 FETCH_BATCH_SIZE = 200
+
+# How far behind now() an empty folder's cursor stays (`_idle_cursor`): a mail
+# may be listed this long after the time the provider stamped on it.
+LATE_LISTING_MINUTES = 10
 
 # The context key `_process_mailbox` carries the internal domain list under,
 # read once per run, so the gate does set membership per party instead of a
@@ -127,6 +133,17 @@ class PanMailFetcher(models.AbstractModel):
     _description = 'Incoming Mail Fetcher'
 
     @api.model
+    def _verify_unsynced_mailboxes(self):
+        """The access check, once an hour, for every active mailbox whose
+        sync is off: it asks whether the address is a mailbox and whether
+        its sign-in may read it, and reads no mail."""
+        unsynced = self.env['pan.mail.mailbox'].search([
+            ('sync_enabled', '=', False),
+        ]).filtered(lambda m: m._access_check_due() and m._has_working_credentials())
+        for mailbox in unsynced:
+            with self.env.cr.savepoint():
+                mailbox._verify_access()
+
     def _cron_fetch_incoming_mail(self):
         """
         Cron method to fetch emails from all enabled mailboxes.
@@ -176,12 +193,14 @@ class PanMailFetcher(models.AbstractModel):
         # broken mailbox from being retried every minute is the credentials
         # filter below, not the state: revoked consent and a deleted account
         # both fail `_has_working_credentials()`.
-        # A mailbox whose sync is off -- turned off by a person, or stopped
-        # after SYNC_FAILURE_LIMIT failed runs -- is not read until somebody
-        # turns it on again or presses Run Now.
+        # A mailbox whose sync a person turned off is not read until somebody
+        # turns it on again or presses Run Now. One that failed waits out its
+        # backoff (`sync_retry_at`, at most an hour) and is then tried again.
         mailboxes = self.env['pan.mail.mailbox'].search([
             ('state', 'in', ['active', 'draft', 'error']),
             ('sync_enabled', '=', True),
+            '|', ('sync_retry_at', '=', False),
+            ('sync_retry_at', '<=', fields.Datetime.now()),
         ]).filtered(lambda m: m._has_working_credentials())
 
         # Setup is not a warning, it is a phase: nothing is carried until all
@@ -212,6 +231,13 @@ class PanMailFetcher(models.AbstractModel):
             _logger.info('[License] %s', reason)
             mailboxes.write({'state': 'error', 'error_message': reason})
             return
+
+        # The hourly access check reaches past the sync switch. A team mailbox
+        # is usually named in Odoo before its sync goes on, and until then it
+        # is exactly the one whose existence and rights nobody has seen: the
+        # loop below only checks the mailboxes it reads. Reading nothing, so
+        # no gate above it is about these; each in a savepoint of its own.
+        self._verify_unsynced_mailboxes()
 
         _logger.info(f"[Incoming Mail] Starting sync for {len(mailboxes)} mailbox(es)")
 
@@ -253,35 +279,48 @@ class PanMailFetcher(models.AbstractModel):
                     # Mid-batch: what landed is kept, the cursor sits on the
                     # last message that did, and the mailbox says why it
                     # stopped there this run.
-                    self._note_throttle(mailbox, stall)
+                    self._note_throttle(mailbox, stall, run)
                 elif stall:
                     # Written outside the savepoint's success path but with no
                     # exception, so the mail that did land this run is kept and
                     # the reason it stopped there is on the mailbox. A stall is
                     # a message this mailbox cannot process, not a bad minute
                     # at the provider, so it goes straight to `error`.
-                    mailbox.write({'state': 'error', 'error_message': stall})
+                    # Only when it says something new: this one may repeat every
+                    # minute, and the row is not written that often (#471).
+                    if (mailbox.state, mailbox.error_message) != ('error', stall):
+                        mailbox.write({'state': 'error', 'error_message': stall})
                 else:
                     mailbox._record_sync_success()
             except ThrottledError as e:
                 # The listing itself was refused, before anything landed.
                 run._finish()
-                self._note_throttle(mailbox, e)
+                self._note_throttle(mailbox, e, run)
+            except CONCURRENCY_ERRORS as e:
+                # Another transaction wrote a row this run wrote too. The
+                # savepoint took the whole pass back, the cursors included,
+                # so the next run reads the same mail again on a fresh
+                # snapshot. Not a failure of the mailbox: no count, no
+                # backoff, no ledger row, one line in the log.
+                _logger.info("[Incoming Mail] Mailbox %s met a concurrent update (%s); "
+                             "the next run reads the same mail again",
+                             mailbox.email, type(e).__name__)
+                run._finish()
             except Exception as e:
                 # Savepoint rolled back: the cursor is usable again, so the
                 # error write below won't hit "current transaction is aborted".
                 _logger.exception(f"[Incoming Mail] Error processing mailbox {mailbox.email}")
                 run._finish(error=e)
-                mailbox._record_sync_failure(str(e))
+                mailbox._record_sync_failure(error_text(e))
                 self.env['pan.mail.error']._record(
-                    'incoming.mailbox_failed', e, mailbox=mailbox)
+                    'incoming.mailbox_failed', e, mailbox=mailbox, run=run)
 
             if in_cron:
                 cron._commit_progress(processed=1, remaining=len(mailboxes) - index - 1)
 
         _logger.info("[Incoming Mail] Sync completed")
 
-    def _note_throttle(self, mailbox, error):
+    def _note_throttle(self, mailbox, error, run=None):
         """The provider asked for a pause longer than a run may sleep.
 
         Said on the mailbox, not counted as a failure: a throttled mailbox is
@@ -292,9 +331,11 @@ class PanMailFetcher(models.AbstractModel):
         # `last_check_date` moves too: the mailbox was read, it was only asked
         # to slow down, and a run that is throttled every minute must not
         # show the "not being read" warning on top of the wait.
-        mailbox.write({'error_message': str(error), 'last_check_date': fields.Datetime.now()})
+        mailbox._write_sync_state({'last_check_date': fields.Datetime.now()})
+        if mailbox.error_message != str(error):
+            mailbox.write({'error_message': str(error)})
         self.env['pan.mail.error']._record(
-            'incoming.throttled', error, level='warning', mailbox=mailbox)
+            'incoming.throttled', error, level='warning', mailbox=mailbox, run=run)
 
     def _current_run(self):
         """The sync run this pass writes its counts on, or an empty one."""
@@ -343,7 +384,7 @@ class PanMailFetcher(models.AbstractModel):
             if mailbox.sync_start_date:
                 # Historical sync: start from configured date
                 _logger.info(f"[Incoming Mail] First sync for {mailbox.email}, starting from {mailbox.sync_start_date}")
-                mailbox.write({'last_sync_date': mailbox.sync_start_date})
+                mailbox._write_sync_state({'last_sync_date': mailbox.sync_start_date})
                 # Continue to fetch messages below
             else:
                 # No start date: just test connection and start from now
@@ -356,7 +397,7 @@ class PanMailFetcher(models.AbstractModel):
                     limit=1,  # Just test, don't fetch all
                 )
                 _logger.info(f"[Incoming Mail] Connection test passed for {mailbox.email}, setting sync date to now")
-                mailbox.write({'last_sync_date': fields.Datetime.now()})
+                mailbox._write_sync_state({'last_sync_date': fields.Datetime.now()})
                 return  # Skip this run, start fetching from next cron run
 
         # One folder per direction, and each direction is its own answer. They
@@ -366,6 +407,7 @@ class PanMailFetcher(models.AbstractModel):
         cursors = {}
         stalls = []
         throttles = []
+        sent_error = None
         # One session for the run: on IMAP that is one login and one SELECT
         # per folder for the whole mailbox, where every read used to dial in
         # on its own -- the listing, each body, each message's attachments.
@@ -373,22 +415,36 @@ class PanMailFetcher(models.AbstractModel):
         client = mailbox._get_client()
         with client.receiving_session(client.resolve_receiving_account(mailbox)):
             for folder in self._folders_to_sync(mailbox):
-                count, cursor, stalled_on, throttled = self._fetch_folder(mailbox, folder)
+                try:
+                    with self.env.cr.savepoint():
+                        count, cursor, stalled_on, throttled = self._fetch_folder(
+                            mailbox, folder)
+                except CONCURRENCY_ERRORS:
+                    raise
+                except Exception as error:  # noqa: BLE001 - the inbox's is raised again
+                    # The inbox is the mailbox: without it there is nothing to
+                    # keep. The Sent folder comes after it, and what the inbox
+                    # brought in stays whatever happens here. Its own cursor
+                    # holds.
+                    if folder == FOLDER_INBOX:
+                        raise
+                    if isinstance(error, ThrottledError):
+                        throttles.append(error)
+                    else:
+                        sent_error = self._sent_folder_failed(mailbox, error)
+                    continue
                 processed_count += count
                 if stalled_on is not None:
                     stalls.append((folder, stalled_on))
                 if throttled is not None:
                     throttles.append(throttled)
                 # Each folder advances on its own progress only. An empty
-                # folder is caught up, so it jumps to now() -- but not when it
-                # stalled on its first message: that jump is exactly the skip
-                # the stall prevents, and `_fetch_folder` hands back the cursor
-                # it was holding instead. And only once its own cursor is
-                # IDLE_WRITE_EVERY_MINUTES old (#471): the jump is a write on
-                # the mailbox row, and the cron runs every minute.
-                if cursor is None and stalled_on is None and idle_write_due(
-                        mailbox[FOLDER_CURSOR_FIELDS[folder]]):
-                    cursor = fields.Datetime.now()
+                # folder is caught up and moves up behind now() -- but not
+                # when it stalled: that move is exactly the skip the stall
+                # prevents, and `_fetch_folder` hands back the cursor it was
+                # holding instead.
+                if cursor is None and stalled_on is None:
+                    cursor = self._idle_cursor(mailbox, folder)
                 cursors[folder] = cursor
 
         self._write_folder_cursors(mailbox, cursors)
@@ -401,7 +457,27 @@ class PanMailFetcher(models.AbstractModel):
         # mail that landed this run, and the cursors just written, with it.
         if stalls:
             return self._stall_error(stalls)
-        return throttles[0] if throttles else None
+        return sent_error or (throttles[0] if throttles else None)
+
+    def _sent_folder_failed(self, mailbox, error):
+        """What the mailbox shows after its Sent folder could not be read and
+        its inbox was: the text of `failure_kind`'s `sent_folder`, or None for
+        an outage, which the next read of the inbox meets and says itself.
+
+        No backoff and no failure count: those slow the inbox down, and
+        nothing is wrong with it. One open issue per mailbox, not one a
+        minute.
+        """
+        text = error_text(error)
+        _logger.warning('[Incoming Mail] Sent folder of %s: %s', mailbox.email, text)
+        if failure_kind(text) in ('unreachable', 'busy'):
+            return None
+        Error = self.env['pan.mail.error']
+        if not Error.sudo().search_count([
+                ('code', '=', 'incoming.sent_folder_failed'), ('state', '=', 'open'),
+                ('mailbox_id', '=', mailbox.id)], limit=1):
+            Error._record('incoming.sent_folder_failed', error, mailbox=mailbox)
+        return '%s: %s' % (SENT_FOLDER_MARK, text)
 
     @staticmethod
     def _folder_cursor(mailbox, folder):
@@ -416,19 +492,40 @@ class PanMailFetcher(models.AbstractModel):
         """
         return mailbox[FOLDER_CURSOR_FIELDS[folder]] or mailbox.last_sync_date
 
+    def _idle_cursor(self, mailbox, folder):
+        """Where an empty folder's cursor goes, or None to leave it.
+
+        Not to now(): a provider lists a mail seconds after the time it
+        stamps on it, and its clock is its own, so a mail listed after this
+        run can carry a time before it. `LATE_LISTING_MINUTES` behind now()
+        leaves room for that, and costs nothing: the folder is empty, so
+        there is nothing in the margin to read again.
+
+        Written once the cursor is IDLE_WRITE_EVERY_MINUTES behind that point
+        (#471), and never backwards: Skip Missed Mail put it where it is.
+        """
+        margin = timedelta(minutes=LATE_LISTING_MINUTES)
+        own = mailbox[FOLDER_CURSOR_FIELDS[folder]]
+        caught_up = fields.Datetime.now() - margin
+        if not own:
+            # Its own from here on, or it would follow the inbox's cursor
+            # over mail of its own that is still to be listed.
+            return max(self._folder_cursor(mailbox, folder) or caught_up, caught_up)
+        return caught_up if idle_write_due(own + margin) else None
+
     @staticmethod
     def _write_folder_cursors(mailbox, cursors):
         """Store each folder's progress. A `None` holds that folder where it
         is, and so does a cursor that did not move: a provider whose `since`
-        is inclusive hands the newest message back every run, and writing
-        the same date again is still a write on the mailbox row (#471)."""
+        is inclusive hands the newest message back every run. The cursor row,
+        never the mailbox's (#473)."""
         moved = {
             FOLDER_CURSOR_FIELDS[folder]: cursor
             for folder, cursor in cursors.items()
             if cursor and cursor != mailbox[FOLDER_CURSOR_FIELDS[folder]]
         }
         if moved:
-            mailbox.write(moved)
+            mailbox._write_sync_state(moved)
 
     @staticmethod
     def _stall_error(stalls):
@@ -550,6 +647,12 @@ class PanMailFetcher(models.AbstractModel):
                 # writes the wait on the mailbox without counting a failure.
                 throttled = error
                 break
+            except CONCURRENCY_ERRORS:
+                # Not this message's fault, and not one to step over: the
+                # snapshot is stale, so every later write in this transaction
+                # may meet the same row. Up to the caller, which takes the
+                # whole pass back, cursor and all (`_cron_fetch_incoming_mail`).
+                raise
             except Exception as error:
                 # Without the savepoint, one DB error would leave the whole
                 # transaction in `aborted` state and every later message in
@@ -959,10 +1062,19 @@ class PanMailFetcher(models.AbstractModel):
         Resolves the partner for the gates after it. Deliberately leaves no
         trace: a block list is an objection to processing, and a queue entry
         naming the person would be processing.
+
+        The objection is the person's, so it holds for the address: one
+        blocked contact at it is enough, whatever other contact carries the
+        same address and whether or not the blocked one is archived. Asked
+        in the one search that also finds the contact.
         """
-        ctx['partner'] = self._find_partner(ctx['contact_email'])
-        if ctx['partner'] and ctx['partner'].x_email_sync_blocked:
+        email = ctx['contact_email']
+        Partner = self.env['res.partner']
+        at_address = Partner.with_context(active_test=False).search(
+            self._partner_domain(email)) if email else Partner
+        if any(at_address.mapped('x_email_sync_blocked')):
             return Skip('blocked_contact', _('This contact is blocked from sync.'))
+        ctx['partner'] = Partner.browse(at_address.filtered('active')[:1].ids)
         return None
 
     def _gate_wanted(self, ctx):
@@ -1439,14 +1551,14 @@ class PanMailFetcher(models.AbstractModel):
         if not email:
             return False
 
-        Partner = self.env['res.partner']
-        email_normalized = email.lower().strip()
+        return self.env['res.partner'].search(self._partner_domain(email), limit=1)
 
-        return Partner.search([
-            '|',
-            ('email', '=ilike', email_normalized),
-            ('email_normalized', '=', email_normalized),
-        ], limit=1)
+    @api.model
+    def _partner_domain(self, email):
+        """The contacts at exactly this address: the stored value in any
+        spelling, or Odoo's own normalized form of it (`"Jan" <jan@x>`)."""
+        return ['|', ('email_normalized', '=', address_key(email))] \
+            + address_domain('email', email)
 
     def _find_or_create_partner(self, email, name=None):
         """

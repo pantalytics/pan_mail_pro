@@ -23,5 +23,5 @@ cleanup() {
 trap cleanup EXIT
 
 "$REPO/tools/ui_preview.sh"
-"$REPO/tools/ui_check.py" --out="$OUT"
+"$REPO/tools/ui_check.py" --url="http://localhost:${PAN_UI_PORT:-8069}" --out="$OUT"
 echo "Screenshots in $OUT"

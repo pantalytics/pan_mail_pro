@@ -8,7 +8,7 @@
         <field name="name">pan.mail.mailbox.access.list</field>
         <field name="model">pan.mail.mailbox.access</field>
         <field name="arch" type="xml">
-            <list string="Mailbox access" create="false" edit="false"
+            <list string="Mailbox Access" create="false" edit="false"
                   decoration-danger="can_read == 'no' or can_send == 'no'"
                   decoration-muted="can_read == 'unknown' and can_send == 'unknown'">
                 <field name="mailbox_id"/>
@@ -26,7 +26,7 @@
         <field name="name">pan.mail.mailbox.access.search</field>
         <field name="model">pan.mail.mailbox.access</field>
         <field name="arch" type="xml">
-            <search string="Mailbox access">
+            <search string="Mailbox Access">
                 <field name="mailbox_id"/>
                 <field name="account_id"/>
                 <filter name="refused" string="Refused"
@@ -41,7 +41,7 @@
     </record>
 
     <record id="action_pan_mail_mailbox_access" model="ir.actions.act_window">
-        <field name="name">Mailbox access</field>
+        <field name="name">Mailbox Access</field>
         <field name="res_model">pan.mail.mailbox.access</field>
         <field name="view_mode">list</field>
         <field name="search_view_id" ref="view_pan_mail_mailbox_access_search"/>
@@ -52,12 +52,12 @@
     </record>
 
     <!-- Menu: Settings → Technical → Email → Mail Pro → Mailbox access,
-         between Mail Routing (where did it go) and Errors (why did it not):
-         this one answers "may it, at all". -->
+         in developer mode, after the day-to-day screens: this one answers
+         "may it, at all". -->
     <menuitem id="menu_pan_mail_mailbox_access"
-              name="Mailbox access"
+              name="Mailbox Access"
               parent="pan_mail_pro.menu_pan_mail_root"
               action="action_pan_mail_mailbox_access"
-              sequence="52"
-              groups="pan_mail_pro.group_mail_mailbox_manager"/>
+              sequence="64"
+              groups="-pan_mail_pro.group_mail_mailbox_manager,base.group_no_one"/>
 </odoo>

@@ -16,12 +16,14 @@ from odoo import fields
 from unittest.mock import MagicMock, patch
 
 import requests
+import urllib3
 
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.pan_mail_pro.models.mail_mail import RoutingError
 from odoo.addons.pan_mail_pro.models.mail_provider_client import (
+    ERROR_UNAVAILABLE,
     FOLDER_INBOX,
     INTERACTIVE_TIMEOUT_SECONDS,
     ThrottledError,
@@ -338,23 +340,124 @@ class TestGoogleProvider(TransactionCase):
             'email_to': 'customer@example.com',
         })
         cm, captured = self._capture_send()
-        with cm:
+        with cm, self._sent_as('<CAA-real@mail.gmail.com>') as read:
             result = mailbox._get_client().send_message(mail, mailbox, account)
 
         self.assertTrue(result['success'])
         self.assertEqual(result['thread_id'], 'thread-1')
-        # The Message-ID we return is the one we set on the MIME, not Gmail's id,
-        # and it is domain-anchored to the sending mailbox.
-        self.assertTrue(result['message_id'].startswith('<'))
-        self.assertIn('@test.local>', result['message_id'])
+        # Gmail sends under an id of its own: that one, read off the sent
+        # message, not the one we set on the MIME.
+        self.assertEqual(result['message_id'], '<CAA-real@mail.gmail.com>')
+        self.assertTrue(read.call_args.args[0].endswith('/messages/gmail-id-1'))
         self.assertTrue(captured['url'].endswith('/messages/send'))
 
         mime = self._decode_raw(captured)
         self.assertEqual(mime['To'], 'customer@example.com')
         self.assertEqual(mime['From'], 'sales@test.local')
         self.assertEqual(mime['Subject'], 'Hello')
-        self.assertEqual(mime['Message-ID'], result['message_id'])
+        self.assertIn('@test.local>', mime['Message-ID'])
         self.assertIn('Hi there', mime.get_body(('html',)).get_content())
+
+    def _sent_as(self, message_id):
+        return patch(GMAIL_GET, return_value=self._status(200, body={
+            'id': 'gmail-id-1',
+            'payload': {'headers': [{'name': 'Message-Id', 'value': message_id}]}}))
+
+    def _mail(self, **vals):
+        return self.env['mail.mail'].create(dict({
+            'subject': 'Hello', 'body_html': '<p>Hi</p>', 'email_to': 'customer@example.com',
+        }, **vals))
+
+    def _no_connection(self):
+        """What `requests` raises when the connection never opened."""
+        reason = urllib3.exceptions.NewConnectionError(None, 'Connection refused')
+        return requests.exceptions.ConnectionError(
+            urllib3.exceptions.MaxRetryError(None, '/send', reason))
+
+    def test_google_away_before_the_send_can_be_tried_again(self):
+        mailbox, account = self._sendable()
+        with patch(GMAIL_POST, side_effect=self._no_connection()):
+            result = self.client.send_message(self._mail(), mailbox, account)
+        self.assertEqual(result['error_code'], ERROR_UNAVAILABLE)
+        self.assertTrue(result['unreachable'])
+
+    def test_a_token_google_cannot_refresh_now_can_be_tried_again(self):
+        mailbox, account = self._sendable()
+        account.sudo().token_expiry = fields.Datetime.now() - timedelta(hours=1)
+        down = self._status(503)
+        down.raise_for_status.side_effect = requests.exceptions.HTTPError('503', response=down)
+        for answer in ({'side_effect': requests.exceptions.ConnectionError('gone')},
+                       {'return_value': down}):
+            with patch(GMAIL_POST, **answer):
+                result = self.client.send_message(self._mail(), mailbox, account)
+            self.assertEqual(result['error_code'], ERROR_UNAVAILABLE)
+
+    def test_a_gmail_send_that_may_have_left_is_not_tried_again(self):
+        """Gmail's send is one call: a lost answer or a 503 may hide a mail."""
+        mailbox, account = self._sendable()
+        down = self._status(503)
+        down.raise_for_status.side_effect = requests.exceptions.HTTPError('503', response=down)
+        for answer in ({'side_effect': requests.exceptions.ReadTimeout('timed out')},
+                       {'side_effect': requests.exceptions.ConnectionError('aborted')},
+                       {'return_value': down}):
+            with patch(GMAIL_POST, **answer):
+                result = self.client.send_message(self._mail(), mailbox, account)
+            self.assertFalse(result['success'])
+            self.assertNotEqual(result['error_code'], ERROR_UNAVAILABLE)
+            self.assertIs(result['not_sent'], False)
+
+    def test_a_gmail_refusal_did_not_leave(self):
+        mailbox, account = self._sendable()
+        refused = self._status(400)
+        refused.raise_for_status.side_effect = requests.exceptions.HTTPError('400', response=refused)
+        with patch(GMAIL_POST, return_value=refused):
+            result = self.client.send_message(self._mail(), mailbox, account)
+        self.assertTrue(result['not_sent'])
+
+    def test_a_sent_mail_whose_id_cannot_be_read_is_still_sent(self):
+        """The mail is out: a failed, throttled or empty read answers the id
+        we set, after one attempt and without sleeping."""
+        mailbox, account = self._sendable()
+        for answer in ({'side_effect': requests.exceptions.ConnectionError('down')},
+                       {'return_value': self._status(429, {'Retry-After': '90'})},
+                       {'return_value': self._status(200, body={'id': 'gmail-id-1'})}):
+            cm, captured = self._capture_send()
+            with cm, patch(GMAIL_GET, **answer) as read, patch(GMAIL_SLEEP) as sleep:
+                result = mailbox._get_client().send_message(self._mail(), mailbox, account)
+            self.assertTrue(result['success'])
+            self.assertEqual(result['message_id'], self._decode_raw(captured)['Message-ID'])
+            self.assertEqual(read.call_count, 1)
+            sleep.assert_not_called()
+
+    def test_the_next_mail_answers_the_id_the_recipient_saw(self):
+        """Two mails from Odoo in a row: the second names the first by the id
+        Gmail gave it, not by ours, which nobody received (15 Dec)."""
+        mailbox, _account = self._sendable()
+        partner = self.env['res.partner'].create({'name': 'C', 'email': 'customer@example.com'})
+        vals = {'model': 'res.partner', 'res_id': partner.id, 'message_type': 'email',
+                'x_send_from_mailbox_id': mailbox.id, 'auto_delete': False}
+        cm, captured = self._capture_send()
+        with cm, self._sent_as('<CAA-first@mail.gmail.com>'):
+            self._mail(**vals).send()
+        with cm, self._sent_as('<CAA-second@mail.gmail.com>'):
+            self._mail(**vals).send()
+        self.assertEqual(self._decode_raw(captured)['In-Reply-To'], '<CAA-first@mail.gmail.com>')
+
+    def test_a_sent_draft_answers_the_id_it_left_under(self):
+        mailbox, account = self._sendable()
+
+        def read(url, **kw):
+            headers = [{'name': 'Message-Id', 'value': '<draft@test.local>'}]
+            if '/drafts/' in url:
+                return self._status(200, body={'message': {'payload': {'headers': headers}}})
+            return self._status(200, body={'payload': {'headers': [
+                {'name': 'Message-Id', 'value': '<CAA-draft@mail.gmail.com>'}]}})
+
+        with patch.object(type(self.client), '_api_call',
+                          return_value={'id': 'gmail-id-1', 'threadId': 'thread-1'}), \
+                patch(GMAIL_GET, side_effect=read):
+            result = self.client.send_draft(account, mailbox, 'draft-1')
+        self.assertEqual(result['message_id'], '<CAA-draft@mail.gmail.com>')
 
     def test_send_sets_the_odoo_loop_guard_headers(self):
         """Outgoing mail must carry X-Odoo-* so the incoming sync skips it and
@@ -421,7 +524,9 @@ class TestGoogleProvider(TransactionCase):
         url = self.client.get_authorization_url('https://odoo.test/google_oauth/callback', state='abc')
         # Offline + consent is what makes Google hand back a refresh token.
         self.assertIn('access_type=offline', url)
-        self.assertIn('prompt=consent', url)
+        # The account choice comes with it, also for a browser signed in to
+        # one (personal) Google account.
+        self.assertIn('prompt=select_account%20consent', url)
         self.assertIn('gmail.modify', url)
         # modify covers sending: a second Gmail scope is one more line on the
         # consent screen and nothing the client calls (19.0.40.0.0).
@@ -728,7 +833,7 @@ class TestGoogleProvider(TransactionCase):
 
     def _http_error(self, payload):
         """A real requests exception carrying a Google error body."""
-        resp = MagicMock()
+        resp = MagicMock(status_code=400)
         resp.json.return_value = payload
         exc = requests.exceptions.RequestException('400 Client Error')
         exc.response = resp

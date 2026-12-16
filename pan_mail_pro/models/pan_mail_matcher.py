@@ -69,6 +69,7 @@ could not place, which is what keeps it cheap enough for a one-minute cron.
 import logging
 import re
 from datetime import timedelta
+from email.header import decode_header, make_header
 
 from odoo import models, api, fields
 
@@ -142,6 +143,27 @@ _REPLY_PREFIX_RE = re.compile(
 
 # RFC 5322 msg-id, as it appears inside In-Reply-To / References.
 _MESSAGE_ID_RE = re.compile(r'<[^<>@\s]+@[^<>\s]+>')
+
+
+
+def _decoded(value):
+    """A header value with its RFC 2047 encoded-words decoded.
+
+    In-Reply-To and References carry msg-ids, which RFC 2047 forbids encoding;
+    some clients encode them anyway (`=?utf-8?q?=3Cid=40host=3E?=`), and read
+    as written such a header names no Message-ID at all, so a real reply looks
+    like no reply. Decoding before the msg-id regex is harmless on a header
+    that was written correctly: it has no encoded-word, so it comes back as is.
+    A header that does not decode is read as written.
+    """
+    value = str(value or '')
+    if '=?' not in value:
+        return value
+    try:
+        return str(make_header(decode_header(value)))
+    except (LookupError, UnicodeError, ValueError, TypeError):
+        return value
+
 
 # Walking an unbounded References chain on a one-minute cron is not free.
 # Twenty hops is far beyond any real thread.
@@ -504,13 +526,31 @@ class PanMailMatcher(models.AbstractModel):
         # ambiguous, so the hits become a shortlist instead of a decision.
         confidence = 0.85 if len(hits) == 1 else 0.5
         reason_tail = '' if len(hits) == 1 else ' (the subject names %d records)' % len(hits)
+        # A mailbox routed through an alias has already said where a new
+        # conversation goes (#494): facturen@ files every vendor mail in
+        # Documents, also the one whose subject quotes the PO it bills. A
+        # record of the alias's own kind is still the answer (a ticket number
+        # to a helpdesk mailbox); any other is a suggestion on screen.
+        target = self._alias_model(ctx)
         return [
             self._candidate(
-                model, res_id, RULE_RECORD_REFERENCE, confidence,
-                'The subject quotes %s%s' % (token, reason_tail),
+                model, res_id, RULE_RECORD_REFERENCE,
+                confidence if not target or model == target else min(confidence, 0.5),
+                'The subject quotes %s%s%s' % (
+                    token, reason_tail,
+                    '' if not target or model == target
+                    else ' (the mailbox routes new mail to its alias)'),
             )
             for model, res_id, token in hits
         ]
+
+    def _alias_model(self, ctx):
+        """The model a team-routed mailbox creates new conversations in, or
+        False when the mailbox routes to the sender's contact."""
+        mailbox = ctx['mailbox']
+        if not mailbox or not mailbox.route_to_team or not mailbox.alias_id:
+            return False
+        return mailbox.alias_id.alias_model_id.model or False
 
     def _rule_only_open_record(self, ctx):
         """The contact's single open record in the mailbox's own target model.
@@ -666,10 +706,13 @@ class PanMailMatcher(models.AbstractModel):
         In-Reply-To names the direct parent, so it leads. References is ordered
         root-first, so it is reversed and appended. Duplicates are dropped while
         keeping the first (nearest) occurrence.
+
+        Both headers are decoded first (`_decoded`), here and nowhere else, so
+        every provider and every caller reads the same Message-IDs.
         """
         ordered = []
-        ordered.extend(_MESSAGE_ID_RE.findall(headers.get('in-reply-to') or ''))
-        ordered.extend(reversed(_MESSAGE_ID_RE.findall(headers.get('references') or '')))
+        ordered.extend(_MESSAGE_ID_RE.findall(_decoded(headers.get('in-reply-to'))))
+        ordered.extend(reversed(_MESSAGE_ID_RE.findall(_decoded(headers.get('references')))))
 
         seen = set()
         unique = []

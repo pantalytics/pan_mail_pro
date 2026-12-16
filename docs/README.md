@@ -1,7 +1,7 @@
 # Mail Pro
 
-Complete email integration for Odoo, send and receive with full control, on
-Microsoft 365, Google Workspace or any IMAP/SMTP mailbox.
+Send and receive email in Odoo from your own mailboxes, on Microsoft 365,
+Google Workspace or any IMAP/SMTP mailbox.
 
 ## What is Mail Pro?
 
@@ -16,17 +16,17 @@ Mail Pro connects your Odoo instance to your real mailboxes, so that:
 
 | Provider | How it connects | Shared mailboxes |
 |----------|-----------------|------------------|
-| **Microsoft 365** | Graph API, OAuth 2.0 | Colleagues send as the address with their own sign-in (SendAs) |
-| **Google Workspace** | Gmail API, OAuth 2.0 | The address is its own Workspace account |
+| **Microsoft 365** | Graph API, OAuth 2.0 through the Pantalytics Mail Pro app; nothing to register in Azure | Colleagues send as the address with their own sign-in (Send As) |
+| **Google Workspace** | Gmail API, OAuth 2.0 through an app in your own Google Cloud | The address is its own Workspace account |
 | **IMAP/SMTP** | Server, login and password | The address is its own login |
 
-A database runs on one provider.
+An Odoo instance uses one provider.
 
 ## Odoo versions
 
-Mail Pro runs on Odoo 18.0, 19.0 and 20.0, Community or Enterprise. One
-branch per series carries the same module; install from the branch that
-matches your Odoo (see [Installation](getting-started/installation.md)).
+Mail Pro is made for Odoo 19.0, Community or Enterprise, and these pages
+describe that version. The `18.0` and `20.0` branches carry an earlier
+release without this setup; ask us before you use them.
 
 ## Key Features
 
@@ -40,31 +40,35 @@ matches your Odoo (see [Installation](getting-started/installation.md)).
 | Contact routing | Route incoming mail to a team so it creates leads or tickets |
 | Internal domain filter | Your own internal email is never synced |
 | Block list | Exclude specific contacts from sync |
-| Mail Routing log | See where every email landed, and why |
+| Mail Log | See where every email landed, and why |
 | Link Coverage | Measure how much of your mail actually lands on a document |
 
 ## Security
 
 - OAuth 2.0 with **delegated permissions only** where the provider offers it
 - Tokens encrypted at rest
-- No admin permissions required
 - Internal domains must be configured before any mailbox may sync
 
 See [Security](security.md) for the full picture.
 
+## Price
+
+Every connected Odoo instance gets 500 mails a month free, sent and received
+together. Above that it is EUR 6 per 100, billed through your Pantalytics
+account. See [Connect to Pantalytics](getting-started/connect-pantalytics.md).
+
 ## Getting Started
 
-1. Create your Pantalytics account at
-   <a href="https://mcp.pantalytics.com/admin/mail-pro" target="_blank">mcp.pantalytics.com/admin/mail-pro</a>.
-   Free up to 100 mails a day per Odoo instance
-2. [Installation](getting-started/installation.md), add the module to your Odoo
-   instance: Odoo.sh, Cloudpepper or your own server
-3. [Connect to Pantalytics](getting-started/connect-pantalytics.md), one button in Odoo
-4. Set up your provider: [Microsoft 365](getting-started/azure-setup.md),
+1. [Installation](getting-started/installation.md): add Pantalytics Apps to
+   your Odoo instance and activate Mail Pro from Apps
+2. [Connect to Pantalytics](getting-started/connect-pantalytics.md): the first
+   row of **Settings > Mail Pro**
+3. Set up your provider: [Microsoft 365](getting-started/azure-setup.md),
    [Google Workspace](getting-started/google-setup.md) or
    [IMAP/SMTP](getting-started/imap-setup.md)
-5. [User Setup](getting-started/user-setup.md), connect accounts
-6. [Mailboxes](configuration/mailboxes.md), configure sending and sync
+4. [User Setup](getting-started/user-setup.md): your colleagues connect their
+   own mailboxes
+5. [Mailboxes](configuration/mailboxes.md): shared addresses, sending and sync
 
 Once mail is flowing, [Where Mail Lands](configuration/where-mail-lands.md)
 explains how to check it is going where you expect.

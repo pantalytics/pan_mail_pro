@@ -13,23 +13,52 @@ copy never opens a provider.
 The server is faked at `requests.post` the way `test_license.py` fakes it,
 signatures included.
 """
+import base64
 import os
 import re
 from unittest.mock import patch
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from odoo import fields
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
-from odoo.addons.pan_mail_pro.models import encryption_utils
+from odoo.addons.pan_mail_pro.models import encryption_utils, pan_mail_license
 from odoo.addons.pan_mail_pro.models.neutralization import database_is_copy
 
-from .test_inbox_gate import _FakePlatform
+# The module, not its class: a TestCase imported by name is collected here a
+# second time and its whole suite runs twice.
+from . import test_license
 from .test_license import POST, _response
 
 REAL = {'pan_mail_pro_real_gate': True}
 START = '/api/v1/link/start'
 HEARTBEAT = '/api/v1/license/heartbeat'
+
+
+class _FakePlatform:
+    """The pairing server of `test_license.TestLicense`, borrowed: the same
+    answers, the same real Ed25519 signatures. Mail Pro's own pairing, which
+    a database paired before pan_apps still runs on."""
+
+    entitlement = test_license.TestLicense.entitlement
+    signed = test_license.TestLicense.signed
+    server = test_license.TestLicense.server
+
+    @classmethod
+    def _keys(cls):
+        cls.signing_key = Ed25519PrivateKey.generate()
+        cls.public_key = base64.b64encode(cls.signing_key.public_key().public_bytes(
+            Encoding.Raw, PublicFormat.Raw)).decode()
+        cls.db_uuid = cls.env['ir.config_parameter'].sudo().get_param('database.uuid')
+
+    def _trust(self):
+        self.calls = []
+        key_patch = patch.object(pan_mail_license, 'PUBLIC_KEY', self.public_key)
+        key_patch.start()
+        self.addCleanup(key_patch.stop)
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
@@ -196,17 +225,8 @@ class TestStaging(_FakePlatform, TransactionCase):
         self.assertTrue(link.improve)
         self.assertFalse(self.License.improve_active())
 
-    # --- the Inbox's gate on a copy ---------------------------------------------
-
-    def test_the_gate_on_a_copy_pairs_and_opens_once_approved(self):
-        self.neutralize()
-        self.assertEqual(self.License.inbox_gate(), {'connected': False, 'pairs': True})
-        with patch(POST, side_effect=self.staging_server()):
-            action = self.License.action_connect_open()
-            self.assertEqual(action['url'], 'https://mailpro.test/link?code=ABCD-EFGH')
-            gate = self.License.inbox_gate()
-        self.assertEqual(gate, {'connected': True, 'pairs': False})
-        self.assertIs(self.sent(START)[0]['staging'], True)
+    # --- a key of Mail Pro's own on a copy (the gate's pairing on a copy is
+    # pan_apps': tests/test_inbox_gate.py) -------------------------------------
 
     def test_a_production_key_on_a_copy_with_another_uuid_connects_again(self):
         """The restored key was paired for production's uuid: the platform
