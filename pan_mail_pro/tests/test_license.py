@@ -362,6 +362,28 @@ class TestLicense(TransactionCase):
         self.assertEqual(row.level, 'error')
         self.assertIn('another Odoo database', row.message)
 
+    def test_a_duplicate_with_a_new_uuid_behaves_as_a_copy_at_once(self):
+        """Odoo's Duplicate gives the database a new uuid and nobody ticked
+        Neutralize: every credential still decrypted, so the copy read live
+        mailboxes until the next heartbeat and sent as production for as long
+        as it ran. The stored answer names the database it was for; the
+        refusal that clears it must not end that."""
+        from odoo.addons.pan_mail_pro.models.neutralization import database_is_copy
+        link = self.connected_to()
+        ICP = self.env['ir.config_parameter'].sudo()
+        self.assertFalse(database_is_copy(self.env))
+        ICP.set_param('database.uuid', 'a-duplicate')
+        self.assertTrue(database_is_copy(self.env))
+        with patch(POST, side_effect=self.server(
+                heartbeat=_response(403, {'status': 'wrong_database'}))):
+            link._heartbeat()
+        self.assertFalse(link.entitlement_json)
+        self.assertTrue(database_is_copy(self.env), 'the refusal ended the copy')
+        # Connected again for this database: an answer that names it.
+        ICP.set_param('database.uuid', self.db_uuid)
+        link._store_answer(self.entitlement(), 'signature', fields.Datetime.now())
+        self.assertFalse(database_is_copy(self.env))
+
     def test_the_daily_cron_survives_a_heartbeat_that_raises(self):
         """The cron is a caller like any other. A heartbeat that raises is a
         sentence on the link and a row in the ledger, not a cron whose

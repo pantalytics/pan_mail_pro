@@ -134,7 +134,7 @@ from .hosting import edition, hosting
 from .ir_http import (
     SCHEMA_BEHIND_CODE, missing_columns, version_behind, warn_if_schema_behind,
 )
-from .neutralization import database_is_copy, database_sees_a_copy
+from .neutralization import PAIRED_UUID_PARAM, database_is_copy, database_sees_a_copy
 from .pan_mail_error import MAX_CODES_REPORTED
 from .res_users import SETTINGS_URL, _referer_path
 
@@ -526,6 +526,21 @@ class PanMailLicense(models.Model):
             if broken and link.status in ('canceled', 'past_due'):
                 reason.append(dashboard_row)
                 actions = []
+            elif broken and self._pan_apps_pending():
+                # Connect Again was pressed and the approval is not in yet:
+                # the refusal it answers is not the news any more.
+                reason = [
+                    {'key': 'waiting', 'label': _('Waiting for approval in your '
+                                                  'Pantalytics workspace.'),
+                     'tone': 'muted', 'chevron': False},
+                    {'key': 'check_again', 'label': _('Check Again'),
+                     'action': True, 'chevron': False},
+                ]
+            elif broken and self._turned_off_in_workspace():
+                # Turned on again in the workspace, pan_apps' next heartbeat
+                # brings it here: one ask, nothing paired again.
+                reason.append({'key': 'check_again', 'label': _('Check Again'),
+                               'action': True, 'chevron': False})
             elif broken:
                 again = {'key': 'connect_again', 'label': _('Connect Again'),
                          'action': True, 'chevron': False}
@@ -533,7 +548,8 @@ class PanMailLicense(models.Model):
                     # Not a trip to Settings: the connection starts again
                     # here, and the approval page asks for the yes.
                     again['confirm'] = _('This Odoo connects to Pantalytics again. '
-                                         'You approve it in your workspace.')
+                                         'Apps on this Odoo pause until you '
+                                         'approve the connection in your workspace.')
                 reason.append(again)
             if reason:
                 groups.insert(0, {'rows': reason})
@@ -571,6 +587,11 @@ class PanMailLicense(models.Model):
         self.ensure_one()
         if key == 'dashboard':
             return self.action_open_dashboard()
+        if key == 'check_again' and self._pan_apps_pending():
+            self.env['pan.apps.link'].current().action_check_approval()
+            return False
+        if key == 'check_again' and self._turned_off_in_workspace():
+            return self._ask_pan_apps_now()
         if key == 'check_again':
             return self.action_check_approval()
         if key == 'connect_again' and self._reconnects_pan_apps():
@@ -592,6 +613,33 @@ class PanMailLicense(models.Model):
         if not link or link.sudo().key_encrypted or not self._pan_apps_connected():
             return False
         return self.env['pan.apps.link'].app_status(CARRIED_CODE) not in CARRIED_NOT_REFUSED
+
+    @api.model
+    def _pan_apps_pending(self):
+        """pan_apps waits for an approval and this row has no key of its
+        own: Connect Again was pressed and nobody approved yet."""
+        link = self.current()
+        if not link or link.sudo().key_encrypted:
+            return False
+        return self.env['pan.apps.link'].current().status == 'pending'
+
+    @api.model
+    def _turned_off_in_workspace(self):
+        """Mail Pro removed on the panel while pan_apps stays connected.
+        The panel's Connect turns it back on, and pan_apps' next heartbeat
+        is what brings that here, so the fix is an ask, not a new pairing."""
+        return self._reconnects_pan_apps() and \
+            self.env['pan.apps.link'].app_status(CARRIED_CODE) == 'revoked'
+
+    @api.model
+    def _ask_pan_apps_now(self):
+        """Check Again on a carried refusal: pan_apps' heartbeat now,
+        whatever the retry clock says, because a person asked."""
+        self._check_admin()
+        self.env['ir.config_parameter'].sudo().set_param(
+            ASKED_PARAM, fields.Datetime.to_string(fields.Datetime.now()))
+        self.env['pan.apps.link'].current()._heartbeat_guarded()
+        return False
 
     @api.model
     def _reconnect_pan_apps(self):
@@ -1122,7 +1170,18 @@ class PanMailLicense(models.Model):
     @api.model
     def _pan_apps_connected(self):
         link = self.env['pan.apps.link'].current()
-        return bool(link) and link.status == 'active'
+        return bool(link) and link.status == 'active' and self._pan_apps_belongs_here(link)
+
+    @api.model
+    def _pan_apps_belongs_here(self, link):
+        """pan_apps' last answer was issued to this database: pan_apps'
+        own `belongs_here`, inlined for a released pan_apps without it. A
+        duplicate with a new uuid reads Not Connected, in pan_apps and here."""
+        try:
+            named = json.loads(link.sudo().entitlement_json or '{}').get('db_uuid')
+        except (ValueError, AttributeError):
+            return True
+        return not named or named == self._db_uuid()
 
     @api.model
     def _pan_apps_key(self):
@@ -1199,7 +1258,8 @@ class PanMailLicense(models.Model):
             'pending': _('Waiting for Approval'),
             'revoked': _('Disconnected'),
             'invalid': _('Key Refused'),
-        }.get(link.status if link else '', _('Not Connected'))
+        }.get(link.status if link and self._pan_apps_belongs_here(link) else '',
+              _('Not Connected'))
 
     @api.model
     def action_open_pan_apps(self):
@@ -1336,7 +1396,7 @@ class PanMailLicense(models.Model):
               'Connect again.')
             if status == 'wrong_database' else
             _('Mail Pro is turned off for this Odoo in your Pantalytics workspace. '
-              'Connect again to turn it back on.')
+              'Turn it on there, then Check Again.')
             if status == 'revoked' else
             _('Pantalytics could not confirm Mail Pro for this Odoo instance. '
               'Try again later, or contact support.'),
@@ -1551,6 +1611,11 @@ class PanMailLicense(models.Model):
             reason = _('This key was issued to another Odoo database. A copy '
                        'needs its own connection: Settings, Mail Pro, '
                        'Connect again.')
+            # The answer goes; which database it was for stays, so this copy
+            # keeps behaving as one (`answer_names_another_database`).
+            named = self._named_db_uuid()
+            if named and named != self._db_uuid():
+                self.env['ir.config_parameter'].sudo().set_param(PAIRED_UUID_PARAM, named)
             self.write({
                 'status': 'invalid', 'last_check': now, 'last_error': reason,
                 'entitlement_json': False, 'signature': False, 'valid_until': False,
@@ -1609,6 +1674,8 @@ class PanMailLicense(models.Model):
         `database_is_copy`, the account page) reads one row whichever way the
         answer came."""
         status = payload.get('status')
+        # An answer for this database: it is not somebody else's copy.
+        self.env['ir.config_parameter'].sudo().set_param(PAIRED_UUID_PARAM, False)
         self.write({
             'status': status if status in dict(STATUS_SELECTION) else 'invalid',
             'plan': payload.get('plan') or False,
@@ -1625,6 +1692,14 @@ class PanMailLicense(models.Model):
             'improve_token': (payload.get('improve_token') or '')[:128] or False,
             'replay_sample': _sample(payload.get('replay_sample')),
         })
+
+    def _named_db_uuid(self):
+        """The database the stored answer was issued to, or ''."""
+        try:
+            payload = json.loads(self.entitlement_json or '{}')
+        except ValueError:
+            return ''
+        return (payload.get('db_uuid') or '') if isinstance(payload, dict) else ''
 
     def _untrusted(self, payload, signature):
         """Why this answer may not be stored, or None when it may."""

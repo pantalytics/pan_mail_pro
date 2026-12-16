@@ -399,11 +399,12 @@ class TestPanAppsCarried(TransactionCase):
         self.License.current()._report_in()
         self.assertEqual(len(self.platform.heartbeats()), beats + 2)
 
-    def test_mail_pro_turned_off_in_the_workspace_says_so_and_reconnects(self):
+    def test_mail_pro_turned_off_in_the_workspace_says_so_and_checks_again(self):
         """Mail Pro removed on the panel, pan_apps still connected: the
-        platform answers its section with revoked. Waiting does not lift it,
-        so the reason says so, and Connect Again pairs this Odoo again
-        behind one confirm instead of opening Settings."""
+        platform answers its section with revoked. The panel's Connect turns
+        it back on and pan_apps' next heartbeat brings it here, so the row
+        is Check Again, one ask: no new pairing that pauses every app on
+        this Odoo, and no wait for pan_apps' daily heartbeat."""
         self.carry()
         apps = self.connect_pan_apps()
         self.platform.apps = {'mail_pro': {'status': 'revoked'}}
@@ -411,14 +412,54 @@ class TestPanAppsCarried(TransactionCase):
         link = self.License.current()
         self.assertEqual(link.status, 'revoked')
         self.assertIn('turned off', link.last_error)
-        self.assertNotIn('Try again later', link.last_error)
+        self.assertIn('Check Again', link.last_error)
+        rows = self.level_rows(link)
+        self.assertNotIn('connect_again', rows)
+        self.assertIn('check_again', rows)
+        # Turned on again on the panel: the next ask answers active.
+        self.carry()
+        Apps = type(self.Link)
+        with patch.object(Apps, 'action_disconnect') as disconnect:
+            self.assertFalse(link.action_open_row('check_again'))
+        disconnect.assert_not_called()
+        self.assertEqual(self.Link.current().status, 'active')
+        self.assertEqual(link.status, 'active')
+        self.assertNotIn('check_again', self.level_rows(link))
+
+    def test_another_carried_refusal_connects_again_and_says_apps_pause(self):
+        """A refusal a new pairing does fix: Connect Again pairs pan_apps
+        again, and its confirm says the apps on this Odoo pause meanwhile."""
+        self.carry()
+        apps = self.connect_pan_apps()
+        self.platform.apps = {'mail_pro': {'status': 'owned_elsewhere'}}
+        apps._heartbeat_guarded()
+        link = self.License.current()
         again = self.level_rows(link)['connect_again']
-        self.assertTrue(again.get('confirm'))
+        self.assertIn('pause', again['confirm'])
         Apps = type(self.Link)
         with patch.object(Apps, 'action_connect', return_value={'pan_apps': 'connect'}) as connect:
             self.assertEqual(link.action_open_row('connect_again'), {'pan_apps': 'connect'})
         connect.assert_called_once()
         self.assertEqual(self.Link.current().status, 'not_connected')
+
+    def test_waiting_for_the_approval_offers_check_again(self):
+        """Connect Again pressed, approval not in: the page says it waits
+        and Check Again collects pan_apps' key, instead of the old red
+        reason and a second Connect Again that opened Settings."""
+        self.carry()
+        apps = self.connect_pan_apps()
+        self.platform.apps = {'mail_pro': {'status': 'owned_elsewhere'}}
+        apps._heartbeat_guarded()
+        link = self.License.current()
+        apps.sudo().write({'status': 'pending'})
+        rows = self.level_rows(link)
+        self.assertNotIn('connect_again', rows)
+        self.assertNotIn('last_error', rows)
+        self.assertIn('approval', rows['waiting']['label'])
+        Apps = type(self.Link)
+        with patch.object(Apps, 'action_check_approval', return_value=True) as check:
+            self.assertFalse(link.action_open_row('check_again'))
+        check.assert_called_once()
 
     def test_pan_apps_revoked_keeps_its_own_reason(self):
         """pan_apps' own answer revoked inside a 200: its reason names the
@@ -496,3 +537,16 @@ class TestPanAppsCarried(TransactionCase):
         self.paired_through_mail_pro(entitlement_json='{"staging": true}')
         self.connect_pan_apps()
         self.assertTrue(database_is_copy(self.env))
+
+    def test_pan_apps_answer_for_another_database_is_a_copy_and_not_connected(self):
+        """pan_apps keeps its answer after a refusal and reads a restore
+        with a new uuid as Not Connected; Mail Pro said Connected beside it
+        and sent as production."""
+        self.carry()
+        self.connect_pan_apps()
+        self.assertFalse(database_is_copy(self.env))
+        self.env['ir.config_parameter'].sudo().set_param('database.uuid', 'a-duplicate')
+        self.assertTrue(database_is_copy(self.env))
+        self.assertEqual(self.License._pan_apps_status(), 'Not Connected')
+        self.assertFalse(self.License._pan_apps_connected())
+
