@@ -191,6 +191,8 @@ SETUP_PUSH_SECONDS = 60
 # A connected instance whose entitlement has not arrived asks again this often
 # (from the fetch cron), instead of waiting for the daily heartbeat.
 RETRY_MINUTES = 10
+# When Mail Pro last asked pan_apps for a heartbeat (`_ask_pan_apps`).
+ASKED_PARAM = 'pan_mail_pro.carried_asked_at'
 
 # The UTC days every heartbeat restates, today included (odoo-mcp-pro-admin
 # docs/plans/mail-pro-usage-count.md). The platform sets each day it is sent
@@ -525,8 +527,14 @@ class PanMailLicense(models.Model):
                 reason.append(dashboard_row)
                 actions = []
             elif broken:
-                reason.append({'key': 'connect_again', 'label': _('Connect Again'),
-                               'action': True, 'chevron': False})
+                again = {'key': 'connect_again', 'label': _('Connect Again'),
+                         'action': True, 'chevron': False}
+                if self._reconnects_pan_apps():
+                    # Not a trip to Settings: the connection starts again
+                    # here, and the approval page asks for the yes.
+                    again['confirm'] = _('This Odoo connects to Pantalytics again. '
+                                         'You approve it in your workspace.')
+                reason.append(again)
             if reason:
                 groups.insert(0, {'rows': reason})
             if link.check_again:
@@ -536,9 +544,17 @@ class PanMailLicense(models.Model):
                 groups.append({'rows': actions})
             # The connection itself is pan_apps' (Connect, Disconnect, its
             # status): one row there, the way every app on this Odoo reaches it.
-            groups.append({'rows': [{
-                'key': 'connection', 'label': _('Connection'),
-                'value': self._pan_apps_status()}]})
+            # A database paired through Mail Pro's own key is connected, so
+            # pan_apps' "Not Connected" under an Active status read as a
+            # contradiction: there the row is the optional way over.
+            apps = self.env['pan.apps.link'].current()
+            if link.sudo().key_encrypted and apps.status not in ('active', 'pending'):
+                connection = {'key': 'connection', 'label': _('Connect Apps'),
+                              'value': _('Optional')}
+            else:
+                connection = {'key': 'connection', 'label': _('Connection'),
+                              'value': self._pan_apps_status()}
+            groups.append({'rows': [connection]})
             link.rows = json.dumps({'groups': groups})
 
     def _when(self, value, date_only=False):
@@ -557,9 +573,34 @@ class PanMailLicense(models.Model):
             return self.action_open_dashboard()
         if key == 'check_again':
             return self.action_check_approval()
+        if key == 'connect_again' and self._reconnects_pan_apps():
+            return self._reconnect_pan_apps()
         if key in ('connect_again', 'connection'):
             return self.action_open_pan_apps()
         return False
+
+    @api.model
+    def _reconnects_pan_apps(self):
+        """Pantalytics refused Mail Pro through a pan_apps connection that
+        is itself fine, and this row has no key of its own.
+
+        Waiting does not lift that refusal: the platform only does once this
+        Odoo is paired again. pan_apps' block in Settings is where a person
+        would look, and with its released version there is nothing to press
+        there. So Connect Again pairs pan_apps again itself."""
+        link = self.current()
+        if not link or link.sudo().key_encrypted or not self._pan_apps_connected():
+            return False
+        return self.env['pan.apps.link'].app_status(CARRIED_CODE) not in CARRIED_NOT_REFUSED
+
+    @api.model
+    def _reconnect_pan_apps(self):
+        """pan_apps' own Disconnect, then its own Connect: the approval page
+        in this tab, which brings the browser back here."""
+        self._check_admin()
+        Apps = self.env['pan.apps.link']
+        Apps.current().action_disconnect()
+        return Apps.action_connect()
 
     @api.depends('status')
     def _compute_display_name(self):
@@ -1192,26 +1233,50 @@ class PanMailLicense(models.Model):
         """One heartbeat now, through whichever door reports for Mail Pro."""
         self.ensure_one()
         if self.carried():
-            if not self._pan_apps_failed_lately():
-                self.env['pan.apps.link'].current()._heartbeat_guarded()
+            self._ask_pan_apps()
         else:
             self._heartbeat_guarded()
 
     @api.model
-    def _pan_apps_failed_lately(self):
-        """pan_apps' last heartbeat failed less than RETRY_MINUTES ago.
+    def _asked_pan_apps_at(self):
+        value = self.env['ir.config_parameter'].sudo().get_param(ASKED_PARAM)
+        return fields.Datetime.to_datetime(value) if value else None
 
-        The clock for every heartbeat Mail Pro asks of pan_apps. Mail Pro's
-        own stamps (`last_check`, `setup_reported`, `errors_reported`) are
-        written inside pan_apps' heartbeat, and a failed one rolls them back
-        with it; pan_apps' own row keeps its `last_check` and `last_error`.
-        Without this, a platform that is down got one heartbeat a minute
-        from the fetch cron, each waiting out its timeout before the sync.
+    @api.model
+    def _ask_pan_apps(self, every=False):
+        """pan_apps' heartbeat now, carrying Mail Pro's section, unless an
+        ask of ours failed less than RETRY_MINUTES ago. With `every`, any ask
+        of ours in that window is enough to wait: the first section, whose
+        answer is the end of asking, may also meet a platform that says
+        "too soon" without failing.
+
+        The ask is stamped outside the heartbeat, so a failed one keeps it;
+        a section that went out stamps `last_check` inside it."""
+        if self._pan_apps_failed_lately(every=every):
+            return
+        self.env['ir.config_parameter'].sudo().set_param(
+            ASKED_PARAM, fields.Datetime.to_string(fields.Datetime.now()))
+        self.env['pan.apps.link'].current()._heartbeat_guarded()
+
+    @api.model
+    def _pan_apps_failed_lately(self, every=False):
+        """An ask of ours (`_ask_pan_apps`) less than RETRY_MINUTES ago that
+        carried no section through: pan_apps' heartbeat raised or was
+        refused, so the stamps the section writes were rolled back with it.
+
+        The clock for every heartbeat Mail Pro asks of pan_apps. Without it,
+        a platform that is down got one heartbeat a minute from the fetch
+        cron, each waiting out its timeout before the sync. pan_apps' own
+        `last_error` is not the signal: it also holds what its store sync
+        last met, after a heartbeat that went fine.
         """
-        apps = self.env['pan.apps.link'].current()
-        return bool(
-            apps and apps.last_error and apps.last_check
-            and fields.Datetime.now() - apps.last_check < timedelta(minutes=RETRY_MINUTES))
+        asked = self._asked_pan_apps_at()
+        if not asked or fields.Datetime.now() - asked >= timedelta(minutes=RETRY_MINUTES):
+            return False
+        if every:
+            return True
+        link = self.current()
+        return not (link and link.last_check and link.last_check >= asked)
 
     @api.model
     def _carried_section(self):
@@ -1254,6 +1319,11 @@ class PanMailLicense(models.Model):
         status = Link.app_status(CARRIED_CODE)
         if not link or link.sudo().key_encrypted or status in CARRIED_NOT_REFUSED:
             return
+        apps = Link.current()
+        if apps and apps.status in ('revoked', 'invalid'):
+            # pan_apps' own connection was refused: `_pan_apps_refused` wrote
+            # the reason that names the fix, and this one would hide it.
+            return
         _logger.warning('[License] Pantalytics refused Mail Pro through pan_apps: %s', status)
         link.write({
             'status': 'revoked' if status == 'revoked' else 'invalid',
@@ -1265,6 +1335,9 @@ class PanMailLicense(models.Model):
             _('This copy of Odoo needs its own connection: Settings, Mail Pro, '
               'Connect again.')
             if status == 'wrong_database' else
+            _('Mail Pro is turned off for this Odoo in your Pantalytics workspace. '
+              'Connect again to turn it back on.')
+            if status == 'revoked' else
             _('Pantalytics could not confirm Mail Pro for this Odoo instance. '
               'Try again later, or contact support.'),
             'entitlement_json': False, 'signature': False, 'valid_until': False,
@@ -1356,17 +1429,16 @@ class PanMailLicense(models.Model):
         pan_apps connected before Mail Pro was installed (Apps, then
         Activate) has never sent a `mail_pro` section: its connect heartbeat
         carried none and its next one is a day away. Until it has, this asks
-        pan_apps for one on the next run, with no clock of its own: the
-        `pan.apps.entitlement` row the first section makes ends it. A failed
-        one waits RETRY_MINUTES (`_pan_apps_failed_lately`)."""
+        pan_apps for one on the next run: the `pan.apps.entitlement` row the
+        first section makes ends it. Any ask waits RETRY_MINUTES for the next
+        (`_ask_pan_apps(every=True)`): a section that raised, or a platform
+        that said too soon, leaves no row, and asked every minute forever."""
         if self._pan_apps_owes_a_section():
-            if not self._pan_apps_failed_lately():
-                self.env['pan.apps.link'].current()._heartbeat_guarded()
+            self._ask_pan_apps(every=True)
             return
         if self._pan_apps_waiting():
-            if (self._next_retry() <= fields.Datetime.now()
-                    and not self._pan_apps_failed_lately()):
-                self.env['pan.apps.link'].current()._heartbeat_guarded()
+            if self._next_retry() <= fields.Datetime.now():
+                self._ask_pan_apps()
             return
         link = self.current()
         if (not link or not link._reports_in()
