@@ -1365,6 +1365,21 @@ $mailpro-band-gutter: 3.5rem;
             max-width: 100% !important;
         }
 
+        // The title beside the avatar: Odoo sizes it for a window
+        // (`w-md-75`, `w-md-50` are window breakpoints), so in a pane the
+        // name and the email were cut to "Vander" and "bart@v". The title
+        // takes the pane's width and drops under the avatar when the two do
+        // not fit side by side; a name breaks between words, not inside one
+        // (`text-break` broke "Techni / ek").
+        .o_form_sheet .d-flex.gap-3 { flex-wrap: wrap; }
+        .o_form_sheet .d-flex.gap-3 > .flex-grow-1 { flex: 1 1 12rem; min-width: 0; }
+        .o_form_sheet .w-md-75,
+        .o_form_sheet .w-md-50 { width: 100% !important; }
+        .o_form_sheet h1 .text-break {
+            word-break: normal !important;
+            overflow-wrap: break-word !important;
+        }
+
         // The form's statusbar buttons render inside the pane, and one of
         // them is a filled primary. Four actions on the right, the loudest of
         // them not Reply, is not "one primary action per screen". They stay

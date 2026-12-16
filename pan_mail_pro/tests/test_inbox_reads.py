@@ -61,3 +61,14 @@ class TestInboxReads(TransactionCase):
         self.assertIn('width: 100% !important', groups)
         zoomed = block(self.scss, '.o_mailpro_zoom_leaving .o_mailpro_odoo_record .o_group > .o_inner_group')
         self.assertIn('width: 50% !important', zoomed, 'the whole screen keeps two columns')
+
+    def test_the_record_pane_title_takes_the_pane_width(self):
+        """At 1440 the contact's name read "Vander / molen / Techni / ek"
+        and the email "bart...": Odoo's window-sized title widths in a pane,
+        and a word break inside the word."""
+        record = self.scss[self.scss.index('    .o_mailpro_odoo_record {\n'):]
+        self.assertIn('flex-wrap: wrap', block(record, '.o_form_sheet .d-flex.gap-3'))
+        self.assertIn('width: 100% !important', block(record, '.o_form_sheet .w-md-50'))
+        title = block(record, '.o_form_sheet h1 .text-break')
+        self.assertIn('word-break: normal !important', title)
+        self.assertIn('overflow-wrap: break-word', title)
