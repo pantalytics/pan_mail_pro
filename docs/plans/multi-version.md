@@ -233,8 +233,8 @@ manifest says `18.0.x` tests against `odoo:18.0` without a workflow change.
 `18.0`, `19.0` and `20.0` are the release branches, one per series, the
 shape Odoo hosts and the OCA expect. `main` stays what it is: the branch
 every PR goes to, released to `19.0` by a PR, because 19 is where every
-customer is today and the main-to-19.0 gate has earned its keep. A release to
-`19.0` is followed by a port to `18.0` and to `20.0` (see 4).
+customer is today and the main-to-19.0 gate has earned its keep. A release
+carries all three: the ports to `18.0` and `20.0` first, then `19.0` (see 4).
 
 The alternative, no `main` and a PR straight to the series it belongs to,
 is the OCA model. It is the right model for a codebase with maintainers per
@@ -300,18 +300,23 @@ series is not released.
 
 ### 4. The port routine
 
-After a release to `19.0`:
+18, 19 and 20 go out together, on the same `x.y.z`. Ported after the fact,
+they drifted: 18.0 and 20.0 stayed on 42.2 from 27 November to 16 December
+2026 while 19.0 went to 60, and a security fix reached them two weeks late.
 
-1. `git merge main` into `18.0`, then into `20.0`. A merge, not a
-   cherry-pick: with the seam holding, the only conflicts are inside the
-   allowed paths, and `git rerere` replays the ones that repeat. The
-   module manifest's version line conflicts on every port (measured
-   2026-11-03 on a simulated cut); it is resolved by taking main's and
-   cutting again, which is idempotent:
-   `git checkout --theirs pan_mail_pro/__manifest__.py && tools/cut_series.sh 18.0 && git add -A`.
-   That leaves `18.0.<main's x.y.z>`, the bump this step needs.
-2. Run `tools/ci.sh`, push. `release.yml` tags `v18.0.x.y.z` on push to `18.0`.
-3. Walk the Enterprise column for that series.
+1. `tools/port_series.sh --pr`. Per series one merge commit of `main`, with
+   `main` cut for that series as its tree, and a PR to the series branch. A
+   change typed on a series branch stops it: that belongs on `main`, in the
+   seam or in `tools/series/`.
+2. CI on both PRs, the browser checks included: the suite alone does not see
+   the browser.
+3. Merge both with a merge commit, not a squash. `release.yml` tags them.
+4. The release PR from `main` to `19.0`. Its "Manifest version bumped" job
+   runs `tools/ci_series_level.sh` and fails while 18.0 or 20.0 is behind.
+5. Walk the Enterprise column per series.
+
+`pan_apps` (its own repository) follows the same rule, and goes first when
+Mail Pro needs something new from it.
 
 What CI says on a series branch: `port-drift` compares the branch with
 the main it last merged (the merge base, not main's tip, so a branch that
