@@ -37,7 +37,8 @@
         <field name="priority">20</field>
         <field name="arch" type="xml">
             <xpath expr="//page[@name='preferences']" position="after">
-                <page string="Mail Pro" name="mail_pro">
+                <page string="Mail Pro" name="mail_pro" invisible="x_pan_mail_tab_hidden">
+                    <field name="x_pan_mail_tab_hidden" invisible="1"/>
                     <field name="x_pan_mail_connected" invisible="1"/>
 
                     <group invisible="x_pan_mail_connected">
@@ -115,7 +116,8 @@
                  page is page_security on 19 and 20 and page_devices on 18, and
                  the notebook is the one anchor all three have. -->
             <xpath expr="//notebook" position="inside">
-                <page string="Mail Pro" name="mail_pro">
+                <page string="Mail Pro" name="mail_pro" invisible="x_pan_mail_tab_hidden">
+                    <field name="x_pan_mail_tab_hidden" invisible="1"/>
                     <field name="x_pan_mail_connected" invisible="1"/>
                     <field name="x_pan_mail_personal_mailbox_id" invisible="1"/>
 
