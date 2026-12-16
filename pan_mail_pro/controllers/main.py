@@ -623,7 +623,7 @@ class MailProOAuthController(http.Controller):
             mailboxes.write({'state': 'draft', 'error_message': False})
             _logger.info('[OAuth] Reset %s mailbox(es) from error to draft', len(mailboxes))
 
-    def _claim_personal_mailbox(self, user, provider, email, known):
+    def _claim_personal_mailbox(self, user, provider, email, known=()):
         """Give the user the personal mailbox for the address they just authorized.
 
         Creating it here is what makes "connect" a single click: the address is
