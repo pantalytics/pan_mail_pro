@@ -37,7 +37,10 @@ git -C "$REPO" archive HEAD | tar -x -C "$WORK/head"
 # The version's last three numbers may differ (the branch bumps on its own);
 # compare the manifests with the version line taken out.
 for side in base head; do
-    sed -i "/'version': '/d" "$WORK/$side/pan_mail_pro/__manifest__.py" "$WORK/$side"/tools/ci_addons/*/__manifest__.ci
+    for manifest in "$WORK/$side/pan_mail_pro/__manifest__.py" "$WORK/$side"/tools/ci_addons/*/__manifest__.ci; do
+        sed -i.bak "/'version': '/d" "$manifest"
+        rm "$manifest.bak"
+    done
 done
 if diff -r "$WORK/base" "$WORK/head" > "$WORK/diff.txt"; then
     echo "OK: this $SERIES branch is $BASE cut for $SERIES, byte for byte."
