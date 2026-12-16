@@ -92,6 +92,28 @@ A database paired through Mail Pro's own key keeps working through all of
 this: nothing is migrated, and its own heartbeat stays until pan_apps is
 connected and answers for Mail Pro (ARCHITECTURE.md §9.17).
 
+## When is a release done
+
+**When every instance runs it, not when the branch is merged.** That holds for
+`pan_apps` as much as for Mail Pro. Odoo.sh projects that move their submodules
+every night take whatever is on the release branch; Cloudpepper instances wait
+for a pull, and for `pan_apps` that pull did not come by itself. A release
+that stops at the merge is therefore live on Odoo.sh the next morning, with
+nobody watching, and nowhere else: `pan_apps` 19.0.1.11.0 did that on
+2026-12-15.
+
+So, in one sitting: merge, pull (`update_module_branch` where the webhook did
+not), `tools/cloudpepper_upgrade.sh`, the Odoo.sh submodule update, and then
+
+```bash
+tools/fleet_versions.sh HOST [HOST...]
+```
+
+It compares the code on disk and the version in the database of every instance
+with the release branch of its series, and exits 1 when one is behind or a
+server cannot be read. No time for the whole round: leave the PR to the
+release branch open.
+
 ## Why the white screen
 
 Odoo only runs `-u` when `__manifest__.py`'s version is **higher** than
