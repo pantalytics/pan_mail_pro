@@ -10,8 +10,8 @@
         <Dialog size="'md'" title="this.title" footer="false" contentClass="'o_mailpro_link_dialog'">
             <input type="text" class="form-control o_mailpro_link_search"
                    t-ref="this.searchRef" autofocus="autofocus"
-                   aria-label="Search for a kind of record"
-                   placeholder="Search for a kind of record..."
+                   aria-label="Search contact, lead, order and more"
+                   placeholder="Search contact, lead, order..."
                    t-on-input="this.onSearch"/>
             <ul class="o_mailpro_link_list">
                 <li t-foreach="this.state.rows" t-as="row" t-key="row.model + (row.unlink ? '-unlink' : '')">

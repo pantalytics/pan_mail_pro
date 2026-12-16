@@ -247,6 +247,9 @@ SENT_TYPES = ('comment', 'auto_comment')
 # `mail.message.has_error`, spelled out so the domain reads the same on every
 # series.
 FAILED_STATUSES = ('bounce', 'exception')
+# A mail notification in one of these has not gone out yet: queued for the
+# mail queue, or being retried after the provider was out of reach.
+PENDING_STATUSES = ('ready', 'process')
 
 
 class PanMailConversation(models.AbstractModel):
@@ -286,6 +289,12 @@ class PanMailConversation(models.AbstractModel):
         in the Mail tab as a mail that was not sent (#189), instead of once in
         an error dialog and then nowhere on this screen.
 
+        A reply still waiting to go out (queued, or retried while the
+        provider is out of reach) has neither, and it is the one its author
+        looks for right after pressing Send. Left out, it read as an internal
+        note and the author sent it again. So a public post with an email
+        notification still pending counts as well.
+
         The second half is whose: `_whose_domain` says what a colleague's
         personal mailbox shows, and it rides on every query this file makes
         because this is the one domain they all start from.
@@ -293,8 +302,11 @@ class PanMailConversation(models.AbstractModel):
         return ['|', ('message_type', '=', 'email'),
                 '&', '&', ('message_type', 'in', SENT_TYPES),
                 ('is_internal', '=', False),
-                '|', ('x_direction', '=', 'outgoing'),
+                '|', '|', ('x_direction', '=', 'outgoing'),
                 ('notification_ids.notification_status', 'in', FAILED_STATUSES),
+                ('notification_ids', 'any', [
+                    ('notification_type', '=', 'email'),
+                    ('notification_status', 'in', PENDING_STATUSES)]),
                 ] + self._whose_domain()
 
     def _whose_domain(self):
@@ -861,7 +873,22 @@ class PanMailConversation(models.AbstractModel):
             # only: the record rule on `pan.mail.draft` is what decides that,
             # and nothing here lifts it.
             'drafts': self.env['pan.mail.draft'].rows_for(model, res_id),
+            # Whether Reply and Log note may show at all. Reading a record's
+            # mail is not posting on it: Odoo wants write access for that
+            # (or what the model's `_mail_post_access` says), and a Send that
+            # finds out afterwards is an error dialog over a lost answer.
+            'can_post': self._can_post(model, res_id),
         }
+
+    def _can_post(self, model, res_id):
+        """Whether the reader may post a message on this record."""
+        if not model or model not in self.env or not res_id:
+            return False
+        record = self.env[model].browse(int(res_id)).exists()
+        if not record or not hasattr(record, 'message_post'):
+            return False
+        operation = getattr(type(record), '_mail_post_access', 'write')
+        return record.has_access(operation)
 
     @api.model
     def conversation_messages(self, model, res_id, message_id=None,
@@ -1743,6 +1770,8 @@ class PanMailConversation(models.AbstractModel):
             'cc': message.x_email_cc or '',
             # Why this one did not go out, or '' for every mail that did.
             'failure': self._failure_of(message),
+            # Written and not out yet: the badge says so instead of nothing.
+            'sending': self._is_sending(message),
         }
         row['body'], row['blocked_images'] = hold_remote_images(message.body or '')
         if row['kind'] == 'event':
@@ -1769,6 +1798,20 @@ class PanMailConversation(models.AbstractModel):
         return next((n.failure_reason for n in failed if n.failure_reason),
                     '') or _('The mail was not sent.')
 
+    def _is_sending(self, message):
+        """Whether this reply is still on its way out.
+
+        A public chatter post with no direction yet and an email notification
+        still queued. Sudo for the same reason as `_failure_of`.
+        """
+        if (message.message_type not in SENT_TYPES or message.x_direction
+                or message.is_internal):
+            return False
+        return any(
+            n.notification_type == 'email'
+            and n.notification_status in PENDING_STATUSES
+            for n in message.sudo().notification_ids)
+
     @staticmethod
     def _first_address(value):
         """The bare address out of `Name <addr>`, or '' when there is none."""
@@ -1785,9 +1828,11 @@ class PanMailConversation(models.AbstractModel):
         """
         if message.x_direction or message.message_type == 'email':
             return 'mail'
-        if not message.is_internal and self._failure_of(message):
-            # A reply that failed never left, so it has no direction, and it
-            # is still the mail its author meant to send, not a note.
+        if not message.is_internal and (
+                self._failure_of(message) or self._is_sending(message)):
+            # A reply that failed, or that has not gone out yet, has no
+            # direction, and it is still the mail its author meant to send,
+            # not a note.
             return 'mail'
         if message.message_type == 'notification':
             return 'event'

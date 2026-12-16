@@ -339,6 +339,7 @@ export class ConversationView extends Component {
         });
         this.composer = useComposer({
             onSent: () => this.onReplySent(),
+            onFailed: () => this.onReplyFailed(),
             onDraftSaved: (row) => this.onDraftSaved(row),
         });
         // Help improve Mail Pro: a no-op unless the session says otherwise.
@@ -2409,11 +2410,21 @@ export class ConversationView extends Component {
      * at all.
      */
     get canReply() {
-        return this.state.tab === "mail" && !!this.state.selected?.model;
+        return this.state.tab === "mail" && this.canPost;
     }
 
     get canLogNote() {
-        return this.state.tab === "all" && !!this.state.selected?.model;
+        return this.state.tab === "all" && this.canPost;
+    }
+
+    /**
+     * Whether this reader may post on the conversation's record at all.
+     * Reading a record's mail is not writing on it, and a Send that finds
+     * out afterwards is an error over an answer that is gone. The server
+     * says so with the conversation; until it has, the buttons stay.
+     */
+    get canPost() {
+        return !!this.state.selected?.model && this.state.conversation.can_post !== false;
     }
 
     /** The number beside a tab, drawn only when there is one. */
@@ -2867,7 +2878,7 @@ export class ConversationView extends Component {
      */
     newEmail() {
         this.dialog.add(LinkDialog, {
-            title: _t("New email on"),
+            title: _t("New email to"),
             newMail: true,
             onSelect: (model, resId, label, modelLabel) =>
                 this.composeOn(model, resId, label, modelLabel),
@@ -2933,6 +2944,23 @@ export class ConversationView extends Component {
         }
         // The conversation and the list are two reads that do not wait on
         // each other.
+        await Promise.all([
+            this.readConversation({ openNewest: true }),
+            this.refresh({ keepSelection: true }),
+        ]);
+    }
+
+    /**
+     * The send raised. Odoo's error dialog says why; the screen is read
+     * again so a reply that was posted shows as not sent, and nothing says
+     * "sent".
+     */
+    async onReplyFailed() {
+        if (this.composer.state.mode === "new" || !this.state.selected) {
+            this.state.compose = null;
+            await this.refresh({ keepSelection: true });
+            return;
+        }
         await Promise.all([
             this.readConversation({ openNewest: true }),
             this.refresh({ keepSelection: true }),

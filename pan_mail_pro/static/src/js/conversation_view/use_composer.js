@@ -29,8 +29,9 @@
  *   no business thinking it is in a dialog.
  */
 
-import { Component, onMounted, onWillDestroy } from "@odoo/owl";
+import { Component, onMounted, onWillDestroy, onWillUnmount } from "@odoo/owl";
 import { useState, useSubEnv, useProps } from "@pan_mail_pro/compat/owl";
+import { _t } from "@web/core/l10n/translation";
 import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { View } from "@web/views/view";
@@ -131,12 +132,38 @@ export class ComposerForm extends Component {
 defineProps(ComposerForm);
 
 /**
+ * Whether the composer holds nothing to send: no words and no file.
+ *
+ * The signature alone is not a message either: Odoo puts it below the body
+ * when it sends, not in the field.
+ *
+ * @param {Object} data the composer record's `data`
+ * @returns {boolean}
+ */
+export function isEmptyMessage(data) {
+    const files = data.attachment_ids?.records?.length || data.attachment_ids?.count || 0;
+    if (files) {
+        return false;
+    }
+    const holder = document.createElement("div");
+    holder.innerHTML = String(data.body || "");
+    if (holder.querySelector("img")) {
+        return false;
+    }
+    return !holder.textContent.replace(/\u00a0/g, " ").trim();
+}
+
+/**
  * @param {Object} options
  * @param {Function} options.onSent called after the mail actually went out
+ * @param {Function} [options.onFailed] called when the send raised, after
+ *   the composer closed: the conversation is read again, without a
+ *   "sent" that would not be true
  * @param {Function} options.onDraftSaved called with the stored draft's row
  */
-export function useComposer({ onSent, onDraftSaved }) {
+export function useComposer({ onSent, onFailed, onDraftSaved }) {
     const orm = useService("orm");
+    const notification = useService("notification");
     // `mode` is which of the three things is being written: `reply`, `note`
     // or `new`. The button label and the pane's head read it; the composer,
     // the save and the post are the same, and what separates them is the
@@ -166,6 +193,20 @@ export function useComposer({ onSent, onDraftSaved }) {
     // One object, never replaced: `View` reloads the form when the props it
     // reads change, and a half-written reply is not worth risking that.
     const formProps = { viewProps: null, handle, close };
+
+    // A reload or the browser's Back leaves the page without passing
+    // `leave()`, and the words typed went with it. The browser's own "Leave
+    // site?" while a written mail is open is what Odoo's forms do too.
+    // `dirty` rather than `isDirty()`: the event will not wait for a promise.
+    const onBeforeUnload = (event) => {
+        const record = handle.controller?.model?.root;
+        if (state.open && !state.sending && state.mode !== "note" && record?.dirty) {
+            event.preventDefault();
+            event.returnValue = "";
+        }
+    };
+    onMounted(() => window.addEventListener("beforeunload", onBeforeUnload));
+    onWillUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload));
 
     return {
         state,
@@ -302,16 +343,27 @@ export function useComposer({ onSent, onDraftSaved }) {
             if (!controller || state.sending) {
                 return;
             }
-            state.sending = true;
             const record = controller.model.root;
+            // An empty Send is one stray click, and in production it is an
+            // empty mail in the customer's inbox. Nothing is saved.
+            if (isEmptyMessage(record.data)) {
+                notification.add(_t("Write a message first."), { type: "warning" });
+                return;
+            }
+            state.sending = true;
+            // `saved`: the composer was saved and the send was asked for.
+            // `sent`: the send answered. Only the second is "Email sent.";
+            // the first still closes, for the reason above.
+            let saved = false;
             let sent = false;
             const draftId = state.draftId;
             try {
                 if (!(await record.save({ reload: false }))) {
                     return;
                 }
-                sent = true;
+                saved = true;
                 await orm.call("mail.compose.message", "action_send_mail", [[record.resId]]);
+                sent = true;
                 // The draft became the mail, so it stops being a draft. After
                 // the send and not before: a delete that runs first turns a
                 // failed send into a lost answer.
@@ -323,6 +375,9 @@ export function useComposer({ onSent, onDraftSaved }) {
                 if (sent) {
                     close();
                     await onSent();
+                } else if (saved) {
+                    close();
+                    await onFailed?.();
                 }
             }
         },
