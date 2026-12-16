@@ -33,7 +33,7 @@ Every call below is `GET`, with the sign-in's own token, against
 | `ErrorAccessDenied` | 403 | a mailbox exists; this sign-in may not read it | documented (outlook-share-messages-folders: "return an error"); the code is what the send path has seen on the draft |
 | `ErrorItemNotFound` | 404 | "The specified object was not found in the store": the same refusal, phrased by the store rather than by the permission check | observed at Emovr 2026-10-05 on `POST /users/info@emovr.nl/messages` with robert@stalero.nl's token: 17 mails. The message text is confirmed; that the code is `ErrorItemNotFound` is the module's reading of the message and is **unverified** |
 | `ErrorInvalidUser` | 404 | "The requested user 'x' is invalid": no mailbox at this address | observed at Emovr on `info@ticomit.nl`, 2116 sync failures (`fetch_messages`, same shape of URL) |
-| `MailboxNotEnabledForRESTAPI` | 404 | an on-premises or unlicensed mailbox | documented (Graph known issues); unverified |
+| `MailboxNotEnabledForRESTAPI` | 404 | a user the directory knows, with no Exchange Online mailbox: on-premises, unlicensed, or never given one | documented (Graph known issues); observed 16-12-2026, where `/users/{addr}` answered with `mail: null` |
 | `ResourceNotFound` | 404 | the directory object does not exist | unverified |
 
 ### Rung 3: what the mailbox is

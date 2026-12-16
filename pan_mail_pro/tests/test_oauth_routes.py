@@ -603,6 +603,62 @@ class TestOAuthCallback(HttpCase):
         self.assertEqual(own.owner_user_id, self.user)
         self.assertEqual(self.user.sudo().x_default_mailbox_id, own)
 
+    def _sign_in_over(self, email, **vals):
+        """A mailbox at `email` nobody owns, then Nora signs in as it."""
+        mailbox = self.env['pan.mail.mailbox'].sudo().create(dict(
+            {'email': email, 'provider': 'outlook'}, **vals))
+        self.assertEqual(mailbox.mailbox_type, 'shared')
+        self._arm_state()
+        tokens = {'access_token': 'at', 'refresh_token': 'rt',
+                  'token_expiry': '2030-01-01 00:00:00'}
+        with patch(f'{GRAPH}._exchange_code_for_tokens', return_value=tokens), \
+                patch(f'{GRAPH}.read_user_info', return_value={
+                    'email': email, 'name': None, 'addresses': [email]}):
+            self._callback(code='authcode', state='nonce-123')
+        mailbox.invalidate_recordset()
+        return mailbox
+
+    def test_a_mailbox_made_before_its_person_signed_in_becomes_theirs(self):
+        """An administrator made the mailbox weeks before its person signed
+        in, and it stayed ownerless: Shared, unchecked, not synced."""
+        mailbox = self._sign_in_over('nora@company.test')
+        self.assertEqual(mailbox.owner_user_id, self.user)
+        self.assertEqual(mailbox.mailbox_type, 'personal')
+        self.assertEqual(mailbox.sync_level, 'replies')
+        self.assertEqual(self.user.sudo().x_default_mailbox_id, mailbox)
+
+    def test_an_ownerless_team_mailbox_stays_the_teams(self):
+        mailbox = self._sign_in_over('info@company.test')
+        self.assertFalse(mailbox.owner_user_id)
+        self.assertEqual(mailbox.mailbox_type, 'shared')
+
+    def test_a_blank_address_filled_in_by_the_sign_in_claims_nothing(self):
+        """An admin with no address signs in as info@: the sign-in fills the
+        address in, and that does not make the team's mailbox theirs."""
+        self.user.sudo().email = False
+        mailbox = self._sign_in_over('info@company.test')
+        self.assertEqual(self.user.sudo().email, 'info@company.test')
+        self.assertFalse(mailbox.owner_user_id)
+
+    def test_an_archived_ownerless_mailbox_is_left_alone(self):
+        mailbox = self._sign_in_over('nora@company.test', active=False)
+        self.assertFalse(mailbox.owner_user_id)
+        self.assertFalse(mailbox.active)
+
+    def test_a_colleagues_default_sender_is_not_taken(self):
+        colleague = self.env['res.users'].create({
+            'name': 'Colleague', 'login': 'colleague@company.test',
+            'email': 'colleague@company.test'})
+        mailbox = self.env['pan.mail.mailbox'].sudo().create({
+            'email': 'nora@company.test', 'provider': 'outlook'})
+        colleague.sudo().x_default_mailbox_id = mailbox
+        self._arm_state()
+        exchange, me = self._alias_grant()
+        with exchange, me:
+            self._callback(code='authcode', state='nonce-123')
+        mailbox.invalidate_recordset()
+        self.assertFalse(mailbox.owner_user_id)
+
     def test_an_alias_owned_by_somebody_else_still_gets_her_a_mailbox(self):
         """Left for an administrator, and no reason for Nora to end up with
         no default mailbox at all."""
