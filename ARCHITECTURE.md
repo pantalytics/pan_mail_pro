@@ -193,6 +193,12 @@ with **Show images**, which moves the attributes back in the browser for that
 message only; the next read holds them again. No allow list per sender and no
 setting: the issue asked for exactly this much.
 
+The Odoo record pane mounts the record's form without its chatter
+(`RecordPaneChatter`, #549). Until 19.0.60.0.3 the chatter was there and
+hidden by the stylesheet, and an image in a message that is not displayed is
+fetched all the same. The form's own fields are the record and not the mail:
+an image in a description is drawn the way the form draws it anywhere.
+
 ### The search bar
 
 The bar over the list is Odoo's own `SearchBar`, on a `SearchModel` this screen
