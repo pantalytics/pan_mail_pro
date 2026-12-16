@@ -103,7 +103,7 @@ if [ "$SERIES" != "$MANIFEST_SERIES" ]; then
     trap 'rm -rf "$TREE"' EXIT
     # The whole checkout, not only the module: tests read ARCHITECTURE.md and
     # tools/rename_to_mail_pro.sql relative to the module folder.
-    git -C "$REPO" ls-files -z --cached --others --exclude-standard | (cd "$REPO" && xargs -0 cp --parents -t "$TREE")
+    git -C "$REPO" ls-files -z --cached --others --exclude-standard | (cd "$REPO" && tar --null -T - -cf -) | tar -xf - -C "$TREE"
     "$REPO/tools/cut_series.sh" "$SERIES" "$TREE"
     echo "Measuring against Odoo $SERIES on a copy cut for it (tools/cut_series.sh); not a release verdict."
 fi

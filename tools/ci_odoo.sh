@@ -69,7 +69,7 @@ if [ -n "$WANT_SERIES" ] && [ "$WANT_SERIES" != "$SERIES" ]; then
         exit 2
     fi
     CUT_TREE=$(mktemp -d)
-    git -C "$REPO" ls-files -z --cached --others --exclude-standard | (cd "$REPO" && xargs -0 cp --parents -t "$CUT_TREE")
+    git -C "$REPO" ls-files -z --cached --others --exclude-standard | (cd "$REPO" && tar --null -T - -cf -) | tar -xf - -C "$CUT_TREE"
     "$REPO/tools/cut_series.sh" "$WANT_SERIES" "$CUT_TREE"
     chmod -R a+rX "$CUT_TREE"
     SERIES=$WANT_SERIES
