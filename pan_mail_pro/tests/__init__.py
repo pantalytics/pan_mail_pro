@@ -106,3 +106,4 @@ from . import test_copy_screens
 from . import test_pan_apps_connection
 from . import test_composer_send
 from . import test_platform_address
+from . import test_platform_contract
