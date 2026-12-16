@@ -52,7 +52,7 @@
                 <div class="o_mailpro_gate d-flex flex-column align-items-center justify-content-center flex-grow-1 text-center">
                     <h2 class="o_mailpro_gate_title">Not connected to Pantalytics</h2>
                     <p t-if="this.isAdmin" class="o_mailpro_gate_text">Connect this Odoo with the button above.</p>
-                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to connect it: Settings, Mail Pro.</p>
+                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to connect it.</p>
                 </div>
             </div>
             <!-- No mailbox on the database yet: the way back to the setup
@@ -69,7 +69,7 @@
                 <div class="o_mailpro_gate o_mailpro_gate_no_mailbox d-flex flex-column align-items-center justify-content-center flex-grow-1 text-center">
                     <h2 class="o_mailpro_gate_title">No mailbox yet</h2>
                     <p t-if="this.isAdmin" class="o_mailpro_gate_text">Finish the setup with the button above.</p>
-                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to add one: Settings, Mail Pro.</p>
+                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to add one.</p>
                 </div>
             </div>
             <t t-else="">
