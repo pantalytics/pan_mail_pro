@@ -15,7 +15,8 @@
                    t-on-input="this.onSearch"/>
             <ul class="o_mailpro_link_list">
                 <li t-foreach="this.state.rows" t-as="row" t-key="row.model + (row.res_id ? '-' + row.res_id : '') + (row.unlink ? '-unlink' : '')">
-                    <button type="button" class="o_mailpro_link_row"
+                    <p t-if="row.notice" class="o_mailpro_link_empty" t-esc="row.label"/>
+                    <button t-else="" type="button" class="o_mailpro_link_row"
                             t-att-class="{ o_mailpro_link_row_current: row.current, o_mailpro_link_row_unlink: row.unlink }"
                             t-on-click="() => this.choose(row)">
                         <!-- The app's tile, where the model has one: the same

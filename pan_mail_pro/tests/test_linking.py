@@ -395,6 +395,34 @@ class TestLinkPicker(TransactionCase):
         self.assertIn(('crm.lead', self.theirs.id),
                       {(row['model'], row.get('res_id')) for row in rows})
 
+    def test_spaces_or_a_short_search_never_offer_the_plumbing(self):
+        """Spaces stripped to nothing used to match every model with a
+        chatter, and "ac" (for Acme) a blacklist and a server action."""
+        plumbing = {'mail.blacklist', 'phone.blacklist', 'ir.cron',
+                    'ir.actions.server', 'iap.account'}
+        self.assertEqual(
+            [row['model'] for row in self.Conversation.link_targets(search=' ')],
+            [row['model'] for row in self.Conversation.link_targets()])
+        for search in (' ', 'ac', 'black', 'action'):
+            models = {row['model']
+                      for row in self.Conversation.link_targets(search=search)}
+            self.assertFalse(models & plumbing, search)
+
+    def test_a_reader_who_may_not_change_the_customer_is_told_why(self):
+        """A plain user finds the customer by name but may not put mail on
+        it: one line says so, instead of "Nothing matches that"."""
+        reader = self.env['res.users'].create({
+            'name': 'Emma', 'login': 'picker-emma',
+            groups_field(self.env): [(6, 0, [self.env.ref('base.group_user').id])],
+        })
+        Conversation = self.Conversation.with_user(reader)
+        if self.env['res.partner'].with_user(reader).has_access('write'):
+            self.skipTest('contacts are writable for every user on this database')
+        rows = Conversation.link_targets(search='Vandermolen')
+        self.assertEqual([row.get('notice') for row in rows], [True])
+        self.assertIn('Ask an admin', rows[0]['label'])
+        self.assertEqual(Conversation.link_targets(search='Nobodyhere'), [])
+
     def test_the_picker_is_for_internal_users(self):
         """A portal user is refused at the door; an internal user gets the
         picker, and what it offers is bounded by `has_access('write')`."""

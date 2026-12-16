@@ -9,6 +9,8 @@ act on: `_fail()` gives the notification the closest of Odoo's own failure
 types instead of `unknown` ("(Exception)"), and the store carries the
 sentence in `failure_reason` to the popover.
 """
+from datetime import timedelta
+
 from odoo.addons.mail.models.mail_notification import MailNotification as OdooNotification
 from odoo.addons.mail.tools.discuss import Store
 from odoo.tests import TransactionCase, tagged
@@ -94,6 +96,21 @@ class TestFailedReply(TransactionCase):
             'crm.lead', self.lead.id, scope='all')
         kinds = {row['id']: row['kind'] for row in everything['messages']}
         self.assertEqual(kinds[message.id], 'mail', 'a queued reply is not a note')
+
+    def test_a_reply_held_for_another_try_says_why_in_plain_words(self):
+        """The provider out of reach: the mail waits up to hours. The row
+        carries why, readable, so the badge is not a Sending that never
+        moves; the raw connection pool text is not what it leads with."""
+        message, mail, _notification = self._reply()
+        raw = ("HTTPSConnectionPool(host='graph.microsoft.com', port=443): Max retries "
+               "exceeded with url: /v1.0/me (Caused by SSLError(SSLCertVerificationError()))")
+        mail._keep_for_later(raw, timedelta(minutes=5))
+        self.assertTrue(mail.failure_reason.startswith('The mail provider could not be reached'))
+        thread = self.Conversation.read_conversation('crm.lead', self.lead.id)
+        row = {row['id']: row for row in thread['messages']}[message.id]
+        self.assertTrue(row['sending'])
+        self.assertEqual(row['waiting'], mail.failure_reason)
+        self.assertEqual(row['failure'], '')
 
     def test_a_queued_reply_is_not_in_sent_until_it_left(self):
         _message, _mail, _notification = self._reply()

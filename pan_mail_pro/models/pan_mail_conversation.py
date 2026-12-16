@@ -1775,6 +1775,9 @@ class PanMailConversation(models.AbstractModel):
             # Written and not out yet: the badge says so instead of nothing.
             'sending': self._is_sending(message),
         }
+        # Held back and tried again later: why, instead of a Sending that
+        # never changes for hours.
+        row['waiting'] = self._waiting_reason(message) if row['sending'] else ''
         row['body'], row['blocked_images'] = hold_remote_images(message.body or '')
         if row['kind'] == 'event':
             # A record event usually has no body at all: what happened is in
@@ -1813,6 +1816,14 @@ class PanMailConversation(models.AbstractModel):
             n.notification_type == 'email'
             and n.notification_status in PENDING_STATUSES
             for n in message.sudo().notification_ids)
+
+    def _waiting_reason(self, message):
+        """The sentence a send that is waiting for another try left on its
+        queued mail, or ''. Sudo for the same reason as `_failure_of`."""
+        mail = self.env['mail.mail'].sudo().search([
+            ('mail_message_id', '=', message.id), ('state', '=', 'outgoing'),
+            ('failure_reason', '!=', False)], limit=1)
+        return mail.failure_reason or ''
 
     @staticmethod
     def _first_address(value):
@@ -2188,6 +2199,9 @@ class PanMailConversation(models.AbstractModel):
         """
         self._check_caller()
         known = self._known_link_models()
+        # Spaces are no search: stripped to nothing, `ilike` matched every
+        # model with a chatter, the plumbing included.
+        search = (search or '').strip()
         if not search:
             rows = self._link_target_rows(
                 ([current_model] if current_model else []) + known
@@ -2199,15 +2213,19 @@ class PanMailConversation(models.AbstractModel):
                 rows.insert(1 if rows and rows[0].get('current') else 0, unlink)
             return rows
 
-        found = self.env['ir.model'].sudo().search([
+        # Only the kinds the list offers without a search: a search narrows
+        # that list, it does not open the plumbing (a blacklist, a server
+        # action) that `_other_mail_models` keeps out.
+        offered = set(known) | set(self._other_mail_models())
+        found = [name for name in self.env['ir.model'].sudo().search([
             ('is_mail_thread', '=', True),
             ('transient', '=', False),
-            ('name', 'ilike', search.strip()),
-        ], limit=60).mapped('model')
+            ('name', 'ilike', search),
+        ], limit=60).mapped('model') if name in offered]
         ordered = ([name for name in known if name in found]
                    + [name for name in found if name not in known])
         kinds = self._link_target_rows(ordered)
-        return kinds + self._link_record_rows(search.strip(), known)
+        return kinds + self._link_record_rows(search, known)
 
     def _link_record_rows(self, search, known):
         """Records whose name matches, for a search that names a customer.
@@ -2220,12 +2238,25 @@ class PanMailConversation(models.AbstractModel):
         """
         if len(search) < 2:
             return []
-        rows = []
-        for kind in self._link_target_rows(known + self._other_mail_models()):
-            Model = self.env[kind['model']]
+        rows, read_only = [], False
+        names = list(dict.fromkeys(known + self._other_mail_models()))
+        for name in names:
+            if name not in self.env:
+                continue
+            Model = self.env[name]
+            if not Model.has_access('read'):
+                continue
             records = Model.search(
                 [('display_name', 'ilike', search)], limit=MAX_RECORDS_PER_KIND)
-            for record in records._filtered_access('write'):
+            writable = records._filtered_access('write')
+            read_only = read_only or len(writable) < len(records)
+            if not writable:
+                continue
+            kinds = self._link_target_rows([name])
+            if not kinds:
+                continue
+            kind = kinds[0]
+            for record in writable:
                 rows.append({
                     'model': kind['model'],
                     'res_id': record.id,
@@ -2236,6 +2267,12 @@ class PanMailConversation(models.AbstractModel):
                 })
             if len(rows) >= MAX_LINK_TARGETS:
                 break
+        if not rows and read_only:
+            # Found, but not theirs to change: say why the list is empty
+            # instead of "Nothing matches that".
+            return [{'model': 'notice', 'notice': True,
+                     'label': _("You can't link mail to these records. "
+                                "Ask an admin for access.")}]
         return rows[:MAX_LINK_TARGETS]
 
     def _unlink_row(self, current_model, partner_id):

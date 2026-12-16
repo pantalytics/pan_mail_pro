@@ -1059,6 +1059,9 @@
                                       class="o_mailpro_note_tag o_mailpro_failed_tag flex-shrink-0"
                                       t-att-title="message.failure">Not sent</span>
                                 <!-- Written and still on its way out. -->
+                                <span t-elif="message.sending and message.waiting"
+                                      class="o_mailpro_note_tag flex-shrink-0"
+                                      t-att-title="message.waiting">Trying again soon</span>
                                 <span t-elif="message.sending"
                                       class="o_mailpro_note_tag flex-shrink-0">Sending</span>
                             </span>
