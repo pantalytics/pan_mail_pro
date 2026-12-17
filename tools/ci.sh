@@ -11,6 +11,7 @@
 #   tools/ci.sh upgrade         # upgrade from the last release + suite
 #   tools/ci.sh series          # the suite on 18 and 20, the checkout cut for each
 #   tools/ci.sh ui              # boot a seeded Odoo and check the pages read
+#   tools/ci.sh pan-apps-main   # the suite against pan_apps' main, not its release
 #
 # Needs Docker and network access to Docker Hub. That is all -- no Enterprise
 # source, no Azure credentials, no local Odoo. The `ui` job additionally needs
@@ -29,6 +30,10 @@ case "$WHAT" in
         tools/ci_odoo.sh --mode=fresh --series=20.0
         ;;
     ui)      tools/ci_ui.sh ;;
+    # Mail Pro calls and overrides pan_apps by name (models/pan_apps.py); CI
+    # fetches pan_apps' release branch, so a rename on its main showed here
+    # only after it shipped. Not in `all`: main may be mid-change.
+    pan-apps-main) PAN_APPS_REF=main tools/ci_odoo.sh --mode=fresh ;;
     all)
         tools/ci_lint.sh
         tools/ci_odoo.sh --mode=fresh
@@ -38,5 +43,5 @@ case "$WHAT" in
         tools/ci_odoo.sh --mode=fresh --series=20.0
         tools/ci_ui.sh
         ;;
-    *) echo "usage: tools/ci.sh [all|lint|test|module-only|upgrade|series|ui]" >&2; exit 2 ;;
+    *) echo "usage: tools/ci.sh [all|lint|test|module-only|upgrade|series|ui|pan-apps-main]" >&2; exit 2 ;;
 esac

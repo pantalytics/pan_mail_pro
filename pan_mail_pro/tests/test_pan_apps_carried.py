@@ -44,6 +44,11 @@ class _Platform:
         self.calls = []
         self.apps = None
         self.staging = False
+        self.status = 'active'
+        # `(code, body)` for pan_apps' own heartbeat, or an exception to
+        # raise: the platform refusing it, or out of reach.
+        self.refuse = None
+        self.down = None
 
     def signed(self, payload):
         signature = self.private.sign(platform.canonical_json(payload))
@@ -51,9 +56,13 @@ class _Platform:
 
     def __call__(self, path, body, key=None, method='POST', **kwargs):
         self.calls.append((path, body))
+        if path == platform.HEARTBEAT_PATH and self.down is not None:
+            raise self.down
+        if path == platform.HEARTBEAT_PATH and self.refuse is not None:
+            return self.refuse
         if path == platform.HEARTBEAT_PATH:
             answer = self.signed({
-                'app': 'pan_apps', 'db_uuid': self.uuid, 'status': 'active',
+                'app': 'pan_apps', 'db_uuid': self.uuid, 'status': self.status,
                 'staging': self.staging, 'valid_until': '2099-01-01T00:00:00+00:00'})
             if self.apps is not None:
                 answer['apps'] = self.apps
@@ -284,6 +293,188 @@ class TestPanAppsCarried(TransactionCase):
         self.assertIn('another Pantalytics workspace', error)
         self.assertNotIn('no longer recognises', error)
 
+    def test_a_refusal_never_shows_a_status_code(self):
+        self.platform.apps = {'mail_pro': {'status': 'unknown_app'}}
+        pan_apps = self.connect_pan_apps()
+        for status in ('unknown_app', 'bad_answer', 'wrong_database'):
+            with self.subTest(status=status):
+                self.platform.apps = {'mail_pro': {'status': status}}
+                pan_apps._heartbeat_guarded()
+                error = self.License.current().last_error
+                self.assertTrue(error)
+                self.assertNotIn(status, error, 'a platform code on screen')
+
+    def test_pan_apps_refused_takes_mail_pro_with_it(self):
+        """pan_apps' own heartbeat refused at the door (a restored copy,
+        a revoked key): the answer it carried stood for two weeks, the page
+        said Active and sync went on. It stops at once and says where to
+        fix it."""
+        self.carry()
+        pan_apps = self.connect_pan_apps()
+        self.assertTrue(self.License.sync_allowed())
+        self.platform.refuse = (403, {'status': 'wrong_database'})
+        pan_apps._heartbeat_guarded()
+        self.assertEqual(pan_apps.status, 'invalid')
+        link = self.License.current()
+        self.assertEqual(link.status, 'invalid')
+        self.assertFalse(self.License.sync_allowed())
+        self.assertFalse(link.valid_until)
+        error = self.License.not_allowed_error()
+        self.assertIn('Connect again', error)
+        self.assertNotIn('asked again automatically', error)
+        self.assertNotEqual(self.account_row().get('value'), 'Connected')
+
+    def test_pan_apps_refused_hands_a_mail_pro_key_back(self):
+        link = self.paired_through_mail_pro()
+        self.carry(plan='carried')
+        pan_apps = self.connect_pan_apps()
+        self.own_answer = {}
+        self.platform.refuse = (401, {'status': 'invalid'})
+        pan_apps._heartbeat_guarded()
+        self.assertTrue(self.own_calls[-1].endswith(OWN_HEARTBEAT))
+        self.assertTrue(link.key_encrypted)
+
+    def test_a_platform_that_is_down_is_asked_once_per_window(self):
+        """Mail Pro installed after pan_apps' connect owes a section, and a
+        platform out of reach used to get one pan_apps heartbeat a minute
+        from the fetch cron. Once per RETRY_MINUTES now."""
+        License = type(self.License)
+        with patch.object(License, '_carried_section', return_value=None):
+            self.connect_pan_apps()
+        self.platform.down = platform.PlatformError('no route')
+        beats = len(self.platform.heartbeats())
+        for _minute in range(3):
+            self.License._retry_if_stuck()
+        self.assertEqual(len(self.platform.heartbeats()), beats + 1)
+        self.past_the_window()
+        self.License._retry_if_stuck()
+        self.assertEqual(len(self.platform.heartbeats()), beats + 2)
+
+    def past_the_window(self):
+        from odoo.addons.pan_mail_pro.models.pan_mail_license import ASKED_PARAM
+        self.env['ir.config_parameter'].sudo().set_param(
+            ASKED_PARAM, (datetime.now() - timedelta(minutes=11)).strftime('%Y-%m-%d %H:%M:%S'))
+
+    def test_a_section_that_raises_is_asked_once_per_window_and_recorded(self):
+        """Mail Pro's section raised: pan_apps sent its heartbeat without
+        it and cleared its error, so nothing waited and the fetch cron asked
+        the platform every minute, forever, with nothing in the ledger."""
+        License = type(self.License)
+        with patch.object(License, '_carried_section', return_value=None):
+            self.connect_pan_apps()
+        Error = self.env['pan.mail.error'].sudo()
+        before = Error.search_count([('code', '=', 'license.heartbeat_failed')])
+        beats = len(self.platform.heartbeats())
+        with patch.object(License, '_heartbeat_body', side_effect=RuntimeError('boom')):
+            self.License._retry_if_stuck()
+            self.License._retry_if_stuck()
+        self.assertEqual(len(self.platform.heartbeats()), beats + 1)
+        self.assertNotIn('mail_pro', self.platform.heartbeats()[-1].get('apps') or {})
+        self.assertGreater(Error.search_count([('code', '=', 'license.heartbeat_failed')]), before)
+
+    def test_a_platform_that_says_too_soon_to_the_first_section_waits(self):
+        """The first section answered with too_soon at pan_apps' door (HTTP
+        429): no entitlement row, so the section stays owed. Asked again
+        after the window, not every minute."""
+        License = type(self.License)
+        with patch.object(License, '_carried_section', return_value=None):
+            self.connect_pan_apps()
+        self.platform.refuse = (429, {'status': 'too_soon'})
+        beats = len(self.platform.heartbeats())
+        for _minute in range(3):
+            self.License._retry_if_stuck()
+        self.assertEqual(len(self.platform.heartbeats()), beats + 1)
+
+    def test_a_store_error_after_a_good_heartbeat_does_not_stop_check_now(self):
+        """pan_apps writes what its store sync met into `last_error` after a
+        heartbeat that went fine. That is not a failed heartbeat: Check now
+        and the setup push still report in."""
+        self.carry()
+        apps = self.connect_pan_apps()
+        apps.sudo().write({'last_error': 'Pantalytics could not do this right now',
+                           'last_check': datetime.now()})
+        beats = len(self.platform.heartbeats())
+        self.License.current()._report_in()
+        self.assertEqual(len(self.platform.heartbeats()), beats + 1)
+        self.License.current()._report_in()
+        self.assertEqual(len(self.platform.heartbeats()), beats + 2)
+
+    def test_mail_pro_turned_off_in_the_workspace_says_so_and_checks_again(self):
+        """Mail Pro removed on the panel, pan_apps still connected: the
+        platform answers its section with revoked. The panel's Connect turns
+        it back on and pan_apps' next heartbeat brings it here, so the row
+        is Check Again, one ask: no new pairing that pauses every app on
+        this Odoo, and no wait for pan_apps' daily heartbeat."""
+        self.carry()
+        apps = self.connect_pan_apps()
+        self.platform.apps = {'mail_pro': {'status': 'revoked'}}
+        apps._heartbeat_guarded()
+        link = self.License.current()
+        self.assertEqual(link.status, 'revoked')
+        self.assertIn('turned off', link.last_error)
+        self.assertIn('Check Again', link.last_error)
+        rows = self.level_rows(link)
+        self.assertNotIn('connect_again', rows)
+        self.assertIn('check_again', rows)
+        # Turned on again on the panel: the next ask answers active.
+        self.carry()
+        Apps = type(self.Link)
+        with patch.object(Apps, 'action_disconnect') as disconnect:
+            self.assertFalse(link.action_open_row('check_again'))
+        disconnect.assert_not_called()
+        self.assertEqual(self.Link.current().status, 'active')
+        self.assertEqual(link.status, 'active')
+        self.assertNotIn('check_again', self.level_rows(link))
+
+    def test_another_carried_refusal_connects_again_and_says_apps_pause(self):
+        """A refusal a new pairing does fix: Connect Again pairs pan_apps
+        again, and its confirm says the apps on this Odoo pause meanwhile."""
+        self.carry()
+        apps = self.connect_pan_apps()
+        self.platform.apps = {'mail_pro': {'status': 'owned_elsewhere'}}
+        apps._heartbeat_guarded()
+        link = self.License.current()
+        again = self.level_rows(link)['connect_again']
+        self.assertIn('pause', again['confirm'])
+        Apps = type(self.Link)
+        with patch.object(Apps, 'action_connect', return_value={'pan_apps': 'connect'}) as connect:
+            self.assertEqual(link.action_open_row('connect_again'), {'pan_apps': 'connect'})
+        connect.assert_called_once()
+        self.assertEqual(self.Link.current().status, 'not_connected')
+
+    def test_waiting_for_the_approval_offers_check_again(self):
+        """Connect Again pressed, approval not in: the page says it waits
+        and Check Again collects pan_apps' key, instead of the old red
+        reason and a second Connect Again that opened Settings."""
+        self.carry()
+        apps = self.connect_pan_apps()
+        self.platform.apps = {'mail_pro': {'status': 'owned_elsewhere'}}
+        apps._heartbeat_guarded()
+        link = self.License.current()
+        apps.sudo().write({'status': 'pending'})
+        rows = self.level_rows(link)
+        self.assertNotIn('connect_again', rows)
+        self.assertNotIn('last_error', rows)
+        self.assertIn('approval', rows['waiting']['label'])
+        Apps = type(self.Link)
+        with patch.object(Apps, 'action_check_approval', return_value=True) as check:
+            self.assertFalse(link.action_open_row('check_again'))
+        check.assert_called_once()
+
+    def test_pan_apps_revoked_keeps_its_own_reason(self):
+        """pan_apps' own answer revoked inside a 200: its reason names the
+        fix, and the carried refusal after it must not hide it behind
+        "try again later"."""
+        self.carry()
+        apps = self.connect_pan_apps()
+        self.platform.status = 'revoked'
+        self.platform.apps = {'mail_pro': {'status': 'revoked'}}
+        apps._heartbeat_guarded()
+        self.assertEqual(apps.status, 'revoked')
+        link = self.License.current()
+        self.assertIn('Connect again', link.last_error)
+        self.assertNotIn('Try again later', link.last_error)
+
     def test_a_refusal_leaves_a_mail_pro_key_to_its_own_heartbeat(self):
         link = self.paired_through_mail_pro()
         self.platform.apps = {'mail_pro': {'status': 'owned_elsewhere'}}
@@ -346,3 +537,16 @@ class TestPanAppsCarried(TransactionCase):
         self.paired_through_mail_pro(entitlement_json='{"staging": true}')
         self.connect_pan_apps()
         self.assertTrue(database_is_copy(self.env))
+
+    def test_pan_apps_answer_for_another_database_is_a_copy_and_not_connected(self):
+        """pan_apps keeps its answer after a refusal and reads a restore
+        with a new uuid as Not Connected; Mail Pro said Connected beside it
+        and sent as production."""
+        self.carry()
+        self.connect_pan_apps()
+        self.assertFalse(database_is_copy(self.env))
+        self.env['ir.config_parameter'].sudo().set_param('database.uuid', 'a-duplicate')
+        self.assertTrue(database_is_copy(self.env))
+        self.assertEqual(self.License._pan_apps_status(), 'Not Connected')
+        self.assertFalse(self.License._pan_apps_connected())
+

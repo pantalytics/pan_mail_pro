@@ -1,0 +1,385 @@
+{
+  "signing_public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+  "db_uuid": "db-contract",
+  "link_start": {
+    "request": {
+      "db_uuid": "db-contract",
+      "odoo_url": "https://odoo.example.com",
+      "module_version": "19.0.1.20.0"
+    },
+    "answer": {
+      "http": 200,
+      "body": {
+        "status": "started",
+        "user_code": "ABCD-EFGH",
+        "device_token": "device-token-of-the-contract",
+        "verify_url": "https://mcp.pantalytics.test/admin/link",
+        "verify_url_complete": "https://mcp.pantalytics.test/admin/link?code=ABCD-EFGH",
+        "expires_at": "2099-01-01T09:15:00+00:00",
+        "interval_seconds": 5
+      }
+    }
+  },
+  "link_poll": {
+    "request": {
+      "device_token": "device-token-of-the-contract"
+    },
+    "answers": {
+      "pending": {
+        "http": 200,
+        "body": {
+          "status": "pending"
+        }
+      },
+      "linked": {
+        "http": 200,
+        "body": {
+          "status": "linked",
+          "key": "mp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "person_key": "pp_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+          "name": "Anna",
+          "email": "anna@example.com"
+        }
+      },
+      "collected": {
+        "http": 409,
+        "body": {
+          "status": "collected"
+        }
+      },
+      "expired": {
+        "http": 410,
+        "body": {
+          "status": "expired"
+        }
+      }
+    }
+  },
+  "link_end": {
+    "request": {
+      "db_uuid": "db-contract"
+    },
+    "answer": {
+      "http": 200,
+      "body": {
+        "status": "ended"
+      }
+    }
+  },
+  "state": {
+    "request": {
+      "db_uuid": "db-contract"
+    },
+    "answer_not_hosted": {
+      "http": 200,
+      "body": {
+        "apps": [
+          {
+            "key": "mail_pro",
+            "module": "pan_mail_pro",
+            "name": "Mail Pro",
+            "summary": "Your own mailbox in Odoo: Microsoft 365, Gmail or IMAP/SMTP",
+            "icon": "https://mcp.pantalytics.test/admin/static/apps/pan_mail_pro.png?v=6fcec35c",
+            "price": "Free",
+            "state": "available",
+            "error": "",
+            "update_available": false,
+            "updating": false,
+            "listing": {
+              "screenshots": [
+                "https://mcp.pantalytics.test/admin/static/apps/pan_mail_pro.banner.png?v=97f7f12d"
+              ]
+            },
+            "paid": true,
+            "source": {
+              "repo": "https://github.com/pantalytics/pan_mail_pro",
+              "commits": {
+                "19.0": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "requires": [],
+              "python": {},
+              "python_lock": true
+            },
+            "plan": "",
+            "usage": "",
+            "manage_url": "https://mcp.pantalytics.test/admin/instance/7/apps/mail_pro"
+          }
+        ],
+        "listings": {},
+        "hosted": false,
+        "person": null,
+        "github": "not_connected",
+        "github_accounts": [],
+        "repo_add": "not_hosted",
+        "github_url": ""
+      }
+    },
+    "answer_hosted": {
+      "http": 200,
+      "body": {
+        "apps": [
+          {
+            "key": "mail_pro",
+            "module": "pan_mail_pro",
+            "name": "Mail Pro",
+            "summary": "Your own mailbox in Odoo: Microsoft 365, Gmail or IMAP/SMTP",
+            "icon": "https://mcp.pantalytics.test/admin/static/apps/pan_mail_pro.png?v=6fcec35c",
+            "price": "Free",
+            "state": "installed",
+            "error": "",
+            "update_available": false,
+            "updating": false,
+            "listing": {
+              "screenshots": [
+                "https://mcp.pantalytics.test/admin/static/apps/pan_mail_pro.banner.png?v=97f7f12d"
+              ]
+            },
+            "paid": true,
+            "source": {
+              "repo": "https://github.com/pantalytics/pan_mail_pro",
+              "commits": {
+                "19.0": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "requires": [],
+              "python": {},
+              "python_lock": true
+            },
+            "plan": "",
+            "usage": "",
+            "manage_url": "https://mcp.pantalytics.test/admin/instance/7/apps/mail_pro"
+          }
+        ],
+        "auto_update": null,
+        "listings": {},
+        "hosted": true,
+        "person": null,
+        "github": "not_connected",
+        "github_accounts": [],
+        "repo_add": "not_hosted",
+        "github_url": ""
+      }
+    }
+  },
+  "heartbeat": {
+    "request": {
+      "db_uuid": "db-contract",
+      "module_version": "19.0.1.20.0",
+      "odoo_version": "19.0",
+      "apps": {
+        "mail_pro": {
+          "db_uuid": "db-contract",
+          "module_version": "19.0.60.3.0",
+          "odoo_version": "19.0",
+          "errors": [
+            {
+              "code": "send.failed",
+              "count": 1
+            }
+          ],
+          "hosting": "self_hosted",
+          "edition": "community",
+          "mailboxes_connected": 2,
+          "mails_sent_24h": 3,
+          "mails_received_24h": 5,
+          "mails_by_day": [
+            {
+              "day": "2099-01-01",
+              "sent": 3,
+              "received": 5
+            }
+          ],
+          "sync_ok": true,
+          "setup": {
+            "provider": true,
+            "domains": true,
+            "mailboxes": true,
+            "done": true
+          },
+          "coverage": {
+            "total": 8,
+            "linked": 6,
+            "contact_only": 1,
+            "unlinked": 1
+          },
+          "rules": [
+            {
+              "rule": "reply_to_known",
+              "wins": 4,
+              "corrected": 0
+            }
+          ],
+          "corrections": 0
+        }
+      }
+    },
+    "answer": {
+      "http": 200,
+      "body": {
+        "entitlement": {
+          "version": 1,
+          "app": "pan_apps",
+          "installation_id": 31,
+          "db_uuid": "db-contract",
+          "status": "active",
+          "staging": false,
+          "workspace_name": "Acme BV",
+          "issued_at": "2099-01-01T09:00:00+00:00",
+          "valid_until": "2099-01-15T09:00:00+00:00"
+        },
+        "signature": "dLR7cQ1eP3lCulD+4go2JJxaeNpqR2F+9QBYUW4BMDSN68zw4o4/WlBI5E7eKVBq7hzGvD/UfV/HPlz81D15Aw==",
+        "apps": {
+          "mail_pro": {
+            "entitlement": {
+              "version": 1,
+              "installation_id": 77,
+              "db_uuid": "db-contract",
+              "status": "active",
+              "plan": "beta",
+              "daily_send_limit": 200,
+              "mails_included": 500,
+              "mails_used_month": 0,
+              "card": false,
+              "issued_at": "2099-01-01T09:00:00+00:00",
+              "valid_until": "2099-01-15T09:00:00+00:00",
+              "latest_version": "",
+              "message": "",
+              "improve": false,
+              "improve_host": "",
+              "improve_token": "",
+              "replay_sample": 0.0,
+              "staging": false,
+              "workspace_name": "Acme"
+            },
+            "signature": "vTIEfYiNhrKJIrUJPe6RPJjOMCEElQOPtHEbtvu59/dGtEcJKpOCNQBp6JVIgEF1ZZ4vj1vYgK3ZYcQ/KhixBg=="
+          }
+        }
+      }
+    },
+    "answer_mail_pro_revoked": {
+      "http": 200,
+      "body": {
+        "entitlement": {
+          "version": 1,
+          "app": "pan_apps",
+          "installation_id": 31,
+          "db_uuid": "db-contract",
+          "status": "active",
+          "staging": false,
+          "workspace_name": "Acme BV",
+          "issued_at": "2099-01-01T09:00:00+00:00",
+          "valid_until": "2099-01-15T09:00:00+00:00"
+        },
+        "signature": "dLR7cQ1eP3lCulD+4go2JJxaeNpqR2F+9QBYUW4BMDSN68zw4o4/WlBI5E7eKVBq7hzGvD/UfV/HPlz81D15Aw==",
+        "apps": {
+          "mail_pro": {
+            "status": "revoked"
+          }
+        }
+      }
+    },
+    "answer_mail_pro_unknown_key": {
+      "http": 200,
+      "body": {
+        "entitlement": {
+          "version": 1,
+          "app": "pan_apps",
+          "installation_id": 31,
+          "db_uuid": "db-contract",
+          "status": "active",
+          "staging": false,
+          "workspace_name": "Acme BV",
+          "issued_at": "2099-01-01T09:00:00+00:00",
+          "valid_until": "2099-01-15T09:00:00+00:00"
+        },
+        "signature": "dLR7cQ1eP3lCulD+4go2JJxaeNpqR2F+9QBYUW4BMDSN68zw4o4/WlBI5E7eKVBq7hzGvD/UfV/HPlz81D15Aw==",
+        "apps": {
+          "mail_pro": {
+            "status": "bad_request"
+          }
+        }
+      }
+    },
+    "refusals": {
+      "invalid": {
+        "http": 401,
+        "body": {
+          "status": "invalid"
+        }
+      },
+      "wrong_database": {
+        "http": 403,
+        "body": {
+          "status": "wrong_database"
+        }
+      },
+      "bad_request": {
+        "http": 400,
+        "body": {
+          "status": "bad_request"
+        }
+      }
+    }
+  },
+  "ideas_list": {
+    "request": {
+      "db_uuid": "db-contract"
+    },
+    "answer": {
+      "http": 200,
+      "body": {
+        "ideas": [
+          {
+            "idea_id": 1,
+            "title": "Payslips for part-timers",
+            "problem": "The problem.",
+            "state": "voting",
+            "votes": 2,
+            "answer": null,
+            "answer_due": "2026-12-31",
+            "spec": null,
+            "decline_reason": null,
+            "proposed_at": "2026-12-03",
+            "about": null,
+            "about_label": "Not sorted",
+            "upstream_url": null,
+            "proposed_by_your_workspace": false
+          }
+        ],
+        "voted_this_week_for": null
+      }
+    }
+  },
+  "ideas_propose": {
+    "request": {
+      "db_uuid": "db-contract",
+      "login": "anna@example.com",
+      "about": "new_app",
+      "title": "Dutch payroll",
+      "problem": "Payslips for part-timers take an afternoon.",
+      "even_if_similar": false
+    },
+    "answer": {
+      "http": 200,
+      "body": {
+        "proposed": true,
+        "idea": {
+          "idea_id": 2,
+          "title": "Dutch payroll",
+          "problem": "Payslips for part-timers take an afternoon.",
+          "state": "proposed",
+          "votes": 0,
+          "answer": null,
+          "answer_due": "2099-01-31",
+          "spec": null,
+          "decline_reason": null,
+          "proposed_at": "2026-12-03",
+          "about": "new_app",
+          "about_label": "A new app",
+          "upstream_url": null,
+          "proposed_by_your_workspace": true
+        },
+        "similar": []
+      }
+    }
+  }
+}

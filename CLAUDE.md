@@ -369,6 +369,7 @@ tools/ci.sh module-only           # the same with only pan_mail_pro/ deployed, a
 tools/ci.sh upgrade               # install last release, upgrade, run the suite
 tools/ci.sh series                # the suite on 18 and 20, the checkout cut for each (~8 min)
 tools/ci.sh ui                    # the browser checks against a seeded instance
+tools/ci.sh pan-apps-main         # the suite against pan_apps' main, before it is released
 tools/ci.sh                       # all four, in CI's order
 
 BASE_REF=origin/main tools/ci_lint.sh   # + the diff-shape and version-bump checks

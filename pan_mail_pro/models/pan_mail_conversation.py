@@ -162,6 +162,8 @@ COUNT_CAP = 99
 # database with four hundred models or ten thousand quotes shows twelve and
 # lets the reader type.
 MAX_LINK_TARGETS = 12
+# Records by name per kind of record, under a search in the link picker.
+MAX_RECORDS_PER_KIND = 3
 
 # How many thread links door 1 reads to count the threads on one record. The
 # number decides one thing -- open the conversation, or let the reader pick --
@@ -247,6 +249,9 @@ SENT_TYPES = ('comment', 'auto_comment')
 # `mail.message.has_error`, spelled out so the domain reads the same on every
 # series.
 FAILED_STATUSES = ('bounce', 'exception')
+# A mail notification in one of these has not gone out yet: queued for the
+# mail queue, or being retried after the provider was out of reach.
+PENDING_STATUSES = ('ready', 'process')
 
 
 class PanMailConversation(models.AbstractModel):
@@ -286,6 +291,12 @@ class PanMailConversation(models.AbstractModel):
         in the Mail tab as a mail that was not sent (#189), instead of once in
         an error dialog and then nowhere on this screen.
 
+        A reply still waiting to go out (queued, or retried while the
+        provider is out of reach) has neither, and it is the one its author
+        looks for right after pressing Send. Left out, it read as an internal
+        note and the author sent it again. So a public post with an email
+        notification still pending counts as well.
+
         The second half is whose: `_whose_domain` says what a colleague's
         personal mailbox shows, and it rides on every query this file makes
         because this is the one domain they all start from.
@@ -293,8 +304,11 @@ class PanMailConversation(models.AbstractModel):
         return ['|', ('message_type', '=', 'email'),
                 '&', '&', ('message_type', 'in', SENT_TYPES),
                 ('is_internal', '=', False),
-                '|', ('x_direction', '=', 'outgoing'),
+                '|', '|', ('x_direction', '=', 'outgoing'),
                 ('notification_ids.notification_status', 'in', FAILED_STATUSES),
+                ('notification_ids', 'any', [
+                    ('notification_type', '=', 'email'),
+                    ('notification_status', 'in', PENDING_STATUSES)]),
                 ] + self._whose_domain()
 
     def _whose_domain(self):
@@ -861,7 +875,22 @@ class PanMailConversation(models.AbstractModel):
             # only: the record rule on `pan.mail.draft` is what decides that,
             # and nothing here lifts it.
             'drafts': self.env['pan.mail.draft'].rows_for(model, res_id),
+            # Whether Reply and Log note may show at all. Reading a record's
+            # mail is not posting on it: Odoo wants write access for that
+            # (or what the model's `_mail_post_access` says), and a Send that
+            # finds out afterwards is an error dialog over a lost answer.
+            'can_post': self._can_post(model, res_id),
         }
+
+    def _can_post(self, model, res_id):
+        """Whether the reader may post a message on this record."""
+        if not model or model not in self.env or not res_id:
+            return False
+        record = self.env[model].browse(int(res_id)).exists()
+        if not record or not hasattr(record, 'message_post'):
+            return False
+        operation = getattr(type(record), '_mail_post_access', 'write')
+        return record.has_access(operation)
 
     @api.model
     def conversation_messages(self, model, res_id, message_id=None,
@@ -1743,7 +1772,12 @@ class PanMailConversation(models.AbstractModel):
             'cc': message.x_email_cc or '',
             # Why this one did not go out, or '' for every mail that did.
             'failure': self._failure_of(message),
+            # Written and not out yet: the badge says so instead of nothing.
+            'sending': self._is_sending(message),
         }
+        # Held back and tried again later: why, instead of a Sending that
+        # never changes for hours.
+        row['waiting'] = self._waiting_reason(message) if row['sending'] else ''
         row['body'], row['blocked_images'] = hold_remote_images(message.body or '')
         if row['kind'] == 'event':
             # A record event usually has no body at all: what happened is in
@@ -1769,6 +1803,28 @@ class PanMailConversation(models.AbstractModel):
         return next((n.failure_reason for n in failed if n.failure_reason),
                     '') or _('The mail was not sent.')
 
+    def _is_sending(self, message):
+        """Whether this reply is still on its way out.
+
+        A public chatter post with no direction yet and an email notification
+        still queued. Sudo for the same reason as `_failure_of`.
+        """
+        if (message.message_type not in SENT_TYPES or message.x_direction
+                or message.is_internal):
+            return False
+        return any(
+            n.notification_type == 'email'
+            and n.notification_status in PENDING_STATUSES
+            for n in message.sudo().notification_ids)
+
+    def _waiting_reason(self, message):
+        """The sentence a send that is waiting for another try left on its
+        queued mail, or ''. Sudo for the same reason as `_failure_of`."""
+        mail = self.env['mail.mail'].sudo().search([
+            ('mail_message_id', '=', message.id), ('state', '=', 'outgoing'),
+            ('failure_reason', '!=', False)], limit=1)
+        return mail.failure_reason or ''
+
     @staticmethod
     def _first_address(value):
         """The bare address out of `Name <addr>`, or '' when there is none."""
@@ -1785,9 +1841,11 @@ class PanMailConversation(models.AbstractModel):
         """
         if message.x_direction or message.message_type == 'email':
             return 'mail'
-        if not message.is_internal and self._failure_of(message):
-            # A reply that failed never left, so it has no direction, and it
-            # is still the mail its author meant to send, not a note.
+        if not message.is_internal and (
+                self._failure_of(message) or self._is_sending(message)):
+            # A reply that failed, or that has not gone out yet, has no
+            # direction, and it is still the mail its author meant to send,
+            # not a note.
             return 'mail'
         if message.message_type == 'notification':
             return 'event'
@@ -2141,6 +2199,9 @@ class PanMailConversation(models.AbstractModel):
         """
         self._check_caller()
         known = self._known_link_models()
+        # Spaces are no search: stripped to nothing, `ilike` matched every
+        # model with a chatter, the plumbing included.
+        search = (search or '').strip()
         if not search:
             rows = self._link_target_rows(
                 ([current_model] if current_model else []) + known
@@ -2152,14 +2213,67 @@ class PanMailConversation(models.AbstractModel):
                 rows.insert(1 if rows and rows[0].get('current') else 0, unlink)
             return rows
 
-        found = self.env['ir.model'].sudo().search([
+        # Only the kinds the list offers without a search: a search narrows
+        # that list, it does not open the plumbing (a blacklist, a server
+        # action) that `_other_mail_models` keeps out.
+        offered = set(known) | set(self._other_mail_models())
+        found = [name for name in self.env['ir.model'].sudo().search([
             ('is_mail_thread', '=', True),
             ('transient', '=', False),
-            ('name', 'ilike', search.strip()),
-        ], limit=60).mapped('model')
+            ('name', 'ilike', search),
+        ], limit=60).mapped('model') if name in offered]
         ordered = ([name for name in known if name in found]
                    + [name for name in found if name not in known])
-        return self._link_target_rows(ordered)
+        kinds = self._link_target_rows(ordered)
+        return kinds + self._link_record_rows(search, known)
+
+    def _link_record_rows(self, search, known):
+        """Records whose name matches, for a search that names a customer.
+
+        Somebody who opens New email types the customer's name, not "Contact".
+        So a search also asks the kinds of record step one offers by default
+        for records by that name, a few each, and a row found here answers
+        both steps at once. Only records the reader may write, the same test
+        `_link_target_rows` makes of the model.
+        """
+        if len(search) < 2:
+            return []
+        rows, read_only = [], False
+        names = list(dict.fromkeys(known + self._other_mail_models()))
+        for name in names:
+            if name not in self.env:
+                continue
+            Model = self.env[name]
+            if not Model.has_access('read'):
+                continue
+            records = Model.search(
+                [('display_name', 'ilike', search)], limit=MAX_RECORDS_PER_KIND)
+            writable = records._filtered_access('write')
+            read_only = read_only or len(writable) < len(records)
+            if not writable:
+                continue
+            kinds = self._link_target_rows([name])
+            if not kinds:
+                continue
+            kind = kinds[0]
+            for record in writable:
+                rows.append({
+                    'model': kind['model'],
+                    'res_id': record.id,
+                    'label': record.display_name,
+                    'model_label': kind['label'],
+                    'icon': kind['icon'],
+                    'record': True,
+                })
+            if len(rows) >= MAX_LINK_TARGETS:
+                break
+        if not rows and read_only:
+            # Found, but not theirs to change: say why the list is empty
+            # instead of "Nothing matches that".
+            return [{'model': 'notice', 'notice': True,
+                     'label': _("You can't link mail to these records. "
+                                "Ask an admin for access.")}]
+        return rows[:MAX_LINK_TARGETS]
 
     def _unlink_row(self, current_model, partner_id):
         """Unlink: the way back to the contact, or nothing.

@@ -52,7 +52,7 @@
                 <div class="o_mailpro_gate d-flex flex-column align-items-center justify-content-center flex-grow-1 text-center">
                     <h2 class="o_mailpro_gate_title">Not connected to Pantalytics</h2>
                     <p t-if="this.isAdmin" class="o_mailpro_gate_text">Connect this Odoo with the button above.</p>
-                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to connect it: Settings, Mail Pro.</p>
+                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to connect it.</p>
                 </div>
             </div>
             <!-- No mailbox on the database yet: the way back to the setup
@@ -69,7 +69,7 @@
                 <div class="o_mailpro_gate o_mailpro_gate_no_mailbox d-flex flex-column align-items-center justify-content-center flex-grow-1 text-center">
                     <h2 class="o_mailpro_gate_title">No mailbox yet</h2>
                     <p t-if="this.isAdmin" class="o_mailpro_gate_text">Finish the setup with the button above.</p>
-                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to add one: Settings, Mail Pro.</p>
+                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to add one.</p>
                 </div>
             </div>
             <t t-else="">
@@ -756,6 +756,10 @@
                                             t-on-click="() => this.logNote()">Log note</button>
                                     <button t-if="this.canReply" type="button" t-attf-class="btn btn-sm o_mailpro_primary_action {{ this.panes.state.small ? 'btn-primary' : 'btn-secondary' }}"
                                             t-on-click="() => this.reply()">Reply</button>
+                                    <!-- Where Reply would be: a reader who
+                                         may not post here is told so, not
+                                         left looking for the button. -->
+                                    <span t-if="this.cannotPost" class="o_mailpro_cannot_post text-muted small">You can read this mail but not reply to it.</span>
                                 </div>
                                     <!--
                                         The way to the Odoo record, on a phone
@@ -1054,6 +1058,12 @@
                                 <span t-elif="message.failure"
                                       class="o_mailpro_note_tag o_mailpro_failed_tag flex-shrink-0"
                                       t-att-title="message.failure">Not sent</span>
+                                <!-- Written and still on its way out. -->
+                                <span t-elif="message.sending and message.waiting"
+                                      class="o_mailpro_note_tag flex-shrink-0"
+                                      t-att-title="message.waiting">Trying again soon</span>
+                                <span t-elif="message.sending"
+                                      class="o_mailpro_note_tag flex-shrink-0">Sending</span>
                             </span>
                             <span class="o_mailpro_date" t-att-title="this.fullDate(message.date)"
                                   t-esc="this.day(message.date)"/>

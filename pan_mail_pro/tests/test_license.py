@@ -312,7 +312,8 @@ class TestLicense(TransactionCase):
         self.assertEqual(link.user_code, 'ABCD-EFGH')
         self.assertTrue(link.device_token_encrypted)
         self.assertEqual(action['params']['type'], 'warning')
-        self.assertIn('502', action['params']['message'])
+        self.assertIn('Try again in a minute', action['params']['message'])
+        self.assertNotIn('502', action['params']['message'], 'a status code is not a sentence')
 
     def test_a_failed_first_heartbeat_keeps_the_key_and_is_retried(self):
         """The key arrives, the heartbeat behind it hits a 503: the instance
@@ -328,6 +329,7 @@ class TestLicense(TransactionCase):
         self.assertEqual(len(row), 1)
         self.assertEqual(row.level, 'warning')
         self.assertIn('503', row.message)
+        self.assertNotIn('503', link.last_error, 'the page shows words, not a code')
         self.assertIn('failed', self.License.not_allowed_error())
         self.assertNotIn('Connect this Odoo instance', self.License.not_allowed_error())
 
@@ -359,6 +361,28 @@ class TestLicense(TransactionCase):
         row = self.ledger()
         self.assertEqual(row.level, 'error')
         self.assertIn('another Odoo database', row.message)
+
+    def test_a_duplicate_with_a_new_uuid_behaves_as_a_copy_at_once(self):
+        """Odoo's Duplicate gives the database a new uuid and nobody ticked
+        Neutralize: every credential still decrypted, so the copy read live
+        mailboxes until the next heartbeat and sent as production for as long
+        as it ran. The stored answer names the database it was for; the
+        refusal that clears it must not end that."""
+        from odoo.addons.pan_mail_pro.models.neutralization import database_is_copy
+        link = self.connected_to()
+        ICP = self.env['ir.config_parameter'].sudo()
+        self.assertFalse(database_is_copy(self.env))
+        ICP.set_param('database.uuid', 'a-duplicate')
+        self.assertTrue(database_is_copy(self.env))
+        with patch(POST, side_effect=self.server(
+                heartbeat=_response(403, {'status': 'wrong_database'}))):
+            link._heartbeat()
+        self.assertFalse(link.entitlement_json)
+        self.assertTrue(database_is_copy(self.env), 'the refusal ended the copy')
+        # Connected again for this database: an answer that names it.
+        ICP.set_param('database.uuid', self.db_uuid)
+        link._store_answer(self.entitlement(), 'signature', fields.Datetime.now())
+        self.assertFalse(database_is_copy(self.env))
 
     def test_the_daily_cron_survives_a_heartbeat_that_raises(self):
         """The cron is a caller like any other. A heartbeat that raises is a
