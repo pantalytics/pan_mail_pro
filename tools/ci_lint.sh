@@ -241,6 +241,24 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# A CI addon that overrides one of pan_apps' methods stands in for it under
+# every caller, its own keywords included. pan_apps 19.0.1.9.2 gave `_call`
+# `timeout` and `person`, the stand-in did not take them, and every store
+# call in the browser job was a TypeError nobody saw. An override of `_call`
+# takes `**kwargs` and passes them on.
+step "CI stand-ins pass pan_apps' keywords on"
+STUBS=$(grep -rlE "def _call\(" tools/ci_addons/ --include='*.py' 2>/dev/null)
+BAD=""
+for f in $STUBS; do
+    grep -qE "def _call\([^)]*\*\*kwargs" "$f" || BAD="$BAD $f"
+done
+if [ -n "$BAD" ]; then
+    fail "A _call override without **kwargs:$BAD"
+else
+    echo "OK: every _call stand-in takes and passes pan_apps' keywords."
+fi
+
+# ---------------------------------------------------------------------------
 # Owl 3 (Odoo 20) throws on `static props`, hands props out only through
 # useProps(), and reads a bare name in a template as a template local, so a
 # component typed the Owl 2 way is green in the suite and draws nothing on

@@ -121,7 +121,8 @@ class TestImapLive(TransactionCase):
         broken.password = 'wrong'
         result = self.client.test_connection(broken)
         self.assertFalse(result['success'])
-        self.assertTrue(result['error'].startswith('IMAP:'), result['error'])
+        self.assertTrue(result['error'].startswith('Incoming mail:'), result['error'])
+        self.assertIn('login or password', result['error'])
 
     # ------------------------------------------------------------------ #
     # A message that really travels

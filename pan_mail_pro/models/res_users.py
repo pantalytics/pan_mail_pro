@@ -131,6 +131,10 @@ class ResUsers(models.Model):
         help='What has to happen before this user can connect a mailbox.',
     )
 
+    # A copy starts no sign-in, so the Mail Pro tab of somebody who is not
+    # signed in holds nothing there: no tab, rather than one with a lone word.
+    x_pan_mail_tab_hidden = fields.Boolean(compute='_compute_pan_mail_tab_hidden')
+
     @api.model
     def _valid_field_parameter(self, field, name):
         # `user_writeable` is how 20 marks a field a user may set on their own
@@ -215,6 +219,7 @@ class ResUsers(models.Model):
         return super().SELF_READABLE_FIELDS + [
             'x_pan_mail_rows',
             'x_pan_mail_signed_in_rows',
+            'x_pan_mail_tab_hidden',
             'x_default_mailbox_id',
             'x_pan_mail_connect_blocker',
             'x_pan_mail_connected',
@@ -454,6 +459,12 @@ class ResUsers(models.Model):
         if back is None:
             back = _referer_path()
         request.session[SIGN_IN_BACK_KEY] = back or False
+
+    @api.depends('x_pan_mail_connected')
+    def _compute_pan_mail_tab_hidden(self):
+        on_copy = database_is_copy(self.env)
+        for user in self:
+            user.x_pan_mail_tab_hidden = on_copy and not user.x_pan_mail_connected
 
     @api.depends_context('uid')
     def _compute_pan_mail_connect_blocker(self):
