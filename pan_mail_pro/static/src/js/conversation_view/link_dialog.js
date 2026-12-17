@@ -81,7 +81,7 @@ export class LinkDialog extends Component {
         return this.props.title || _t("Link this conversation");
     }
 
-    /** The kinds of record under the box. */
+    /** The kinds of record under the box, and under a search the records by that name. */
     async load() {
         const sequence = ++this.sequence;
         this.state.loading = true;
@@ -118,8 +118,10 @@ export class LinkDialog extends Component {
      */
     async choose(target) {
         if (target.res_id) {
-            // A row that names a record answers both steps: the unlink row.
-            this.props.onSelect(target.model, target.res_id, target.label, target.label, "unlink");
+            // A row that names a record answers both steps: the unlink row,
+            // or a record a search found by its name.
+            this.props.onSelect(target.model, target.res_id, target.label,
+                target.model_label || target.label, target.unlink ? "unlink" : "picker");
             this.props.close();
             return;
         }

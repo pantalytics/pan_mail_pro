@@ -2,13 +2,15 @@
 """A reply that did not go out, where the person who wrote it looks (#189).
 
 Two halves. The Inbox's Mail tab lists the failed reply, as a mail and as
-not sent: a failed send never gets `x_direction`, which is what the tab
+not sent (and a queued one as sending): a failed send never gets `x_direction`, which is what the tab
 used to ask for, so the person who pressed Send saw the error once and then
 nothing. And the red envelope in the chatter says something a person can
 act on: `_fail()` gives the notification the closest of Odoo's own failure
 types instead of `unknown` ("(Exception)"), and the store carries the
 sentence in `failure_reason` to the popover.
 """
+from datetime import timedelta
+
 from odoo.addons.mail.models.mail_notification import MailNotification as OdooNotification
 from odoo.addons.mail.tools.discuss import Store
 from odoo.tests import TransactionCase, tagged
@@ -78,9 +80,54 @@ class TestFailedReply(TransactionCase):
         others = [row['failure'] for row in thread['messages'] if row['id'] != message.id]
         self.assertEqual(others, [''], 'a mail that went out says nothing')
 
-    def test_a_reply_waiting_to_go_out_stays_out_of_the_tab(self):
-        """Not failed, not sent: queued. The tab lists it once it is either."""
+    def test_a_reply_waiting_to_go_out_is_in_the_tab_as_sending(self):
+        """Not failed, not sent: queued, or retried while the provider is
+        out of reach. It is the mail its author looks for right after Send;
+        left out (and labelled an internal note on the other tab) it got
+        sent a second time."""
         message, _mail, _notification = self._reply()
+        thread = self.Conversation.read_conversation('crm.lead', self.lead.id)
+        rows = {row['id']: row for row in thread['messages']}
+        self.assertIn(message.id, rows, 'the queued reply is not in the Mail tab')
+        self.assertEqual(rows[message.id]['kind'], 'mail')
+        self.assertTrue(rows[message.id]['sending'])
+        self.assertEqual(rows[message.id]['failure'], '')
+        everything = self.Conversation.read_conversation(
+            'crm.lead', self.lead.id, scope='all')
+        kinds = {row['id']: row['kind'] for row in everything['messages']}
+        self.assertEqual(kinds[message.id], 'mail', 'a queued reply is not a note')
+
+    def test_a_reply_held_for_another_try_says_why_in_plain_words(self):
+        """The provider out of reach: the mail waits up to hours. The row
+        carries why, readable, so the badge is not a Sending that never
+        moves; the raw connection pool text is not what it leads with."""
+        message, mail, _notification = self._reply()
+        raw = ("HTTPSConnectionPool(host='graph.microsoft.com', port=443): Max retries "
+               "exceeded with url: /v1.0/me (Caused by SSLError(SSLCertVerificationError()))")
+        mail._keep_for_later(raw, timedelta(minutes=5))
+        self.assertTrue(mail.failure_reason.startswith('The mail provider could not be reached'))
+        thread = self.Conversation.read_conversation('crm.lead', self.lead.id)
+        row = {row['id']: row for row in thread['messages']}[message.id]
+        self.assertTrue(row['sending'])
+        self.assertEqual(row['waiting'], mail.failure_reason)
+        self.assertEqual(row['failure'], '')
+
+    def test_a_queued_reply_is_not_in_sent_until_it_left(self):
+        _message, _mail, _notification = self._reply()
+        rows = self.Conversation.search_conversations(
+            mailbox_id=self.mailbox.id, folder='sent')
+        self.assertEqual(rows, [])
+
+    def test_a_reply_that_went_out_is_no_longer_sending(self):
+        message, _mail, notification = self._reply()
+        notification.notification_status = 'sent'
+        message.x_direction = 'outgoing'
+        thread = self.Conversation.read_conversation('crm.lead', self.lead.id)
+        rows = {row['id']: row for row in thread['messages']}
+        self.assertFalse(rows[message.id]['sending'])
+
+    def test_a_queued_note_is_still_not_correspondence(self):
+        message, _mail, _notification = self._reply(is_internal=True)
         thread = self.Conversation.read_conversation('crm.lead', self.lead.id)
         self.assertNotIn(message.id, [row['id'] for row in thread['messages']])
 

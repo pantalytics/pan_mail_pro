@@ -36,6 +36,7 @@ from . import test_mail_matcher
 from . import test_outgoing_threading
 from . import test_thread_drift
 from . import test_inbox_panes
+from . import test_inbox_reads
 from . import test_reply_sync
 from . import test_routing_log
 from . import test_linking
@@ -103,3 +104,6 @@ from . import test_notification_hold
 from . import test_address_forms
 from . import test_copy_screens
 from . import test_pan_apps_connection
+from . import test_composer_send
+from . import test_platform_address
+from . import test_platform_contract
