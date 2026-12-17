@@ -44,6 +44,7 @@ import imaplib
 import logging
 import re
 import smtplib
+import socket
 import ssl
 import weakref
 from contextlib import contextmanager
@@ -356,15 +357,45 @@ class ImapSmtpClient(models.AbstractModel):
             with self._imap(account) as conn:
                 conn.select('INBOX', readonly=True)
         except Exception as e:
-            return {'success': False, 'error': _('IMAP: %s') % self._error_text(e),
+            _logger.info('[IMAP] Test connection of %s failed: %s', address, self._error_text(e))
+            return {'success': False,
+                    'error': self._test_failure(e, _('Incoming mail'), account.imap_host),
                     **identity_shape(email=address)}
         try:
             with self._smtp(account):
                 pass
         except Exception as e:
-            return {'success': False, 'error': _('SMTP: %s') % self._error_text(e),
+            _logger.info('[SMTP] Test connection of %s failed: %s', address, self._error_text(e))
+            return {'success': False,
+                    'error': self._test_failure(e, _('Outgoing mail'), account.smtp_host),
                     **identity_shape(email=address)}
         return {'success': True, 'error': None, **identity_shape(email=address)}
+
+    @api.model
+    def _test_failure(self, error, half, host):
+        """Why Test Connection failed, as one sentence a person can act on.
+        The server's own words go to the log, never on screen."""
+        # `_connect` and `_smtp` wrap what the socket raised in a UserError;
+        # the cause is the exception it was raised from.
+        cause = error.__context__ if isinstance(error, UserError) and error.__context__ \
+            else error
+        if isinstance(cause, UserError):
+            return '%s: %s' % (half, str(cause))
+        if isinstance(cause, smtplib.SMTPAuthenticationError) or (
+                isinstance(cause, imaplib.IMAP4.error)
+                and re.search(r'login|auth|credential|password|invalid',
+                              self._error_text(cause), re.I)):
+            why = _('the server did not accept the login or password.')
+        elif isinstance(cause, socket.gaierror):
+            why = _('the server %s was not found. Check the server name.', host)
+        elif isinstance(cause, ConnectionRefusedError):
+            why = _('the server %s refused the connection. Check the port.', host)
+        elif isinstance(cause, (ssl.SSLError, TimeoutError)):
+            why = _('the server %s did not answer. Check the port and the security '
+                    'setting.', host)
+        else:
+            why = _('the server %s could not be reached.', host)
+        return '%s: %s' % (half, why)
 
     # -------------------------------------------------------------------------
     # Connections

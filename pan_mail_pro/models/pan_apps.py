@@ -11,9 +11,13 @@ back while pan_apps is not connected or has no answer for it
 (`pan.mail.license.carried`). The two hooks below are the whole seam; the
 rest lives on the license.
 """
+import logging
+
 from odoo import api, models
 
 from .pan_mail_license import CARRIED_CODE
+
+_logger = logging.getLogger(__name__)
 
 
 class PanAppsCarried(models.AbstractModel):
@@ -22,10 +26,17 @@ class PanAppsCarried(models.AbstractModel):
     @api.model
     def _pan_apps_sections(self):
         sections = super()._pan_apps_sections()
-        # A savepoint of its own: pan_apps leaves a section out when the hook
-        # raises, but a failed query would still have broken its transaction.
-        with self.env.cr.savepoint():
-            body = self.env['pan.mail.license']._carried_section()
+        # A savepoint of its own: a failed query would otherwise break
+        # pan_apps' transaction. The failure is ours to keep, in the ledger
+        # the next section reports: pan_apps would only log it, and send
+        # its heartbeat without us.
+        try:
+            with self.env.cr.savepoint():
+                body = self.env['pan.mail.license']._carried_section()
+        except Exception as error:  # noqa: BLE001 - recorded, never raised
+            _logger.exception('[License] Mail Pro section of the heartbeat failed')
+            self.env['pan.mail.error']._record('license.heartbeat_failed', error)
+            return sections
         if body is not None:
             sections[CARRIED_CODE] = body
         return sections
@@ -38,6 +49,15 @@ class PanAppsLink(models.Model):
         super()._heartbeat_answered(sent, answer)
         if CARRIED_CODE in (sent.get('apps') or {}):
             self.env['pan.mail.license']._take_carried()
+
+    def write(self, vals):
+        result = super().write(vals)
+        # pan_apps' own key refused or revoked: what it carried for Mail Pro
+        # no longer stands either, and the account page says so at once
+        # rather than "Active" until the stored answer lapses.
+        if vals.get('status') in ('invalid', 'revoked'):
+            self.env['pan.mail.license']._pan_apps_refused(vals['status'])
+        return result
 
     def action_disconnect(self):
         result = super().action_disconnect()

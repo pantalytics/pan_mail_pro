@@ -11,6 +11,8 @@ it looks like.
 import json
 from datetime import timedelta
 
+from lxml import etree
+
 from odoo import fields
 from odoo.tests import tagged
 
@@ -99,9 +101,23 @@ class TestCopyScreens(MailProTestCase):
             with self.subTest(view=xmlid):
                 self.assertIn(MARKER, self.env.ref(xmlid).arch)
 
-    def test_my_preferences_says_it_instead_of_connect(self):
-        self.assertEqual(self.inbox_user.with_user(self.inbox_user).x_pan_mail_connect_blocker,
-                         'Staging')
+    def test_no_mail_pro_tab_without_a_sign_in(self):
+        """A copy starts no sign-in, so the tab would hold the word Staging
+        and nothing else."""
+        user = self.inbox_user.with_user(self.inbox_user)
+        self.assertTrue(user.x_pan_mail_connect_blocker, 'a copy offers Connect')
+        self.assertFalse(user.x_pan_mail_connected, 'fixture: not signed in')
+        self.assertTrue(user.x_pan_mail_tab_hidden)
+        for xmlid in ('base.view_users_form_simple_modif', 'base.view_users_form'):
+            with self.subTest(view=xmlid):
+                arch = etree.fromstring(
+                    self.env['res.users'].get_view(self.env.ref(xmlid).id, 'form')['arch'])
+                page, = arch.xpath("//page[@name='mail_pro']")
+                self.assertEqual(page.get('invisible'), 'x_pan_mail_tab_hidden')
+
+        self.env['ir.config_parameter'].sudo().set_param('database.is_neutralized', False)
+        user.invalidate_recordset()
+        self.assertFalse(user.x_pan_mail_tab_hidden, 'the tab is gone outside a copy')
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

@@ -526,7 +526,7 @@ class TestAccountPagesAreRows(TransactionCase):
         # The connection is pan_apps': a row out to it, no Disconnect here.
         connection, = groups[-1]['rows']
         self.assertEqual((connection['key'], connection['label'], connection['value']),
-                         ('connection', 'Connection', 'Not Connected'))
+                         ('connection', 'Connect Apps', 'Optional'))
         self.assertNotIn('destructive', connection)
         self.assertNotIn('chevron', connection, 'a row that opens: the chevron')
         link.status = 'canceled'

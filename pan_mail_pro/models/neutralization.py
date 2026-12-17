@@ -126,6 +126,46 @@ def pan_apps_says_staging(env):
     return bool(row and row[0])
 
 
+PAIRED_UUID_PARAM = 'pan_mail_pro.paired_db_uuid'
+
+
+def _named_uuid(env, table):
+    """The `db_uuid` the stored signed answer in `table` names, or ''.
+    SQL and a table check first, for the reasons `entitlement_says_staging`
+    gives."""
+    env.cr.execute("SELECT to_regclass(%s) IS NOT NULL", (table,))
+    if not env.cr.fetchone()[0]:
+        return ''
+    model = table.replace('_', '.')
+    if model in env:
+        env[model].flush_model(['entitlement_json'])
+    env.cr.execute(f'SELECT entitlement_json FROM {table} ORDER BY id LIMIT 1')  # noqa: S608
+    row = env.cr.fetchone()
+    try:
+        payload = json.loads(row[0]) if row and row[0] else {}
+    except ValueError:
+        return ''
+    named = payload.get('db_uuid') if isinstance(payload, dict) else None
+    return named if isinstance(named, str) else ''
+
+
+def answer_names_another_database(env):
+    """True when a signed answer this database keeps was issued to another
+    database: Odoo's Duplicate, or a restore as a copy, gave it a new
+    `database.uuid` and nobody ticked Neutralize. Every credential would
+    still decrypt, and the copy would read and send as production until the
+    next heartbeat is refused, a day later, and send for as long as it runs.
+
+    Mail Pro's own answer and pan_apps' (its `belongs_here`, read here so
+    a released pan_apps without it answers the same). A refusal clears Mail
+    Pro's own answer, so the database it was paired for is kept beside it
+    (`PAIRED_UUID_PARAM`) until an answer for this database arrives."""
+    here = env['ir.config_parameter'].sudo().get_param('database.uuid') or ''
+    named = [_named_uuid(env, 'pan_mail_license'), _named_uuid(env, 'pan_apps_link'),
+             env['ir.config_parameter'].sudo().get_param(PAIRED_UUID_PARAM) or '']
+    return any(uuid and uuid != here for uuid in named)
+
+
 def database_is_copy(env):
     """True when Mail Pro behaves as on a copy: outgoing mail goes to Odoo's
     own mail server, nothing is read, no credential is decrypted.
@@ -138,4 +178,4 @@ def database_is_copy(env):
     (`pan_apps_says_staging`): one signed say-so from Pantalytics is enough.
     """
     return (database_sees_a_copy(env) or entitlement_says_staging(env)
-            or pan_apps_says_staging(env))
+            or pan_apps_says_staging(env) or answer_names_another_database(env))
