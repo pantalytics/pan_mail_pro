@@ -29,8 +29,14 @@ CI_ADDONS=${PAN_UI_CI_ADDONS:-${TMPDIR:-/tmp}/pan_ui_ci_addons$SUFFIX}
 # (tools/pan_apps_fetch.sh; PAN_APPS_REF or PAN_APPS_SRC pick which).
 PAN_APPS_DIR=${PAN_UI_PAN_APPS:-${TMPDIR:-/tmp}/pan_ui_pan_apps$SUFFIX}
 
+# Never the real platform: pan_apps (and Mail Pro, which takes pan_apps'
+# address) are pointed at a closed port on this machine, so a click on
+# Connection or a store page fails here instead of pairing with production.
+# The browser check stands in what it needs (pan_mail_pro_ci_platform).
+PLATFORM_ENV=(-e PAN_APPS_SERVER_URL=${PAN_UI_PLATFORM_URL:-http://127.0.0.1:9})
+
 odoo_cli() {
-    docker run --rm --network "$NET" -v "$REPO:/mnt/extra-addons:ro" -v "$CI_ADDONS:/mnt/ci-addons:ro" -v "$PAN_APPS_DIR:/mnt/pan-apps:ro" \
+    docker run --rm --network "$NET" "${PLATFORM_ENV[@]}" -v "$REPO:/mnt/extra-addons:ro" -v "$CI_ADDONS:/mnt/ci-addons:ro" -v "$PAN_APPS_DIR:/mnt/pan-apps:ro" \
         --entrypoint odoo "${ODOO_IMAGE:-odoo}:${SERIES}" -d "$DBNAME" \
         --db_host="$DB" --db_port=5432 --db_user=odoo --db_password=odoo \
         --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/ci-addons,/mnt/pan-apps \
@@ -72,7 +78,7 @@ echo " ready."
 # the pairing start the Inbox's gate asks the platform for, while the check
 # says so; tools/ci_addons/pan_mail_pro_ci_platform/ says why.
 odoo_cli -i pan_mail_pro,pan_mail_pro_ci_dark,pan_mail_pro_ci_platform --without-demo=all
-docker run -d --name "$ODOO" --network "$NET" -p "$PORT:8069" \
+docker run -d --name "$ODOO" --network "$NET" -p "$PORT:8069" "${PLATFORM_ENV[@]}" \
     -v "$REPO:/mnt/extra-addons:ro" -v "$CI_ADDONS:/mnt/ci-addons:ro" -v "$PAN_APPS_DIR:/mnt/pan-apps:ro" --entrypoint odoo "${ODOO_IMAGE:-odoo}:${SERIES}" \
     -d "$DBNAME" --db_host="$DB" --db_port=5432 --db_user=odoo --db_password=odoo \
     --addons-path=/usr/lib/python3/dist-packages/odoo/addons,/mnt/extra-addons,/mnt/ci-addons,/mnt/pan-apps \

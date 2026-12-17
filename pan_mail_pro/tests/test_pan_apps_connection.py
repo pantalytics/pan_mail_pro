@@ -189,4 +189,6 @@ class TestPanAppsConnection(TransactionCase):
         self.assertEqual((action['res_model'], action['res_id']), ('pan.mail.license', link.id))
         rows = json.loads(link.rows)['groups'][-1]['rows']
         self.assertEqual([(r['key'], r['value']) for r in rows],
-                         [('connection', 'Not Connected')])
+                         [('connection', 'Optional')])
+        # Never "Not Connected" under an Active status: the key is a connection.
+        self.assertNotIn('Not Connected', link.rows)

@@ -1020,7 +1020,30 @@ class TestImapProvider(TransactionCase):
                       side_effect=smtplib.SMTPAuthenticationError(535, b'Bad login')):
             result = self.client.test_connection(account)
         self.assertFalse(result['success'])
-        self.assertTrue(re.match(r'SMTP:', result['error']))
+        self.assertTrue(re.match(r'Outgoing mail:', result['error']))
+        self.assertIn('login or password', result['error'])
+        self.assertNotIn('535', result['error'])
+
+    def test_test_connection_says_what_went_wrong_in_plain_words(self):
+        """The server's own text ("LOGIN failed", "-2 Name or service not
+        known", "111 Connection refused") stays in the log."""
+        import imaplib
+        import socket
+        account = self._imap_account()
+        cases = (
+            (imaplib.IMAP4.error(b'LOGIN failed. Invalid login/password'), 'login or password'),
+            (socket.gaierror(-2, 'Name or service not known'), 'was not found'),
+            (ConnectionRefusedError(111, 'Connection refused'), 'refused the connection'),
+            (TimeoutError('timed out'), 'security setting'),
+        )
+        for error, words in cases:
+            with patch(f'{IMAP_MODULE}.imaplib.IMAP4_SSL', side_effect=error):
+                result = self.client.test_connection(account)
+            self.assertFalse(result['success'])
+            self.assertTrue(result['error'].startswith('Incoming mail:'), result['error'])
+            self.assertIn(words, result['error'])
+            for raw in ('LOGIN failed', '-2', '111', 'timed out', 'IMAP'):
+                self.assertNotIn(raw, result['error'])
 
     def test_incomplete_credentials_are_refused_before_dialling(self):
         account = self._imap_account(imap_host=False)

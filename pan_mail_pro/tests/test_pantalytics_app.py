@@ -187,14 +187,18 @@ class TestMicrosoftStart(TransactionCase):
         for status, body, words in (
                 (401, {'status': 'invalid'}, 'no longer recognises'),
                 (503, {'status': 'not_configured'}, 'not available right now'),
-                (400, {'status': 'bad_request'}, 'HTTP 400'),
+                (400, {'status': 'bad_request'}, 'Try again in a minute'),
+                (403, {'status': 'owned_elsewhere'}, 'another Pantalytics workspace'),
+                (403, {'status': 'wrong_database'}, 'needs its own connection'),
                 (200, {'status': 'ok', 'state': 's'}, 'does not understand'),
                 (200, {'status': 'ok', 'state': 's', 'client_id': APP_ID,
                        'redirect_uri': 'http://plain.test/cb'}, 'does not understand')):
             with self.subTest(status=status, body=body):
                 with self.platform(_response(status, body)), \
-                        self.assertRaisesRegex(UserError, words):
+                        self.assertRaisesRegex(UserError, words) as caught:
                     self.env['pan.mail.license'].microsoft_start('https://odoo.test/x')
+                self.assertNotIn('HTTP', str(caught.exception),
+                                 'a status code is not a sentence')
 
     def test_connect_goes_to_microsoft_in_the_same_tab_with_pkce(self):
         connect_to_pantalytics(self.env)
