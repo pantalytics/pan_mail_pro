@@ -13,10 +13,13 @@ class PanAppsLink(models.Model):
     _inherit = 'pan.apps.link'
 
     @api.model
-    def _call(self, path, body, key=None, method='POST'):
+    def _call(self, path, body, key=None, method='POST', **kwargs):
+        # `**kwargs`: pan_apps' own keywords (`timeout`, `person` since
+        # 19.0.1.9.2) pass through untouched, so a new one on its side does
+        # not turn every store call into a TypeError while this is installed.
         page = self.env['ir.config_parameter'].sudo().get_param(STUB_PARAM)
         if not page:
-            return super()._call(path, body, key=key, method=method)
+            return super()._call(path, body, key=key, method=method, **kwargs)
         if path == PAN_APPS_START:
             self.env['ir.config_parameter'].sudo().set_param(
                 START_PARAM, json.dumps(body, sort_keys=True))

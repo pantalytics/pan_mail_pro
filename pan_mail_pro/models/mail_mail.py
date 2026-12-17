@@ -924,7 +924,9 @@ class MailMail(models.Model):
         """
         self.ensure_one()
         due = fields.Datetime.now() + wait
-        self.write({'failure_reason': reason, 'scheduled_date': due})
+        # The Inbox shows this beside Sending: the sentence, not the socket.
+        self.write({'failure_reason': self._readable_reason(reason) if reason else reason,
+                    'scheduled_date': due})
         minute = due.replace(second=0, microsecond=0) + timedelta(minutes=1)
         triggers = batch['triggers'] if batch is not None else set()
         cron = self.env.ref('mail.ir_cron_mail_scheduler_action', raise_if_not_found=False)
