@@ -583,8 +583,10 @@ class PanMailLicense(models.Model):
 
     def action_open_row(self, key):
         """What a row of the account page does: the same three methods its
-        buttons called."""
+        buttons called. Checked here: `current()` answers as the superuser,
+        so the checks further on do not see who pressed."""
         self.ensure_one()
+        self._check_admin()
         if key == 'dashboard':
             return self.action_open_dashboard()
         if key == 'check_again' and self._pan_apps_pending():
@@ -1944,6 +1946,7 @@ class PanMailLicense(models.Model):
     # Signing in with the Pantalytics app
     # -------------------------------------------------------------------------
 
+    @api.private
     @api.model
     def microsoft_start(self, return_url):
         """Ask our platform to start a Microsoft sign-in through the

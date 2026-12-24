@@ -373,6 +373,7 @@ class PanMailSetup(models.AbstractModel):
         return bool(self.env['pan.mail.mailbox'].sudo().search_count(
             [('sync_enabled', '=', True)], limit=1))
 
+    @api.private
     @api.model
     def finish_first_run(self):
         """The first run is over, once. The personal mailboxes it held with
