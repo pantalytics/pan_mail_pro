@@ -163,7 +163,7 @@ class ResConfigSettings(models.TransientModel):
     x_improve_on = fields.Boolean(compute='_compute_license')
     x_improve_refused = fields.Boolean(
         config_parameter=IMPROVE_REFUSED_PARAM,
-        help='Send nothing from this Odoo, whatever the workspace chose.',
+        help='Applies to this Odoo instance only.',
     )
     # The toggle on the page. It reads the positive way round, so what is
     # stored is its inverse: off here is the refusal.
@@ -471,7 +471,8 @@ class ResConfigSettings(models.TransientModel):
         """What a row of the card opens (`mailpro_rows`). Called on an empty
         recordset: the settings record is not saved for a click."""
         if not self.env.user.has_group('base.group_system'):
-            raise AccessError(_('Only an administrator can open the Mail Pro settings.'))
+            raise AccessError(_('Only administrators can open the Mail Pro '
+                                'settings.'))
         if key == 'account':
             return self._open_account_row()
         if key == 'provider':

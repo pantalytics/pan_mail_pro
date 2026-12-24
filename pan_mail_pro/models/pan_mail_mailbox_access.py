@@ -42,14 +42,16 @@ class PanMailMailboxAccess(models.Model):
         'pan.mail.mailbox', required=True, ondelete='cascade', index=True)
     account_id = fields.Many2one(
         'pan.mail.account', string='Sign-in', required=True, ondelete='cascade', index=True)
+    # Whether this sign-in can open the mailbox, as the provider last answered
+    # the access check.
     can_read = fields.Selection(
         ACCESS_ANSWERS, string='Can read', required=True, default='unknown',
-        help='Whether this sign-in can open the mailbox, as the provider last '
-             'answered the access check.')
+        help='Whether this sign-in can open the mailbox.')
+    # Whether this sign-in may send as the address. Gmail answers it before a
+    # send; Microsoft 365 and SMTP only on one.
     can_send = fields.Selection(
         ACCESS_ANSWERS, string='Can send', required=True, default='unknown',
-        help='Whether this sign-in may send as the address. Gmail answers it '
-             'before a send; Microsoft 365 and SMTP only on one.')
+        help='Whether this sign-in may send as the address.')
     checked_date = fields.Datetime(
         string='Checked', readonly=True,
         help='When the access check last asked the provider about this pair.')

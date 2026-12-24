@@ -412,7 +412,7 @@ class TestPanAppsCarried(TransactionCase):
         apps._heartbeat_guarded()
         link = self.License.current()
         self.assertEqual(link.status, 'revoked')
-        self.assertIn('turned off', link.last_error)
+        self.assertIn('Turned off', link.last_error)
         self.assertIn('Check Again', link.last_error)
         rows = self.level_rows(link)
         self.assertNotIn('connect_again', rows)
@@ -456,7 +456,7 @@ class TestPanAppsCarried(TransactionCase):
         rows = self.level_rows(link)
         self.assertNotIn('connect_again', rows)
         self.assertNotIn('last_error', rows)
-        self.assertIn('approval', rows['waiting']['label'])
+        self.assertIn('Approve the connection', rows['waiting']['label'])
         Apps = type(self.Link)
         with patch.object(Apps, 'action_check_approval', return_value=True) as check:
             self.assertFalse(link.action_open_row('check_again'))

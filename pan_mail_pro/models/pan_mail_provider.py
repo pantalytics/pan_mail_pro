@@ -139,9 +139,8 @@ PROVIDER_STATUS_SELECTION = [
 def pantalytics_not_connected():
     """Why the Pantalytics app cannot be used right now. A function so the
     sentence is translated in the caller's language, not at import."""
-    return _('Signing in with Microsoft needs this Odoo connected to '
-             'Pantalytics. An administrator connects it under Settings, '
-             'Mail Pro, Pantalytics Account.')
+    return _('Not connected to Pantalytics. An administrator connects under '
+             'Settings > Mail Pro.')
 
 
 def settle_set_up(env, rows):
@@ -255,9 +254,11 @@ class PanMailProvider(models.Model):
     # whether the row still holds one, and how many connected accounts are
     # still refreshing with it.
     has_own_registration = fields.Boolean(compute='_compute_own_registration')
+    # Accounts still signed in through your own app. They move when they
+    # reconnect.
     own_account_count = fields.Integer(
         string='Still on your own app', compute='_compute_own_registration',
-        help='Accounts still signed in through your own app. They move when they reconnect.')
+        help='They move when they reconnect.')
 
     redirect_uri = fields.Char(
         string='Redirect URI', compute='_compute_redirect_uri', readonly=True,
@@ -921,7 +922,7 @@ class PanMailProvider(models.Model):
             return [{'rows': rows + [{
                 'key': 'other_account', 'label': _('Other Account'),
                 'value': other.email, 'count': 1, 'chevron': False,
-                'confirm': _('Use %s as your own address in Odoo?', other.email),
+                'confirm': _('Use %s as your address?', other.email),
             }]}, {'rows': [{'key': 'sign_in_again', 'label': _('Sign In Again'),
                             'action': True, 'chevron': False}]}]
         mine = self.env['pan.mail.account'].sudo().search([
@@ -943,8 +944,8 @@ class PanMailProvider(models.Model):
             groups.append({'rows': [{
                 'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
                 'chevron': False,
-                'confirm': _('Every sign-in with %s is removed, for everybody. Mail '
-                             'stops until someone signs in again.', self.level_label()),
+                'confirm': _('All sign-ins with %s are removed. Sending and '
+                             'receiving stop.', self.level_label()),
             }]})
         return groups
 
@@ -980,8 +981,8 @@ class PanMailProvider(models.Model):
             if self.provider != key:
                 if self._in_use():
                     raise UserError(_(
-                        'Mailboxes and sign-ins already use %s. Sign in again '
-                        'there, or remove them first.') % self.level_label())
+                        'Mailboxes and sign-ins already use %s. Remove them '
+                        'first.') % self.level_label())
                 self.provider = key
             if key == 'outlook':
                 if self.registration == 'own':
@@ -1074,8 +1075,8 @@ class PanMailProvider(models.Model):
             'type': 'ir.actions.client',
             'tag': 'pan_mail_pro.copy_text',
             'params': {'text': base.rstrip('/') + '/mail_pro/connect?admin_consent=1',
-                       'message': _('Approval link copied. Send it to an administrator '
-                                    'of your Microsoft 365 organization.')},
+                       'message': _('Link copied. Send it to your Microsoft '
+                                    '365 administrator.')},
         }
 
     def _open_my_sign_in(self):
@@ -1097,7 +1098,8 @@ class PanMailProvider(models.Model):
         so a person who signs in again finds their mailbox as it was."""
         self.ensure_one()
         if not self.env.user.has_group('base.group_system'):
-            raise UserError(_('Only an administrator can disconnect the email provider.'))
+            raise UserError(_('Only administrators can disconnect the email '
+                              'provider.'))
         accounts = self.env['pan.mail.account'].sudo().with_context(active_test=False).search(
             [('provider', '=', self.provider)])
         accounts.write({
@@ -1113,7 +1115,7 @@ class PanMailProvider(models.Model):
             'tag': 'display_notification',
             'params': {
                 'title': _('Disconnected'),
-                'message': _('Every sign-in with %s is removed.', self.level_label()),
+                'message': _('All sign-ins with %s were removed.', self.level_label()),
                 'type': 'info',
                 'sticky': False,
                 'next': {'type': 'ir.actions.client', 'tag': 'soft_reload'},
@@ -1143,7 +1145,7 @@ class PanMailProvider(models.Model):
         send them is refused, naming why."""
         mailbox = self.env['pan.mail.mailbox'].browse(mailbox_id).exists()
         if not mailbox:
-            raise UserError(_('That mailbox no longer exists.'))
+            raise UserError(_('This mailbox no longer exists.'))
         if not mailbox.is_notification_mailbox:
             problem = notification_problem(mailbox.sudo())
             if problem:
@@ -1264,8 +1266,6 @@ class PanMailProvider(models.Model):
                 or _DOMAIN_RE.match(tenant)
             ):
                 raise ValidationError(_(
-                    'That is not a Tenant ID. Azure calls it the '
-                    '"Directory (tenant) ID" on the app registration overview: '
-                    'a GUID, or your verified domain. It is not the client '
-                    'secret, which belongs in the Client Secret field.'
+                    'Not a Tenant ID. Copy the Directory (tenant) ID from the '
+                    'app registration in Azure.'
                 ))

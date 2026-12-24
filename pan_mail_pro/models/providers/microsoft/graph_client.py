@@ -789,10 +789,7 @@ class MicrosoftGraphClient(models.AbstractModel):
             return {
                 'success': True,
                 'message': _(
-                    'Azure accepted the Application (client) ID, Client Secret '
-                    'Value and Directory (tenant) ID. '
-                    'Users can now sign in; that is when their own mailbox '
-                    'permissions are checked.'
+                    'Azure accepted the Client ID, Client Secret and Tenant ID.'
                 ),
             }
         return {'success': False, 'message': self._explain_credential_error(response)}
@@ -1682,9 +1679,8 @@ class MicrosoftGraphClient(models.AbstractModel):
         if actual == expected:
             return None
         return _(
-            'This sign-in belongs to Microsoft tenant %(actual)s, and Mail Pro '
-            'is registered in tenant %(expected)s. Sign in with an account of '
-            'the organization whose mailboxes Odoo should use.',
+            'Signed in with Microsoft tenant %(actual)s, expected '
+            '%(expected)s. Sign in with an account of your organization.',
             actual=actual, expected=expected)
 
     @api.model

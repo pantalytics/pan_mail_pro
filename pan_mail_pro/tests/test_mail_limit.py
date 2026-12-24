@@ -313,7 +313,7 @@ class TestMailLimit(TransactionCase):
         self.assertEqual(mailbox.state, 'error')
         self.assertIn('500 mails this month. Add a card to keep receiving.',
                       mailbox.error_message)
-        self.assertIn('Sending keeps working', mailbox.error_message)
+        self.assertIn('Sending works', mailbox.error_message)
         process.assert_not_called()
 
     def test_sync_now_says_why(self):

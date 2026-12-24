@@ -261,7 +261,7 @@ class PanMailSetup(models.AbstractModel):
         if not blocking:
             return ''
         index, _code, label = blocking
-        return _('Step %(index)s of %(total)s — %(label)s',
+        return _('Step %(index)s of %(total)s: %(label)s',
                  index=index, total=PAGE_STEPS, label=label)
 
     # -------------------------------------------------------------------------
@@ -656,12 +656,12 @@ class PanMailSetup(models.AbstractModel):
         mailbox = self.env['mail.mail']._notification_mailbox()
         if blocking and blocking[1] == 'mailboxes' and mailbox:
             return _(
-                'Nothing is synced while %(address)s, the mailbox that sends the '
-                'system email, is signed out. Sign it in again, or pick another one '
-                'under Settings → Mail Pro → Email Provider → Notification Mailbox.',
+                'Sync is paused: the notification mailbox %(address)s is '
+                'signed out. Sign in again, or pick another under Settings > '
+                'Mail Pro.',
                 address=mailbox.email)
         return _(
-            'Mail Pro is still being set up (%(step)s). Incoming mail is not '
-            'synced until every setup step is done — Settings → Mail Pro.',
+            'Setup not finished (%(step)s). Incoming mail is not synced. '
+            'Finish it under Settings > Mail Pro.',
             step=self.blocking_step_label(),
         )

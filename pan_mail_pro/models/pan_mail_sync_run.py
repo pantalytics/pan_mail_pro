@@ -124,13 +124,15 @@ def error_text(error):
 # specific kinds come before the broad ones.
 # The gate's own words (`pan.mail.setup.not_ready_error`), never the
 # provider's: the mailbox itself is fine.
-_SETUP_OPEN = ('mail pro is still being set up',)
+# Both wordings: rows stored before 19.0.60.4.0 keep the older one.
+_SETUP_OPEN = ('setup not finished (', 'mail pro is still being set up')
 _SIGN_IN_EXPIRED = ('invalid_grant', 'expired or been revoked', 'token_revoked',
                     'reconnect your', 'refresh token')
 _APP_REFUSED = ('invalid_client', 'unauthorized_client', 'application credentials',
                 "mail pro's microsoft app", 'aadsts7000')
 _NO_SIGN_IN = ('no usable credentials', 'has no connected', 'no connected',
-               'nobody is connected', 'has no owner', 'has no credentials', 'sign in to ')
+               'nobody is connected', 'has no owner', 'has no credentials', 'has no sign-in of its own',
+               'sign in to ')
 _LOGIN_REFUSED = ('authentication failed', 'authenticationfailed', 'login failed',
                   'invalid credentials', '535', 'auth failed')
 # `default folder inbox not found` is Exchange's ErrorItemNotFound on an
@@ -197,41 +199,39 @@ def failure_text(kind):
     words are translated in the reader's language, not at import."""
     return {
         'sent_folder': (_('Sent Folder Not Read'),
-                        _('New mail comes in, but the Sent folder of this mailbox could not '
-                          'be read.'),
+                        _('Incoming mail works. The Sent folder was not read.'),
                         'sent_folder'),
         'setup_open': (_('Setup Not Finished'),
-                       _('Nothing is synced until setup is finished.'),
+                       _('Finish the setup first.'),
                        'provider'),
         'sign_in_expired': (_('Sign-In Expired'),
-                            _('The sign-in that reads this mailbox expired. Sign in again.'),
+                            _('Sign in again.'),
                             'sign_in'),
         'app_refused': (_('App Sign-In Refused'),
-                        _('The provider refused the app this Odoo signs in with. An '
-                          'administrator checks it under Settings, Mail Pro, Email Provider.'),
+                        _('An administrator checks the app under Settings > '
+                          'Mail Pro > Email Provider.'),
                         'provider'),
         'no_sign_in': (_('No Sign-In for This Address'),
-                       _('Nobody is signed in who can read this mailbox.'),
+                       _('No sign-in can read this mailbox.'),
                        'sign_in'),
         'login_refused': (_('Login Refused'),
-                          _('The mail server refused the login of this mailbox.'),
+                          _('Check the login and password.'),
                           'server_login'),
         'no_mailbox': (_('No Mailbox at This Address'),
-                       _('There is no mailbox at this address.'),
+                       _('Check the address in your mail admin.'),
                        'check_access'),
         'access_denied': (_('Access Denied'),
-                          _('The sign-in may not open this mailbox. Give it access in your '
-                            'mail admin, then check access again.'),
+                          _('Give the sign-in access in your mail admin, then '
+                            'check access again.'),
                           'check_access'),
         'unreachable': (_('Provider Unreachable'),
-                        _('The provider could not be reached. The sync tries again every '
-                          'minute.'),
+                        _('Next try within a minute.'),
                         'run_now'),
         'busy': (_('Provider Busy'),
-                 _('The provider asked the sync to wait. It tries again every minute.'),
+                 _('Next try within a minute.'),
                  'run_now'),
         'refused': (_('Provider Refused'),
-                    _('The provider refused the last sync run.'),
+                    _('The provider refused the last sync.'),
                     'check_access'),
     }[kind]
 

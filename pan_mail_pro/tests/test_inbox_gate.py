@@ -226,7 +226,7 @@ class TestBackFromTheApprovalPage(_Platform, HttpCase):
 
     def test_while_setup_is_not_done_it_lands_on_the_checklist(self):
         """Connect is step 1; the provider is step 2, on Settings. The Inbox
-        would only say "No mailbox yet" (Rutger's test, 6 Nov)."""
+        would only say "No Mailbox" (Rutger's test, 6 Nov)."""
         with patch.object(type(self.env['pan.mail.setup']), 'is_ready', return_value=False):
             self._connect({'pan_mail_back': INBOX_URL})
         location = self._back()

@@ -110,12 +110,12 @@ class TestPanAppsConnection(TransactionCase):
 
     def test_a_refused_own_key_without_pan_apps_says_so_as_before(self):
         self.own_key(status='invalid')
-        with self.assertRaisesRegex(Exception, 'no longer recognises'):
+        with self.assertRaisesRegex(Exception, 'Key refused'):
             self.start(own=_response(401, {'status': 'invalid'}))
 
     def test_pan_apps_not_connected_starts_nothing(self):
         self.pan_apps(status='pending')
-        with self.assertRaisesRegex(Exception, 'Pantalytics Account'):
+        with self.assertRaisesRegex(Exception, 'Not connected to Pantalytics'):
             self.start()
         self.assertFalse(self.own_calls or self.apps_calls)
         self.assertFalse(self.env['pan.mail.provider']._pantalytics_connected())

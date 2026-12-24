@@ -210,7 +210,7 @@ class TestStaging(_FakePlatform, TransactionCase):
             link.action_check_approval()
         self.calls.clear()
         with patch(POST, side_effect=self.staging_server()), \
-                self.assertRaisesRegex(UserError, 'is a copy'):
+                self.assertRaisesRegex(UserError, 'signing in to a mailbox is off'):
             self.License.microsoft_start('https://odoo.test/mail_pro/microsoft/return')
         self.assertEqual(self.calls, [])
 

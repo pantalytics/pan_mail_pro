@@ -145,7 +145,7 @@ class TestInternalDomainGate(TransactionCase):
         self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
 
         self.assertEqual(mailbox.state, 'error')
-        self.assertIn('still being set up', mailbox.error_message)
+        self.assertIn('Setup not finished', mailbox.error_message)
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

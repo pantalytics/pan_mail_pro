@@ -531,8 +531,8 @@ class PanMailLicense(models.Model):
                 # Connect Again was pressed and the approval is not in yet:
                 # the refusal it answers is not the news any more.
                 reason = [
-                    {'key': 'waiting', 'label': _('Waiting for approval in your '
-                                                  'Pantalytics workspace.'),
+                    {'key': 'waiting', 'label': _('Approve the connection in '
+                                                  'Pantalytics.'),
                      'tone': 'muted', 'chevron': False},
                     {'key': 'check_again', 'label': _('Check Again'),
                      'action': True, 'chevron': False},
@@ -548,9 +548,8 @@ class PanMailLicense(models.Model):
                 if self._reconnects_pan_apps():
                     # Not a trip to Settings: the connection starts again
                     # here, and the approval page asks for the yes.
-                    again['confirm'] = _('This Odoo connects to Pantalytics again. '
-                                         'Apps on this Odoo pause until you '
-                                         'approve the connection in your workspace.')
+                    again['confirm'] = _('Apps pause until you approve the '
+                                         'connection.')
                 reason.append(again)
             if reason:
                 groups.insert(0, {'rows': reason})
@@ -570,7 +569,7 @@ class PanMailLicense(models.Model):
                               'value': _('Optional')}
             else:
                 connection = {'key': 'connection', 'label': _('Connection'),
-                              'value': self._pan_apps_status()}
+                              'value': '' if link.checking() else self._pan_apps_status()}
             groups.append({'rows': [connection]})
             link.rows = json.dumps({'groups': groups})
 
@@ -784,8 +783,8 @@ class PanMailLicense(models.Model):
     def incoming_paused_error(self):
         """Why incoming sync waits, in the shape of `not_allowed_error`."""
         return self.incoming_paused_message() + _(
-            ' Until then incoming mail is not synced: Settings, Mail Pro. '
-            'Sending keeps working.')
+            ' Incoming mail is paused until then: Settings > Mail Pro. Sending '
+            'works.')
 
     @api.model
     def improve_active(self, link=None):
@@ -865,35 +864,28 @@ class PanMailLicense(models.Model):
         """
         link = self.current()
         status = link.status if link else 'not_connected'
-        tail = _(' Until then incoming mail is not synced and no new mailbox '
-                 'can be connected. Sending keeps working.')
+        tail = _(' Incoming mail and new mailboxes are paused. Sending works.')
         if self.checking() and not link.last_error:
             head = self.waiting_message()
         elif status in DEAD_STATUSES and link.last_error and not link.sudo().key_encrypted:
             # Refused through pan_apps (`_take_carried`): its reason, not a key's.
             head = link.last_error
         elif status == 'not_connected':
-            head = _('Connect this Odoo instance to Pantalytics to use Mail Pro: '
-                     'Settings, Mail Pro, Connect to Pantalytics.')
+            head = _('Not connected to Pantalytics. Connect under Settings > '
+                     'Mail Pro.')
         elif status == 'pending' and link.pairing_expired():
-            head = _('The code to connect this Odoo instance to Pantalytics '
-                     'expired before it was approved: Settings, Mail Pro, '
-                     'Connect to Pantalytics.')
+            head = _('The code expired. Connect again under Settings > Mail Pro.')
         elif status == 'pending':
-            head = _('The connection to Pantalytics is waiting for approval: '
-                     'Settings, Mail Pro, Check approval.')
+            head = _('Waiting for approval in Pantalytics.')
         elif status == 'invalid':
-            head = _('Pantalytics no longer recognises the key of this Odoo '
-                     'instance: Settings, Mail Pro, Connect again.')
+            head = _('Key refused. Connect again under Settings > Mail Pro.')
         elif status == 'revoked':
-            head = _('The connection to Pantalytics was replaced or revoked: '
-                     'Settings, Mail Pro, Connect again.')
+            head = _('Disconnected from Pantalytics. Connect again under '
+                     'Settings > Mail Pro.')
         elif status == 'canceled':
-            head = _('This Odoo instance has no Mail Pro subscription. See '
-                     'Settings, Mail Pro.')
+            head = _('No Mail Pro subscription. See Settings > Mail Pro.')
         elif link.last_error:
-            head = _('The last check with Pantalytics failed: %s It is retried '
-                     'automatically.') % link.last_error
+            head = _('Last check failed: %s') % link.last_error
         else:
             head = self.waiting_message()
         return head + tail
@@ -903,8 +895,8 @@ class PanMailLicense(models.Model):
         calls: the methods are public on the model and reachable over RPC, and
         the link record is written as sudo."""
         if not self.env.su and not self.env.user.has_group('base.group_system'):
-            raise AccessError(_('Only an administrator can change the connection '
-                                'to Pantalytics.'))
+            raise AccessError(_('Only administrators can change the '
+                                'Pantalytics connection.'))
 
     # -------------------------------------------------------------------------
     # Pairing
@@ -921,8 +913,8 @@ class PanMailLicense(models.Model):
         self._check_admin()
         link = self.current() or self.sudo().create({})
         if link.is_entitled():
-            raise UserError(_('This Odoo instance is already connected to Pantalytics. '
-                              'Disconnect it first to connect it again.'))
+            raise UserError(_('Already connected to Pantalytics. Disconnect '
+                              'first.'))
         if link.status in DEAD_STATUSES:
             # The key is dead on the server: Connect again is the whole fix,
             # so it forgets the old key here rather than asking for a
@@ -937,13 +929,11 @@ class PanMailLicense(models.Model):
             start['staging'] = True
         code, body = link._post('/api/v1/link/start', start)
         if code == 429:
-            raise UserError(_('Too many connection attempts from this Odoo instance. '
-                              'Try again in a few minutes.'))
+            raise UserError(_('Too many attempts. Try again in a few minutes.'))
         if code != 200 or body.get('status') != 'started':
             _logger.warning('[License] The link start was refused: HTTP %s %s',
                             code, body.get('status'))
-            raise UserError(_('Pantalytics did not accept the request. '
-                              'Try again later.'))
+            raise UserError(_('Pantalytics refused the request. Try again later.'))
         link.write({
             'status': 'pending',
             'user_code': body['user_code'],
@@ -1076,20 +1066,19 @@ class PanMailLicense(models.Model):
             self._heartbeat_guarded()
             return False
         if status in ('pending', 'too_soon'):
-            return self._notify(_('Not approved yet. Approve it on the Pantalytics '
-                                  'page first, then check again.'))
+            return self._notify(_('Not approved yet. Approve it in Pantalytics '
+                                  'first.'))
         if code >= 500 or not status:
             # Our server, or the proxy in front of it, did not answer properly.
             # That is a bad minute on our side (a deploy restarts it), not a
             # verdict on this code: keep the pairing and say so.
             _logger.warning('[License] The approval check got HTTP %s', code)
-            return self._notify(_('Pantalytics did not answer. Try again '
-                                  'in a minute; the code stays valid.'), 'warning')
+            return self._notify(_('Pantalytics did not answer. Try again in a '
+                                  'minute.'), 'warning')
         # expired, collected, unknown: this pairing cannot finish. Start over.
         self._clear_pairing()
         self.status = 'not_connected' if not self.key_encrypted else self.status
-        return self._notify(_('This code is no longer valid. Press Connect to '
-                              'Pantalytics to get a new one.'), 'warning')
+        return self._notify(_('The code expired. Connect again.'), 'warning')
 
     def collect_on_return(self):
         """The admin came back from the Pantalytics tab: collect the key now.
@@ -1454,18 +1443,15 @@ class PanMailLicense(models.Model):
         link.write({
             'status': 'revoked' if status == 'revoked' else 'invalid',
             'last_check': now,
-            'last_error': _('Mail Pro on this Odoo instance belongs to another '
-                            'Pantalytics workspace. Remove it there, or connect '
-                            'this Odoo instance to that workspace.')
+            'last_error': _('Connected to another Pantalytics workspace. '
+                            'Remove it there, or connect this Odoo instance to '
+                            'that workspace.')
             if status == 'owned_elsewhere' else
-            _('This copy of Odoo needs its own connection: Settings, Mail Pro, '
-              'Connect again.')
+            _('This database is a copy. Connect again under Settings > Mail Pro.')
             if status == 'wrong_database' else
-            _('Mail Pro is turned off for this Odoo in your Pantalytics workspace. '
-              'Turn it on there, then Check Again.')
+            _('Turned off in Pantalytics. Turn it on there, then Check Again.')
             if status == 'revoked' else
-            _('Pantalytics could not confirm Mail Pro for this Odoo instance. '
-              'Try again later, or contact support.'),
+            _('Not confirmed by Pantalytics. Try again later or contact support.'),
             'entitlement_json': False, 'signature': False, 'valid_until': False,
         })
 
@@ -1507,8 +1493,8 @@ class PanMailLicense(models.Model):
         link.write({
             'status': 'revoked' if status == 'revoked' else 'invalid',
             'last_check': fields.Datetime.now(),
-            'last_error': _('Pantalytics no longer accepts the connection of this '
-                            'Odoo instance: Settings, Mail Pro, Connect again.'),
+            'last_error': _('Key refused. Connect again under Settings > Mail '
+                            'Pro.'),
             'entitlement_json': False, 'signature': False, 'valid_until': False,
         })
 
@@ -1674,9 +1660,8 @@ class PanMailLicense(models.Model):
             # (a restore under another name, a staging clone). It gets no
             # entitlement, and it says so instead of looking connected.
             _logger.warning('[License] The key belongs to another Odoo database')
-            reason = _('This key was issued to another Odoo database. A copy '
-                       'needs its own connection: Settings, Mail Pro, '
-                       'Connect again.')
+            reason = _('This database is a copy. Connect again under Settings '
+                       '> Mail Pro.')
             # The answer goes; which database it was for stays, so this copy
             # keeps behaving as one (`answer_names_another_database`).
             named = self._named_db_uuid()
@@ -1690,7 +1675,7 @@ class PanMailLicense(models.Model):
             return
         if code == 401:
             _logger.warning('[License] Pantalytics refused the key for this database')
-            reason = _('Pantalytics no longer recognises this key.')
+            reason = _('Key refused.')
             self.write({
                 'status': 'invalid', 'last_check': now, 'last_error': reason,
                 'entitlement_json': False, 'signature': False, 'valid_until': False,
@@ -2030,8 +2015,7 @@ class PanMailLicense(models.Model):
         # A copy may be connected (#384), but a sign-in is a credential for a
         # live mailbox, and a copy holds none it may use.
         if database_is_copy(self.env):
-            raise UserError(_('This Odoo instance is a copy (staging, a restored '
-                              'backup), so no mailbox is signed in to here.'))
+            raise UserError(_('Staging: signing in to a mailbox is off.'))
         link = self.current()
         key = encryption_utils.decrypt_link_secret(self.env, link.key_encrypted) \
             if link and link.key_encrypted else False
@@ -2054,30 +2038,26 @@ class PanMailLicense(models.Model):
             _logger.warning('[License] The Microsoft start answered without %s',
                             ', '.join(name for name, value in answer.items() if not value)
                             or 'an https redirect URI')
-            raise UserError(_('Pantalytics answered the Microsoft sign-in in a way '
-                              'this version of Mail Pro does not understand. Try '
-                              'again in a minute.'))
+            raise UserError(_('Unexpected answer. Try again in a minute.'))
         _logger.warning('[License] The Microsoft start was refused: HTTP %s %s',
                         code, body.get('status'))
         if code == 401:
-            raise UserError(_('Pantalytics no longer recognises the key of this '
-                              'Odoo instance, so signing in with Microsoft cannot '
-                              'start. An administrator reconnects it under '
-                              'Settings, Mail Pro, step 1.'))
+            raise UserError(_('Key refused. An administrator connects again '
+                              'under Settings > Mail Pro.'))
         if code == 503:
-            raise UserError(_('Signing in with Microsoft is not available right '
-                              'now. Try again later.'))
+            raise UserError(_('Microsoft sign-in is not available. Try again '
+                              'later.'))
         # A refusal that names its reason: trying again will not change it.
         refused = body.get('status')
         if refused == 'owned_elsewhere':
-            raise UserError(_('Mail Pro on this Odoo instance belongs to another '
-                              'Pantalytics workspace. Remove it there, or connect '
-                              'this Odoo instance to that workspace.'))
+            raise UserError(_('Connected to another Pantalytics workspace. '
+                              'Remove it there, or connect this Odoo instance '
+                              'to that workspace.'))
         if refused == 'wrong_database':
-            raise UserError(_('This copy of Odoo needs its own connection to '
-                              'Pantalytics before you can sign in with Microsoft.'))
-        raise UserError(_('Pantalytics could not start the Microsoft sign-in. '
-                          'Try again in a minute.'))
+            raise UserError(_('This database is a copy. Connect it to '
+                              'Pantalytics first.'))
+        raise UserError(_('Microsoft sign-in did not start. Try again in a '
+                          'minute.'))
 
     # -------------------------------------------------------------------------
     # Plumbing
@@ -2092,8 +2072,8 @@ class PanMailLicense(models.Model):
                 _server_url() + path, json=payload, headers=headers, timeout=TIMEOUT)
         except requests.RequestException as error:
             _logger.warning('[License] %s unreachable: %s', path, error)
-            raise UserError(_('Could not reach Pantalytics. Check that this server '
-                              'can make outgoing HTTPS requests.')) from error
+            raise UserError(_('Pantalytics did not answer. Check that this '
+                              'server allows outgoing HTTPS.')) from error
         try:
             body = response.json()
         except ValueError:

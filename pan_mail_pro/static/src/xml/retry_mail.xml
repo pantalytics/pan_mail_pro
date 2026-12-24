@@ -7,7 +7,7 @@
         <xpath expr="//div[hasclass('o-mail-MessageNotificationPopover')]" position="inside">
             <button t-if="this.mailProRetry?.shown" type="button"
                     class="btn btn-secondary btn-sm mt-2 o_mailpro_retry"
-                    t-on-click="() => this.onClickMailProRetry()">Retry</button>
+                    t-on-click="() => this.onClickMailProRetry()">Try Again</button>
         </xpath>
     </t>
 

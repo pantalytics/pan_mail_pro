@@ -54,6 +54,7 @@ class TestChecking(test_inbox_gate._Platform, TransactionCase):
         _link, rows = self.page_rows()
         self.assertEqual(rows['status']['value'], 'Checking')
         self.assertIn('check_again', rows)
+        self.assertEqual(rows['connection']['value'], '', 'no second status beside Checking')
         gate = self.License.inbox_gate()
         self.assertEqual((gate['connected'], gate['action'], gate['title']),
                          (False, 'check', 'Checking'))

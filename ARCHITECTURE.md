@@ -721,7 +721,7 @@ template selector back in the body, and Send saves the composer and calls
 `action_send_mail` itself, from the pane, because the pane is what closes when
 the mail is out.
 
-19.0.15.3.0 opens door 1: **Open in mail**, in every chatter on a record that
+19.0.15.3.0 opens door 1: **Open in Inbox** (then named Open in mail), in every chatter on a record that
 carries an emailed message. The chatter shows what is filed on one record and
 the conversation may be larger, so the button is the way across. It is drawn by
 inheriting Odoo's own `mail.Chatter` template
@@ -1509,8 +1509,7 @@ app at none, and each stop above the first turns on exactly one more row, which
 is what makes it a ladder rather than a menu. An empty mark is a row a higher
 stop brings in, so the top stop leaves none empty; the row no stop brings in
 says Never instead of drawing a mark that waits for a stop that does not come
-(#513). Each row's info dot unfolds one
-muted line on which record Mail Pro links the conversation to; one line under
+(#513). One line under
 the grid names what no stop lets in (internal domains, Block Email Sync). The
 grid is a claim about the gates, so `tests/test_sync_level_slider.py` holds the
 widget's rows to `_reads_sent_folder`, `_syncs_new_conversations` and
