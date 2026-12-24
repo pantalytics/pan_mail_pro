@@ -151,14 +151,12 @@ class TestRpcSurface(TransactionCase):
 
     def test_the_pantalytics_connection_is_an_administrators(self):
         License = self.env['pan.mail.license']
+        link = License.sudo().create({'status': 'canceled'})
         with self.assertRaises(AccessError):
-            License.with_user(self.plain).action_connect()
-        link = License.sudo().create({'status': 'pending'})
-        with self.assertRaises(AccessError):
-            link.with_user(self.plain).action_check_approval()
+            link.with_user(self.plain).action_check_again()
         with self.assertRaises(AccessError):
             link.with_user(self.plain).action_disconnect()
-        self.assertEqual(link.status, 'pending')
+        self.assertEqual(link.status, 'canceled')
 
     def test_the_account_page_rows_are_an_administrators(self):
         """The row works on pan_apps' link, which `current()` answers as the

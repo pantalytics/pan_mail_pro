@@ -6,6 +6,7 @@ a test that stubbed the verification would prove nothing about the one check
 that makes a cached licence worth anything.
 """
 import base64
+import importlib.util
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -18,7 +19,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from odoo import fields
 from odoo.exceptions import UserError
-from odoo.tests import HttpCase, TransactionCase, new_test_user, tagged
+from odoo.tests import TransactionCase, tagged
 
 from odoo.addons.pan_mail_pro.models import encryption_utils, pan_mail_license
 from odoo.addons.pan_mail_pro.models.pan_mail_license import canonical_json
@@ -84,33 +85,31 @@ class TestLicense(TransactionCase):
         signature = (key or self.signing_key).sign(canonical_json(payload))
         return {'entitlement': payload, 'signature': base64.b64encode(signature).decode()}
 
-    def server(self, poll=None, heartbeat=None):
+    def server(self, heartbeat=None):
         """A POST handler answering like mail-pro-admin, recording each call."""
         def handler(url, json=None, headers=None, timeout=None):
             self.calls.append({'url': url, 'json': json, 'headers': headers or {}})
-            if url.endswith('/api/v1/link/start'):
-                return _response(200, {
-                    'status': 'started', 'user_code': 'ABCD-EFGH',
-                    'device_token': 'device-secret', 'verify_url': 'https://mailpro.test/link',
-                    'verify_url_complete': 'https://mailpro.test/link?code=ABCD-EFGH',
-                    # Fifteen minutes out, as the platform answers: a fixed
-                    # date passes, and the pairing reads as expired (#456).
-                    'expires_at': (datetime.now(timezone.utc)
-                                   + timedelta(minutes=15)).isoformat(),
-                    'interval_seconds': 5,
-                })
-            if url.endswith('/api/v1/link/poll'):
-                return poll or _response(200, {'status': 'linked', 'key': 'mpk_live_key'})
             if url.endswith('/api/v1/license/heartbeat'):
                 return heartbeat or _response(200, self.signed(self.entitlement()))
             raise AssertionError(f'unexpected call to {url}')
         return handler
 
+    def paired(self):
+        """A database Mail Pro connected itself, before pan_apps did it: a key
+        on the row, and its first heartbeat."""
+        link = self.License.current() or self.License.sudo().create({})
+        link.write({
+            'status': 'active',
+            'key_encrypted': encryption_utils.encrypt_value(self.env, 'mpk_live_key'),
+            'connected_user_id': self.env.user.id,
+            'connected_on': fields.Datetime.now(),
+        })
+        link._heartbeat_guarded()
+        return link
+
     def connected(self, **server):
         with patch(POST, side_effect=self.server(**server)):
-            link = self.License.action_connect()
-            link.action_check_approval()
-        return link
+            return self.paired()
 
     def ledger(self):
         """The heartbeat's rows in the error ledger (tests/ledger.py keeps
@@ -118,17 +117,39 @@ class TestLicense(TransactionCase):
         return self.env['pan.mail.error'].search(
             [('code', '=', 'license.heartbeat_failed')])
 
-    # --- pairing ------------------------------------------------------------
+    # --- connecting ---------------------------------------------------------
 
-    def test_connect_shows_a_code_and_keeps_the_device_token_secret(self):
-        with patch(POST, side_effect=self.server()):
-            link = self.License.action_connect()
-        self.assertEqual(link.status, 'pending')
-        self.assertEqual(link.user_code, 'ABCD-EFGH')
-        self.assertEqual(link.verify_url, 'https://mailpro.test/link?code=ABCD-EFGH')
-        self.assertTrue(link.device_token_encrypted)
-        self.assertNotIn('device-secret', link.device_token_encrypted)
-        self.assertEqual(self.calls[0]['json']['db_uuid'], self.db_uuid)
+    def test_mail_pro_starts_no_connection_itself(self):
+        """pan_apps connects this Odoo: no start, no poll and no way back of
+        Mail Pro's own, for a screen or over RPC."""
+        for name in ('action_connect', 'action_check_approval', 'collect_on_return'):
+            self.assertFalse(hasattr(self.License, name), name)
+        module = os.path.dirname(os.path.dirname(__file__))
+        for folder in ('models', 'controllers', 'static/src', 'views'):
+            for path, _dirs, files in os.walk(os.path.join(module, folder)):
+                for name in files:
+                    if not name.endswith(('.py', '.js', '.xml')):
+                        continue
+                    with open(os.path.join(path, name), encoding='utf-8') as handle:
+                        source = handle.read()
+                    self.assertNotIn('/api/v1/link/', source, name)
+                    self.assertNotIn('/mail_pro/pantalytics/return', source, name)
+
+    def test_a_code_left_waiting_is_not_connected_after_the_upgrade(self):
+        link = self.License.sudo().create({'status': 'not_connected'})
+        path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                            'migrations', '60.7.0', 'pre-migrate.py')
+        spec = importlib.util.spec_from_file_location('pan_mail_pre_60_7_0', path)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        for key, status in ((None, 'not_connected'), ('a-key', 'active')):
+            self.env.flush_all()
+            self.env.cr.execute(
+                "UPDATE pan_mail_license SET status = 'pending', key_encrypted = %s "
+                "WHERE id = %s", (key, link.id))
+            script.migrate(self.env.cr, '19.0.60.6.0')
+            link.invalidate_recordset()
+            self.assertEqual(link.status, status)
 
     def test_the_settings_button_opens_pan_apps_connect(self):
         """pan_apps is the one connection (decision 2026-12-10): Settings'
@@ -147,57 +168,9 @@ class TestLicense(TransactionCase):
         self.assertEqual(action['url'], 'https://apps.test/link?code=WXYZ-1234')
         self.assertEqual(self.env['pan.apps.link'].current().status, 'pending')
 
-    def test_an_older_server_without_the_complete_link_still_works(self):
-        def old_server(url, json=None, headers=None, timeout=None):
-            return _response(200, {
-                'status': 'started', 'user_code': 'ABCD-EFGH', 'device_token': 'x',
-                'verify_url': 'https://mailpro.test/link', 'expires_at': '',
-            })
-        with patch(POST, side_effect=old_server):
-            link = self.License.action_connect()
-        self.assertEqual(link.verify_url, 'https://mailpro.test/link')
-
-    def test_coming_back_from_the_approval_page_collects_the_key(self):
-        with patch(POST, side_effect=self.server()):
-            link = self.License.action_connect()
-            link.collect_on_return()
-        self.assertEqual(link.status, 'active')
-        self.assertTrue(link.is_entitled())
-
-    def test_coming_back_before_approving_changes_nothing(self):
-        with patch(POST, side_effect=self.server(
-                poll=_response(200, {'status': 'pending'}))):
-            link = self.License.action_connect()
-            link.collect_on_return()
-        self.assertEqual(link.status, 'pending')
-
-    def test_an_expired_code_is_back_to_connect_and_says_why(self):
-        """#456: the platform drops an unapproved code when it expires and
-        tells nobody, so the page said "Waiting for approval" for days."""
-        with patch(POST, side_effect=self.server()):
-            link = self.License.action_connect()
-        link.pairing_expires_at = fields.Datetime.now() - timedelta(minutes=1)
-        settings = self.env['res.config.settings'].create({})
-        self.assertEqual(settings.x_license_state, 'not_connected')
-        self.assertTrue(settings.x_license_pairing_expired)
-        self.assertIn('expired', self.License.not_allowed_error())
-        Apps = type(self.env['pan.apps.link'])
-        with patch.object(Apps, 'action_connect', return_value={'pan_apps': 'connect'}):
-            self.assertEqual(settings.action_license_connect(), {'pan_apps': 'connect'},
-                             'a new pairing is pan_apps\' now')
-
-    def test_a_code_still_valid_keeps_waiting(self):
-        with patch(POST, side_effect=self.server()):
-            link = self.License.action_connect()
-        link.pairing_expires_at = fields.Datetime.now() + timedelta(minutes=5)
-        settings = self.env['res.config.settings'].create({})
-        self.assertEqual(settings.x_license_state, 'pending')
-        self.assertFalse(settings.x_license_pairing_expired)
-
-    def test_approval_stores_the_key_encrypted_and_reports_in(self):
+    def test_a_key_of_its_own_reports_in(self):
         link = self.connected()
         self.assertEqual(link.status, 'active')
-        self.assertFalse(link.user_code)
         self.assertNotIn('mpk_live_key', link.key_encrypted)
         heartbeat = self.calls[-1]
         self.assertTrue(heartbeat['url'].endswith('/api/v1/license/heartbeat'))
@@ -205,14 +178,13 @@ class TestLicense(TransactionCase):
         self.assertTrue(link.is_entitled())
         self.assertEqual(link.daily_send_limit, 25)
 
-    def test_approval_records_who_connected_and_when(self):
-        """The Pantalytics account that approved, as the poll answer names it,
-        the Odoo user who collected the key, and the time: a second
+    def test_the_row_says_who_connected_and_when(self):
+        """The Pantalytics account that approved, the Odoo user who
+        collected the key, and the time: a second
         administrator reads whose workspace this Odoo is in off the account
         page a year later."""
-        link = self.connected(poll=_response(200, {
-            'status': 'linked', 'key': 'mpk_live_key',
-            'account_email': 'rutger@pantalytics.com'}))
+        link = self.connected()
+        link.connected_account = 'rutger@pantalytics.com'
         self.assertEqual(link.connected_account, 'rutger@pantalytics.com')
         self.assertEqual(link.connected_user_id, self.env.user)
         self.assertTrue(link.connected_on)
@@ -284,36 +256,6 @@ class TestLicense(TransactionCase):
         link = self.connected()
         self.assertFalse(link.connected_account)
         self.assertEqual(link.connected_by(), self.env.user.name)
-
-    def test_checking_before_approval_changes_nothing(self):
-        with patch(POST, side_effect=self.server(
-                poll=_response(200, {'status': 'pending'}))):
-            link = self.License.action_connect()
-            action = link.action_check_approval()
-        self.assertEqual(action['tag'], 'display_notification')
-        self.assertEqual(link.status, 'pending')
-        self.assertFalse(link.key_encrypted)
-
-    def test_an_expired_code_starts_over(self):
-        with patch(POST, side_effect=self.server(
-                poll=_response(410, {'status': 'expired'}))):
-            link = self.License.action_connect()
-            link.action_check_approval()
-        self.assertEqual(link.status, 'not_connected')
-        self.assertFalse(link.user_code)
-
-    def test_a_bad_minute_on_our_side_keeps_the_pairing(self):
-        """A 502 from the proxy during a deploy is not a verdict on the code.
-        The device token stays, and the admin is told to try again."""
-        with patch(POST, side_effect=self.server(poll=_response(502, {}))):
-            link = self.License.action_connect()
-            action = link.action_check_approval()
-        self.assertEqual(link.status, 'pending')
-        self.assertEqual(link.user_code, 'ABCD-EFGH')
-        self.assertTrue(link.device_token_encrypted)
-        self.assertEqual(action['params']['type'], 'warning')
-        self.assertIn('Try again in a minute', action['params']['message'])
-        self.assertNotIn('502', action['params']['message'], 'a status code is not a sentence')
 
     def test_a_failed_first_heartbeat_keeps_the_key_and_is_retried(self):
         """The key arrives, the heartbeat behind it hits a 503: the instance
@@ -401,28 +343,10 @@ class TestLicense(TransactionCase):
     def test_the_refusal_names_the_state_it_is_in(self):
         License = self.License
         self.assertIn('Not connected to Pantalytics', License.not_allowed_error())
-        with patch(POST, side_effect=self.server()):
-            link = License.action_connect()
-        self.assertIn('Waiting for approval', License.not_allowed_error())
-        link.status = 'revoked'
+        link = License.sudo().create({'status': 'revoked'})
         self.assertIn('Disconnected from Pantalytics', License.not_allowed_error())
         link.status = 'canceled'
         self.assertIn('No Mail Pro subscription', License.not_allowed_error())
-
-    def test_an_entitled_instance_is_not_reconnected_by_accident(self):
-        """Connecting again would revoke the live key on the server. Disconnect
-        is the deliberate step."""
-        link = self.connected()
-        with patch(POST, side_effect=self.server()), self.assertRaisesRegex(
-                UserError, 'Already connected'):
-            self.License.action_connect()
-        self.assertTrue(link.is_entitled())
-
-    def test_there_is_one_link_per_database(self):
-        with patch(POST, side_effect=self.server()):
-            first = self.License.action_connect()
-            second = self.License.action_connect()
-        self.assertEqual(first, second)
 
     def test_disconnect_forgets_the_key_and_the_answer(self):
         link = self.connected()
@@ -475,21 +399,6 @@ class TestLicense(TransactionCase):
         self.assertEqual(len(row), 1)
         self.assertEqual(row.level, 'error')
         self.assertIn('Key refused', row.message)
-
-    def test_connect_again_after_a_refused_or_revoked_key(self):
-        """Settings shows one button when the key is dead, and that button is
-        the whole fix: no Disconnect first, and a fresh pairing starts."""
-        for dead in ('invalid', 'revoked'):
-            with self.subTest(status=dead):
-                link = self.connected()
-                link.status = dead
-                with patch(POST, side_effect=self.server()):
-                    again = self.License.action_connect()
-                self.assertEqual(again, link)
-                self.assertEqual(link.status, 'pending')
-                self.assertFalse(link.key_encrypted)
-                self.assertTrue(link.user_code)
-                link.action_disconnect()
 
     def test_settings_hide_the_rest_until_the_connection_works(self):
         """Step 1 is done only on an entitled link; the view hides steps 2
@@ -800,30 +709,6 @@ class TestConnectedOnly(TransactionCase):
         self.assertTrue(self.env['res.config.settings'].create({}).x_license_sync_blocked)
         self.connect()
         self.assertFalse(self.env['res.config.settings'].create({}).x_license_sync_blocked)
-
-
-@tagged('post_install', '-at_install')
-class TestLicenseReturnRoute(HttpCase):
-    """The link on the approval page lands here, in the admin's own session."""
-
-    def setUp(self):
-        super().setUp()
-        self.link = self.env['pan.mail.license'].sudo().create({'status': 'pending'})
-
-    def test_an_administrator_lands_on_the_settings_page_and_the_key_is_collected(self):
-        self.authenticate('admin', 'admin')
-        with patch.object(type(self.link), 'collect_on_return', autospec=True) as collect:
-            response = self.url_open('/mail_pro/pantalytics/return', allow_redirects=False)
-        self.assertIn(response.status_code, (302, 303))
-        self.assertIn('/odoo/settings#pan_mail_pro', response.headers['Location'])
-        self.assertEqual(collect.call_count, 1)
-
-    def test_somebody_who_is_not_an_administrator_collects_nothing(self):
-        new_test_user(self.env, login='plain', password='plain-password-123', groups='base.group_user')
-        self.authenticate('plain', 'plain-password-123')
-        with patch.object(type(self.link), 'collect_on_return', autospec=True) as collect:
-            self.url_open('/mail_pro/pantalytics/return', allow_redirects=False)
-        self.assertEqual(collect.call_count, 0)
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

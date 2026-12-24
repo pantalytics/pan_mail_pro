@@ -373,5 +373,5 @@ class TestMailLimit(TransactionCase):
         click asks now instead of waiting for the cron."""
         self.answer(**self.over())
         with self.server(**self.over(card=True)):
-            self.link.action_check_approval()
+            self.link.action_check_again()
         self.assertFalse(self.License.incoming_paused())

@@ -1,20 +1,12 @@
 # -*- coding: utf-8 -*-
 """This database's link to a Pantalytics account.
 
-The admin presses **Connect to Pantalytics**, on the settings page or on the
-Inbox's gate. Odoo asks our server for a pairing and opens its page in the
-same tab, with the code already in the link. The admin signs in with their
-Pantalytics account, checks that the page names this Odoo, and approves; our
-server then sends the browser to `/mail_pro/pantalytics/return`, which
-collects the key and lands where Connect was pressed. Nobody types a code or
-copies a key, and there is still no redirect URI to register per customer:
-the way back is an ordinary link to this Odoo, not an OAuth redirect.
-**Check approval** on the settings page does the same collection by hand.
-Collecting the key also records who did it: the Pantalytics account that
-approved, when the poll answer names it (`account_email`), the Odoo user who
-pressed the button, and the time. The account page behind step 1 of the
-settings checklist (`action_open`) shows it, so a second administrator can
-see whose workspace this Odoo is in.
+pan_apps connects this Odoo (`action_connect_open`: its Connect, its approval
+page, its return route), and carries this module's report. Mail Pro starts no
+connection of its own. A database it connected itself, before 19.0.57, keeps
+its key and its own heartbeat until pan_apps is connected.
+The account page (`action_open`) shows whose workspace this Odoo is in: the
+Pantalytics account that approved, the Odoo user and the time.
 
 After that, one heartbeat a day: counts out, a signed entitlement back. The
 server side runs on the Pantalytics platform (`pantalytics/odoo-mcp-pro-admin`,
@@ -85,16 +77,15 @@ from another customer. The key itself is Fernet-encrypted like every other
 secret here.
 
 **A copy connects too** (pan_mail_pro#384). On a copy (`neutralization.
-database_is_copy`) Connect, Check approval and the heartbeat run as anywhere
-else, and on a neutralized database or an Odoo.sh staging or dev branch the
-start call and every heartbeat carry `staging: true` (what the database
+database_is_copy`) the heartbeat runs as anywhere else, and on a neutralized database or an Odoo.sh staging or dev branch
+every heartbeat carries `staging: true` (what the database
 sees, never an echo of the answer). The
 platform asks on its approval page which production this is a copy of, links
 it as "staging of" that one, and answers with `staging: true` in the signed
 entitlement, no monthly mails and no bill. That answer keeps the copy a copy
 (`database_is_copy` reads it), so connecting one never turns on a provider.
-The key and the device token are read past the decryption gate
-(`encryption_utils.decrypt_link_secret`): they open the way to Pantalytics
+The key is read past the decryption gate
+(`encryption_utils.decrypt_link_secret`): it opens the way to Pantalytics
 and to nothing else. A production key restored onto a copy whose database id
 changed meets `wrong_database` at its first heartbeat, and Connect again on
 the copy pairs it as staging. Signing a mailbox in still stops on a copy
@@ -210,10 +201,10 @@ ENTITLED_STATUSES = ('active', 'trialing', 'past_due')
 # pairing): the only way back is a new pairing. Settings shows Connect again.
 DEAD_STATUSES = ('invalid', 'revoked')
 
-# The statuses a new pairing is the fix for: never connected, a pairing nobody
-# finished, a dead key. Anything else holds a key whose answer said no (no
-# plan, a lapsed answer), and connecting again does not change that answer.
-PAIRING_STATUSES = ('not_connected', 'pending') + DEAD_STATUSES
+# The statuses a new pairing is the fix for: never connected, a dead key.
+# Anything else holds a key whose answer said no (no plan, a lapsed answer),
+# and connecting again does not change that answer.
+PAIRING_STATUSES = ('not_connected',) + DEAD_STATUSES
 
 # Mail Pro's code on pan_apps' heartbeat (docs/plans/pan-apps-as-base.md in
 # odoo-pantalytics-app-store): the section it adds, and the answer it reads.
@@ -222,13 +213,6 @@ CARRIED_CODE = 'mail_pro'
 # an entitlement carries (it lapsed, or was never answered), or a refusal
 # pan_apps itself keeps the last entitlement over.
 CARRIED_NOT_REFUSED = ('', 'too_soon', 'bad_request', 'canceled') + ENTITLED_STATUSES
-
-# Where Connect was pressed, for the way back from the approval page to land
-# on (#380). The platform sends every approval to one fixed path on this
-# Odoo's address (`/mail_pro/pantalytics/return`) and carries nothing else
-# back, so the place lives in the session of the browser that pressed the
-# button, the way a Microsoft sign-in's does (#370).
-CONNECT_BACK_KEY = 'pan_mail_pantalytics_back'
 
 # "Not on this Odoo instance": the local no to the workspace's yes. A config
 # parameter rather than a field on the row, so it survives Disconnect and
@@ -241,7 +225,6 @@ BROKEN_STATUSES = ('past_due', 'canceled', 'revoked', 'invalid')
 
 STATUS_SELECTION = [
     ('not_connected', 'Not Connected'),
-    ('pending', 'Waiting for Approval'),
     ('active', 'Active'),
     ('trialing', 'Trial'),
     ('past_due', 'Payment Failed'),
@@ -357,14 +340,6 @@ class PanMailLicense(models.Model):
     status = fields.Selection(STATUS_SELECTION, default='not_connected', required=True)
     key_encrypted = fields.Char(groups='base.group_system', copy=False)
 
-    # The pairing in progress. The code is for a person to read, so it is
-    # stored as is; the device token proves the poll comes from this database,
-    # so it is a secret like the key.
-    user_code = fields.Char(copy=False)
-    verify_url = fields.Char(copy=False)
-    device_token_encrypted = fields.Char(groups='base.group_system', copy=False)
-    pairing_expires_at = fields.Datetime(copy=False)
-
     # The last entitlement whose signature checked out, and what it said.
     plan = fields.Char(readonly=True)
     # The number the plan is metered on (docs/plans/mail-pro-paid.md): mails
@@ -397,7 +372,7 @@ class PanMailLicense(models.Model):
     connected_by_name = fields.Char(string='Connected by', compute='_compute_connected_by_name')
     # What the account page acts on, now that step 1 of the checklist only
     # reports it (#382): incoming waiting on a card, and whether Check again
-    # has a question to ask (the same test `action_check_approval` makes).
+    # has a question to ask (the same test `action_check_again` makes).
     mail_paused = fields.Boolean(compute='_compute_attention')
     check_again = fields.Boolean(compute='_compute_attention')
 
@@ -848,10 +823,9 @@ class PanMailLicense(models.Model):
         Read on every page load inside `get_session_info`, which 19.0 serves
         on a read-only cursor, so it never mints the key: that write logged
         "cannot execute INSERT in a read-only transaction" on every fresh
-        database. No key costs nothing real. Connecting to Pantalytics
-        encrypts the device token, so a link that can say yes to improving
-        already has one; without it there is nothing stable to hash with,
-        and the session reports nothing rather than a pseudonym that changes.
+        database. No key costs nothing real. A link that can say yes to
+        improving has a key as soon as a mailbox signed in; without it
+        there is nothing stable to hash with, and the session reports nothing rather than a pseudonym that changes.
         """
         key = encryption_utils.get_encryption_key(self.env, generate=False)
         if key is None:
@@ -882,10 +856,6 @@ class PanMailLicense(models.Model):
         elif status == 'not_connected':
             head = _('Not connected to Pantalytics. Connect under Settings > '
                      'Mail Pro.')
-        elif status == 'pending' and link.pairing_expired():
-            head = _('The code expired. Connect again under Settings > Mail Pro.')
-        elif status == 'pending':
-            head = _('Waiting for approval in Pantalytics.')
         elif status == 'invalid':
             head = _('Key refused. Connect again under Settings > Mail Pro.')
         elif status == 'revoked':
@@ -910,52 +880,6 @@ class PanMailLicense(models.Model):
     # -------------------------------------------------------------------------
     # Pairing
     # -------------------------------------------------------------------------
-
-    @api.model
-    def action_connect(self):
-        """Ask our server for a code, and show it with the link.
-
-        On a copy the call says `staging: true`, and the approval page asks
-        which production it is a copy of (#384). Only then: a production's
-        start call is the one it always was, so a platform that never heard
-        of the key would see nothing new from a production."""
-        self._check_admin()
-        link = self.current() or self.sudo().create({})
-        if link.is_entitled():
-            raise UserError(_('Already connected to Pantalytics. Disconnect '
-                              'first.'))
-        if link.status in DEAD_STATUSES:
-            # The key is dead on the server: Connect again is the whole fix,
-            # so it forgets the old key here rather than asking for a
-            # Disconnect first. Mailboxes and settings are not touched.
-            link.action_disconnect()
-        start = {
-            'db_uuid': self._db_uuid(),
-            'odoo_url': self.env['ir.config_parameter'].sudo().get_param('web.base.url', ''),
-            'module_version': self._module_version(),
-        }
-        if database_sees_a_copy(self.env):
-            start['staging'] = True
-        code, body = link._post('/api/v1/link/start', start)
-        if code == 429:
-            raise UserError(_('Too many attempts. Try again in a few minutes.'))
-        if code != 200 or body.get('status') != 'started':
-            _logger.warning('[License] The link start was refused: HTTP %s %s',
-                            code, body.get('status'))
-            raise UserError(_('Pantalytics refused the request. Try again later.'))
-        link.write({
-            'status': 'pending',
-            'user_code': body['user_code'],
-            # The link with the code in it, when the server offers one: the
-            # button opens it, so nobody types the code.
-            'verify_url': body.get('verify_url_complete') or body['verify_url'],
-            'device_token_encrypted': encryption_utils.encrypt_value(
-                self.env, body['device_token']),
-            'pairing_expires_at': _naive_utc(body.get('expires_at')),
-            'last_error': False,
-        })
-        self._remember_back()
-        return link
 
     @api.model
     def action_connect_open(self):
@@ -985,26 +909,13 @@ class PanMailLicense(models.Model):
             back = SETTINGS_URL
         return Apps.with_context(pan_apps_back=back or False).action_connect()
 
-    def _remember_back(self):
-        """Keep where Connect was pressed, for the return route to land on.
-
-        The Inbox's gate says so in the context (`pan_mail_back`); Settings'
-        button is an RPC whose Referer is Settings. Checked on the way out
-        (`_safe_back`), never trusted here."""
-        if not request:
-            return
-        back = self.env.context.get('pan_mail_back')
-        if back is None:
-            back = _referer_path()
-        request.session[CONNECT_BACK_KEY] = back or False
-
     @api.model
     def inbox_gate(self):
         """What the Inbox's gate needs, when the page load said not connected.
 
         `connected`: whether the Inbox opens. An administrator whose pairing
-        is still pending gets the key collected here first, the same
-        collection the return route makes: whoever approved and reached the
+        (pan_apps') is still pending gets the key collected here first, the
+        same collection its return route makes: whoever approved and reached the
         Inbox by another way than the link back finds it open, with nothing
         to press. `title` is the link's one status (`_state_label`), and
         `action` what the gate's button does about it: `connect` pairs,
@@ -1012,8 +923,6 @@ class PanMailLicense(models.Model):
         opens the account page, on a link holding a key the answer said no
         to: a new pairing gets the same answer."""
         link = self.current()
-        if link:
-            link.collect_on_return()
         apps = self.env['pan.apps.link'].current()
         if apps.status == 'pending' and self.env.user.has_group('base.group_system'):
             # The same collection pan_apps' return route makes.
@@ -1035,76 +944,6 @@ class PanMailLicense(models.Model):
             gate['action'] = 'account'
         return gate
 
-    def action_check_approval(self):
-        """Collect the key once the admin has approved in their browser.
-
-        A button rather than a poll loop in the browser: the admin knows when
-        they pressed Approve, and one click after it is less code to keep
-        working than a timer on a settings page.
-
-        Returns a notification when there is nothing to collect yet, and False
-        when something changed, so the settings page re-reads and redraws.
-        """
-        self.ensure_one()
-        self._check_admin()
-        if self._reports_in() and self.status in ENTITLED_STATUSES and (
-                not self.is_entitled() or self.incoming_paused()):
-            # Connected, but the answer never came (or lapsed), or it paused
-            # incoming over the month's mails: ask again now rather than at
-            # the next daily heartbeat.
-            self._report_in()
-            return False
-        token = encryption_utils.decrypt_link_secret(self.env, self.device_token_encrypted)
-        if self.status != 'pending' or not token:
-            return False
-
-        code, body = self._post('/api/v1/link/poll', {'device_token': token})
-        status = body.get('status')
-        if status == 'linked' and body.get('key'):
-            self.write({
-                'key_encrypted': encryption_utils.encrypt_value(self.env, body['key']),
-                'status': 'active',
-                'connected_account': (body.get('account_email') or '')[:255] or False,
-                'connected_user_id': self.env.user.id,
-                'connected_on': fields.Datetime.now(),
-            })
-            self._clear_pairing()
-            # Guarded: the server has handed the key over exactly once. An
-            # exception here would roll the key back while the server already
-            # counts it as collected, and the next poll would say so.
-            self._heartbeat_guarded()
-            return False
-        if status in ('pending', 'too_soon'):
-            return self._notify(_('Not approved yet. Approve it in Pantalytics '
-                                  'first.'))
-        if code >= 500 or not status:
-            # Our server, or the proxy in front of it, did not answer properly.
-            # That is a bad minute on our side (a deploy restarts it), not a
-            # verdict on this code: keep the pairing and say so.
-            _logger.warning('[License] The approval check got HTTP %s', code)
-            return self._notify(_('Pantalytics did not answer. Try again in a '
-                                  'minute.'), 'warning')
-        # expired, collected, unknown: this pairing cannot finish. Start over.
-        self._clear_pairing()
-        self.status = 'not_connected' if not self.key_encrypted else self.status
-        return self._notify(_('The code expired. Connect again.'), 'warning')
-
-    def collect_on_return(self):
-        """The admin came back from the Pantalytics tab: collect the key now.
-
-        Called by the return route the approval page links to. Whatever the
-        answer, the settings page they land on says where things stand, so
-        nothing here needs to be shown.
-        """
-        self.ensure_one()
-        if not self.env.user.has_group('base.group_system'):
-            return
-        if self.status == 'pending':
-            try:
-                self.action_check_approval()
-            except UserError as error:
-                self.last_error = str(error)
-
     def action_disconnect(self):
         """Forget the key and the last answer on this database.
 
@@ -1115,7 +954,6 @@ class PanMailLicense(models.Model):
         """
         self.ensure_one()
         self._check_admin()
-        self._clear_pairing()
         self.write({
             'status': 'not_connected',
             'key_encrypted': False,
@@ -1137,28 +975,6 @@ class PanMailLicense(models.Model):
             'replay_sample': 0.0,
         })
         return self.settings_action()
-
-    def pairing_expired(self):
-        """A pairing whose code the platform has dropped unapproved.
-
-        The platform prunes an unapproved code once it expires; nothing
-        tells this Odoo, so without this the page said "Waiting for
-        approval" for good, over a code that no longer exists (#456). The
-        usual cause is a person who may not approve: only an administrator
-        of the Pantalytics workspace can. Read, never written: Connect
-        replaces the pairing, so there is nothing to clear first."""
-        self.ensure_one()
-        return bool(
-            self.status == 'pending' and self.pairing_expires_at
-            and self.pairing_expires_at <= fields.Datetime.now())
-
-    def _clear_pairing(self):
-        self.write({
-            'user_code': False,
-            'verify_url': False,
-            'device_token_encrypted': False,
-            'pairing_expires_at': False,
-        })
 
     # -------------------------------------------------------------------------
     # Carried by pan_apps (docs/plans/pan-apps-as-base.md, step 3)
@@ -1223,8 +1039,11 @@ class PanMailLicense(models.Model):
         link = self.current()
         if self._pan_apps_waiting():
             self._ask_pan_apps_now()
-        elif link:
-            link.action_check_approval()
+        elif link and link._reports_in() and link.status in ENTITLED_STATUSES and (
+                not link.is_entitled() or link.incoming_paused()):
+            # The answer never came, lapsed, or paused incoming over the
+            # month's mails: now rather than at the next daily heartbeat.
+            link._report_in()
         return self.inbox_gate()
 
     @api.model
@@ -1346,8 +1165,9 @@ class PanMailLicense(models.Model):
         Connected or waiting for approval: its block in Settings, where its
         status and Check approval are. Not connected: its Connect
         (`action_connect_open`), the approval page in this tab, which brings
-        the browser back where Connect was pressed with the key collected. Mail Pro's own pairing is no longer offered;
-        a database paired that way keeps its key until pan_apps connects."""
+        the browser back where Connect was pressed with the key
+        collected. A database Mail Pro paired itself keeps its key until
+        pan_apps connects."""
         self._check_admin()
         Apps = self.env['pan.apps.link']
         apps = Apps.current()

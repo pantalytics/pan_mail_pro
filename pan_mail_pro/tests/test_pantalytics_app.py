@@ -121,9 +121,9 @@ class TestPantalyticsAppRow(TransactionCase):
         self.assertTrue(self.env['pan.mail.setup'].credentials_set('outlook'))
         self.assertEqual(row.status, 'not_connected', 'answered, nobody signed in yet')
 
-    def test_a_pending_or_refused_key_is_not_a_connection(self):
+    def test_no_key_or_a_refused_one_is_not_a_connection(self):
         row = self.Provider.create({'provider': 'outlook'})
-        link = connect_to_pantalytics(self.env, status='pending')
+        link = connect_to_pantalytics(self.env, status='not_connected')
         self.assertFalse(row._credentials_present())
         link.status = 'invalid'
         self.assertFalse(row._credentials_present())

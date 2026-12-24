@@ -39,7 +39,6 @@ DECLARED_ROUTES = {
     '/mail_pro/connect': 'user',
     '/microsoft_oauth/callback': 'user',
     '/google_oauth/callback': 'user',
-    '/mail_pro/pantalytics/return': 'user',
     '/mail_pro/microsoft/return': 'user',
 }
 

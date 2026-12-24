@@ -775,9 +775,9 @@ After every `/compact`, update the **Lessons Learned** section below with new in
 ### A copy connects, and its answer keeps it a copy (19.0.33.2.0)
 
 - **A gate that is the module's off switch needed one exception, and it is
-  a function, not a flag.** The Pantalytics key and the device token are
-  Fernet like every credential, so `decrypt_value` refused them on a copy
-  and a copy could never pair. An `on_copy=True` keyword would be one
+  a function, not a flag.** The Pantalytics key is
+  Fernet like every credential, so `decrypt_value` refused it on a copy
+  and a copy could never report in. An `on_copy=True` keyword would be one
   argument away from reading a refresh token on staging.
   `decrypt_link_secret` is its own name, and `tests/test_staging.py` fails
   when anything but the license calls it (it greps for the call, not the
@@ -826,7 +826,7 @@ After every `/compact`, update the **Lessons Learned** section below with new in
   #370's Microsoft way back. No platform change, no timer.
 - **A path the platform fixes is a place the session remembers.** The
   return URL is scheme, host and one fixed path, so nothing the Odoo puts in
-  the start call survives the trip. `CONNECT_BACK_KEY` holds the screen,
+  the start call survives the trip. pan_apps' `CONNECT_BACK_KEY` holds the screen,
   `_safe_back` checks it on the way out, and it is popped, so a second visit
   to the return route lands on Settings again.
 - **A new pairing is not the fix for every closed gate.** The gate shows on
@@ -909,8 +909,8 @@ After every `/compact`, update the **Lessons Learned** section below with new in
   logged `cannot execute INSERT in a read-only transaction` before Odoo
   retried on a read/write cursor. It worked, and it read as broken to
   anyone who opens the log. A read never mints the key now
-  (`generate=False`): a link that can say yes to improving was connected,
-  and connecting encrypts the device token, so the key is already there.
+  (`generate=False`): a link that can say yes to improving has a mailbox
+  signed in, and that credential minted the key.
   No hook, no migration, no state for an env-var key to disagree with.
 - **An ERROR in the log is not in the summary.** The retry made the test
   pass, so the summary said 0 errors. `tools/ci_assert_tests.sh` now fails

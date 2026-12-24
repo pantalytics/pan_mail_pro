@@ -541,7 +541,7 @@ class TestAccountPagesAreRows(TransactionCase):
         License = type(link)
         with patch.object(License, 'dashboard_url', return_value='https://x.test/d'):
             self.assertEqual(link.action_open_row('dashboard')['url'], 'https://x.test/d')
-        with patch.object(License, 'action_check_approval', return_value=False) as check:
+        with patch.object(License, 'action_check_again', return_value=False) as check:
             link.action_open_row('check_again')
         check.assert_called_once()
         Apps = type(self.env['pan.apps.link'])
