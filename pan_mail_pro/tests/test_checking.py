@@ -7,12 +7,14 @@ and the Inbox "Not connected to Pantalytics" with a Connect button that opened
 the settings it came from. One state now, with Check Again where it is read.
 """
 import json
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from odoo import fields
 from odoo.exceptions import AccessError
 from odoo.tests import TransactionCase, new_test_user, tagged
 
-from odoo.addons.pan_mail_pro.models import encryption_utils
+from odoo.addons.pan_mail_pro.models import encryption_utils, pan_mail_license
 
 from . import test_inbox_gate, test_pan_apps_carried
 from .test_inbox_gate import REAL
@@ -113,6 +115,53 @@ class TestChecking(test_inbox_gate._Platform, TransactionCase):
         _link, rows = self.page_rows()
         self.assertEqual(rows['status']['value'], 'Checking')
         self.assertEqual(self.License.inbox_gate()['action'], 'check')
+        # What happened comes first, with the one row that fixes it, once.
+        groups = json.loads(_link.rows)['groups']
+        self.assertEqual([row['key'] for row in groups[0]['rows']],
+                         ['lapsed', 'check_again'])
+        self.assertEqual(groups[0]['rows'][0]['tone'], 'danger')
+        self.assertIn('Incoming mail is paused', groups[0]['rows'][0]['label'])
+        self.assertEqual(sum(row['key'] == 'check_again'
+                             for group in groups for row in group['rows']), 1)
+        self.assertNotIn('Active', _link.rows)
+        self.assertIn('Pantalytics did not answer', self.License.not_allowed_error())
+
+    def test_a_carried_answer_that_lapsed_says_so_on_every_screen(self):
+        self.env['pan.apps.link'].accept_key(test_pan_apps_carried.KEY)
+        self.assertTrue(self.License.sync_allowed())
+        past = fields.Datetime.subtract(fields.Datetime.now(), days=1)
+        self.apps().sudo().valid_until = past
+        self.env['pan.apps.entitlement'].sudo().search([]).write({'valid_until': past})
+        self.License.current().write({'valid_until': past})
+        self.assertFalse(self.License.sync_allowed())
+        link, rows = self.page_rows()
+        self.assertEqual(rows['status']['value'], 'Checking')
+        self.assertIn('lapsed', rows)
+        settings = self.env['res.config.settings'].create({})
+        self.assertEqual(settings.pan_apps_workspace, 'Checking')
+
+    def test_settings_apps_says_checking_while_mail_pro_does(self):
+        self.connect_unconfirmed()
+        settings = self.env['res.config.settings'].create({})
+        self.assertEqual(settings.pan_apps_workspace, 'Checking')
+
+    def test_a_restored_database_says_where_it_runs(self):
+        seen = []
+
+        def post(url, json=None, headers=None, timeout=None):
+            seen.append(headers)
+            return SimpleNamespace(status_code=200, json=dict)
+
+        params = self.env['ir.config_parameter'].sudo()
+        params.set_param('web.base.url', 'https://copy.example.com')
+        with patch.object(pan_mail_license.requests, 'post', post):
+            self.License._post('/x', {}, key='mpk_live_key')
+            params.set_param('pan_apps.database_id', '1:1')
+            self.License._post('/x', {}, key='mpk_live_key')
+            self.License._post('/x', {})
+        name = pan_mail_license.ADDRESS_HEADER
+        self.assertEqual([h.get(name) for h in seen],
+                         [None, 'https://copy.example.com', None])
 
     def test_a_plain_user_may_not_check_again(self):
         self.connect_unconfirmed()

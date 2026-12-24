@@ -3715,6 +3715,9 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   state, `checking()`, on either key: the Settings row, the account page and
   the Inbox's gate all read "Checking", the last two with Check Again
   (`action_check_again`) and the time of the next check.
+  Once the last answer ended (`lapsed()`) nothing comes in, and the account
+  page says so in one line above that same Check Again; Settings > Apps reads
+  `checking()` too, so the two never disagree.
   **A database paired through Mail Pro keeps its key**: no migration moves
   it, nothing changes until pan_apps is connected, and the platform adopts
   the existing installation when pan_apps' heartbeat carries it. A copy is a

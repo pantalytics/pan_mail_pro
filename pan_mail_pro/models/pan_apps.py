@@ -50,6 +50,14 @@ class PanAppsLink(models.Model):
         if CARRIED_CODE in (sent.get('apps') or {}):
             self.env['pan.mail.license']._take_carried()
 
+    def checking(self):
+        # One word for one state: while Mail Pro waits for its answer, the
+        # connection in Settings says Checking too. A pan_apps from before
+        # 19.0.1.25.0 does not ask.
+        parent = getattr(super(), 'checking', None)
+        return bool(parent and parent()) or (
+            self.is_connected() and self.env['pan.mail.license']._pan_apps_waiting())
+
     def write(self, vals):
         result = super().write(vals)
         # pan_apps' own key refused or revoked: what it carried for Mail Pro

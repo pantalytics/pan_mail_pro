@@ -140,6 +140,8 @@ from .res_users import SETTINGS_URL, _referer_path
 
 _logger = logging.getLogger(__name__)
 
+ADDRESS_HEADER = 'X-Pantalytics-Odoo-Url'
+
 LICENSE_URL = 'https://mcp.pantalytics.com'
 
 # The verifying half of the key Pantalytics signs entitlements with (generated
@@ -474,6 +476,7 @@ class PanMailLicense(models.Model):
         for link in self:
             when = link._when
             checking = link.checking()
+            lapsed = self.lapsed()
             # A refusal from before the link was paired again is old news
             # while the new answer is still to come.
             broken = link.status in BROKEN_STATUSES and not checking
@@ -503,7 +506,12 @@ class PanMailLicense(models.Model):
             # Why it is red, first: what Pantalytics last refused, and the
             # status in its own words, with the one row that fixes it.
             reason = []
-            if link.last_error and not (checking and link.status in BROKEN_STATUSES):
+            again = {'key': 'check_again', 'label': _('Check Again'),
+                     'action': True, 'chevron': False}
+            if lapsed:
+                reason = [{'key': 'lapsed', 'label': self.lapsed_message(),
+                           'tone': 'danger', 'chevron': False}, again]
+            elif link.last_error and not (checking and link.status in BROKEN_STATUSES):
                 reason.append({'key': 'last_error', 'label': link.last_error,
                                'tone': 'danger', 'chevron': False})
             if broken:
@@ -534,28 +542,25 @@ class PanMailLicense(models.Model):
                     {'key': 'waiting', 'label': _('Approve the connection in '
                                                   'Pantalytics.'),
                      'tone': 'muted', 'chevron': False},
-                    {'key': 'check_again', 'label': _('Check Again'),
-                     'action': True, 'chevron': False},
+                    again,
                 ]
             elif broken and self._turned_off_in_workspace():
                 # Turned on again in the workspace, pan_apps' next heartbeat
                 # brings it here: one ask, nothing paired again.
-                reason.append({'key': 'check_again', 'label': _('Check Again'),
-                               'action': True, 'chevron': False})
+                reason.append(again)
             elif broken:
-                again = {'key': 'connect_again', 'label': _('Connect Again'),
+                connect = {'key': 'connect_again', 'label': _('Connect Again'),
                          'action': True, 'chevron': False}
                 if self._reconnects_pan_apps():
                     # Not a trip to Settings: the connection starts again
                     # here, and the approval page asks for the yes.
-                    again['confirm'] = _('Apps pause until you approve the '
+                    connect['confirm'] = _('Apps pause until you approve the '
                                          'connection.')
-                reason.append(again)
+                reason.append(connect)
             if reason:
                 groups.insert(0, {'rows': reason})
-            if link.check_again or checking:
-                actions.append({'key': 'check_again', 'label': _('Check Again'),
-                                'action': True, 'chevron': False})
+            if (link.check_again or checking) and not lapsed:
+                actions.append(again)
             if actions:
                 groups.append({'rows': actions})
             # The connection itself is pan_apps' (Connect, Disconnect, its
@@ -867,6 +872,8 @@ class PanMailLicense(models.Model):
         link = self.current()
         status = link.status if link else 'not_connected'
         tail = _(' Incoming mail and new mailboxes are paused. Sending works.')
+        if self.lapsed():
+            return self.lapsed_message() + _(' See Settings > Mail Pro.')
         if self.checking() and not link.last_error:
             head = self.waiting_message()
         elif status in DEAD_STATUSES and link.last_error and not link.sudo().key_encrypted:
@@ -1184,6 +1191,18 @@ class PanMailLicense(models.Model):
         return self._pan_apps_waiting()
 
     @api.model
+    def lapsed(self):
+        """Checking because the last answer ended: Pantalytics was not
+        reached for as long as it stood, and incoming mail stopped."""
+        link = self.current()
+        return bool(link and link.valid_until
+                    and link.valid_until <= fields.Datetime.now() and self.checking())
+
+    @api.model
+    def lapsed_message(self):
+        return _('Pantalytics did not answer. Incoming mail is paused.')
+
+    @api.model
     def _state_label(self):
         """The link's one status, in the words every screen shows."""
         link = self.current()
@@ -1298,6 +1317,8 @@ class PanMailLicense(models.Model):
     @api.model
     def waiting_message(self):
         """The one line a customer waiting on an answer reads."""
+        if self.lapsed():
+            return self.lapsed_message()
         return _('Pantalytics is checking Mail Pro. Next check: %s') % \
             self._next_retry_time()
 
@@ -2070,6 +2091,12 @@ class PanMailLicense(models.Model):
         """POST to our server. Returns (status code, JSON body); raises UserError
         when the server cannot be reached at all."""
         headers = {'Authorization': f'Bearer {key}'} if key else {}
+        said = getattr(self.env['pan.apps.link'], 'address_header', None)
+        address = said() if key and said else ''
+        if address:
+            # A restored database says where it runs, as pan_apps (from
+            # 19.0.1.25.0) does.
+            headers[ADDRESS_HEADER] = address
         try:
             response = requests.post(
                 _server_url() + path, json=payload, headers=headers, timeout=TIMEOUT)
