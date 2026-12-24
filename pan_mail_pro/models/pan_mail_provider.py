@@ -530,7 +530,7 @@ class PanMailProvider(models.Model):
         if link is None:
             link = License.current()
         own = bool(link) and bool(link.key_encrypted) and link.status not in (
-            'not_connected', 'pending', 'invalid', 'revoked')
+            'not_connected', 'invalid', 'revoked')
         return own or License._pan_apps_connects()
 
     def _pantalytics_ready(self):

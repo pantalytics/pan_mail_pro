@@ -45,8 +45,8 @@ def _counted(count, one, many):
 def _own_key_live(link):
     """A key Mail Pro paired itself, which the platform has not refused: the
     running path for a database paired that way, until pan_apps connects."""
-    return bool(link) and bool(link.sudo().key_encrypted) and not link.pairing_expired() \
-        and link.status not in ('not_connected', 'pending', 'invalid', 'revoked')
+    return bool(link) and bool(link.sudo().key_encrypted) \
+        and link.status not in ('not_connected', 'invalid', 'revoked')
 
 
 class ResConfigSettings(models.TransientModel):
@@ -144,9 +144,6 @@ class ResConfigSettings(models.TransientModel):
     ], compute='_compute_license')
     x_license_status = fields.Selection(
         STATUS_SELECTION, string='Status', compute='_compute_license')
-    # The code expired unapproved: step 1 is back to Connect, with one line
-    # on why (#456).
-    x_license_pairing_expired = fields.Boolean(compute='_compute_license')
     x_license_sync_blocked = fields.Boolean(compute='_compute_license')
     # Connected, and the month's included mails are used with no card on the
     # workspace: step 1 stays done (steps 2 to 5 keep working, sending too)
@@ -211,13 +208,12 @@ class ResConfigSettings(models.TransientModel):
     def _compute_license(self):
         link = self.env['pan.mail.license'].current()
         apps = self.env['pan.apps.link'].current()
-        expired = bool(link) and link.pairing_expired()
         if apps.status == 'active' or _own_key_live(link):
             # pan_apps is the connection (decision 2026-12-10); a database
             # paired through Mail Pro's own Connect keeps its key running
             # until pan_apps connects.
             state = 'connected'
-        elif apps.status == 'pending' or (link.status == 'pending' and not expired):
+        elif apps.status == 'pending':
             state = 'pending'
         else:
             state = 'not_connected'
@@ -231,7 +227,6 @@ class ResConfigSettings(models.TransientModel):
             record.x_license_workspace_name = workspace or False
             record.x_license_sync_blocked = blocked
             record.x_license_state = state
-            record.x_license_pairing_expired = expired
             record.x_setup_account_done = state == 'connected' and not blocked
             record.x_license_status = link.status or 'not_connected'
             record.x_improve_on = bool(
@@ -492,8 +487,7 @@ class ResConfigSettings(models.TransientModel):
         account page, Mail Pro's plan and usage, whose Connection row is
         pan_apps'. pan_apps waiting for approval: the key is collected if it
         was approved, else its approval page opens again. Otherwise pan_apps'
-        Connect. Mail Pro's own pairing is offered nowhere; one already
-        pending is still collected here."""
+        Connect."""
         License = self.env['pan.mail.license']
         link = License.current()
         apps = self.env['pan.apps.link'].current()
@@ -503,10 +497,5 @@ class ResConfigSettings(models.TransientModel):
             apps.action_check_approval()
             if apps.status == 'pending' and apps.verify_url:
                 return {'type': 'ir.actions.act_url', 'url': apps.verify_url, 'target': 'self'}
-            return {'type': 'ir.actions.client', 'tag': 'reload'}
-        if link.status == 'pending' and not link.pairing_expired():
-            link.collect_on_return()
-            if link.status == 'pending' and link.verify_url:
-                return {'type': 'ir.actions.act_url', 'url': link.verify_url, 'target': 'self'}
             return {'type': 'ir.actions.client', 'tag': 'reload'}
         return License.action_open_pan_apps()

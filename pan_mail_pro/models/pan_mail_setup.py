@@ -576,7 +576,7 @@ class PanMailSetup(models.AbstractModel):
         is paused for want of a card; the open dot before it was connected."""
         License = self.env['pan.mail.license']
         link = License.current()
-        if not link or link.status in ('not_connected', 'pending'):
+        if not link or link.status == 'not_connected':
             return 'todo'
         if not License.sync_allowed() or link.incoming_paused():
             return 'warn'

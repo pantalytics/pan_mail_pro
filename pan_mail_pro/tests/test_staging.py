@@ -1,12 +1,10 @@
 # -*- coding: utf-8 -*-
 """A copy connects as staging, and stays a copy (pan_mail_pro#384).
 
-The platform half is odoo-mcp-pro-admin#594: `/api/v1/link/start` takes
-`staging: true` for Mail Pro, the approval page asks which production the copy
-is of, the heartbeat takes an optional `staging` boolean, and the signed
-answer to a copy carries `staging: true` with no monthly mails. Here: a copy
-may Connect, Check approval and report in, says `staging: true` on the start
-call and every heartbeat, and a production says nothing new. An answer that
+The platform half is odoo-mcp-pro-admin#594: the heartbeat takes an optional
+`staging` boolean, and the signed answer to a copy carries `staging: true` with
+no monthly mails. Here: a copy may report in and says `staging: true` on every
+heartbeat, and a production says nothing new. Connecting one is pan_apps'. An answer that
 says staging keeps the database a copy, neutralized or not, so connecting a
 copy never opens a provider.
 
@@ -34,18 +32,18 @@ from . import test_license
 from .test_license import POST, _response
 
 REAL = {'pan_mail_pro_real_gate': True}
-START = '/api/v1/link/start'
 HEARTBEAT = '/api/v1/license/heartbeat'
 
 
 class _FakePlatform:
     """The pairing server of `test_license.TestLicense`, borrowed: the same
-    answers, the same real Ed25519 signatures. Mail Pro's own pairing, which
-    a database paired before pan_apps still runs on."""
+    answers, the same real Ed25519 signatures. The key of its own a database
+    paired before pan_apps still runs on."""
 
     entitlement = test_license.TestLicense.entitlement
     signed = test_license.TestLicense.signed
     server = test_license.TestLicense.server
+    paired = test_license.TestLicense.paired
 
     @classmethod
     def _keys(cls):
@@ -89,34 +87,14 @@ class TestStaging(_FakePlatform, TransactionCase):
 
     # --- what a copy sends ------------------------------------------------------
 
-    def test_connect_on_a_copy_says_staging(self):
+    def test_a_copy_reports_in_as_staging(self):
+        """The heartbeat reads the key past the decryption gate."""
         self.neutralize()
         with patch(POST, side_effect=self.staging_server()):
-            link = self.License.action_connect()
-        self.assertEqual(link.status, 'pending')
-        [start] = self.sent(START)
-        self.assertIs(start['staging'], True)
-        self.assertEqual(start['db_uuid'], self.db_uuid)
-
-    def test_connect_on_a_production_says_nothing_new(self):
-        with patch(POST, side_effect=self.server()):
-            self.License.action_connect()
-        [start] = self.sent(START)
-        self.assertNotIn('staging', start)
-        self.assertEqual(set(start), {'db_uuid', 'odoo_url', 'module_version'})
-
-    def test_a_copy_collects_its_key_and_reports_in_as_staging(self):
-        """Check approval reads the device token past the decryption gate, the
-        heartbeat reads the key the same way, and both go out."""
-        self.neutralize()
-        with patch(POST, side_effect=self.staging_server()):
-            link = self.License.action_connect()
-            link.action_check_approval()
+            link = self.paired()
         self.assertEqual(link.status, 'active')
         self.assertTrue(link.is_entitled())
         self.assertTrue(link.sync_allowed())
-        [poll] = self.sent('/api/v1/link/poll')
-        self.assertEqual(poll, {'device_token': 'device-secret'})
         [heartbeat] = self.sent(HEARTBEAT)
         self.assertIs(heartbeat['staging'], True)
         self.assertEqual(self.calls[-1]['headers']['Authorization'], 'Bearer mpk_live_key')
@@ -125,8 +103,7 @@ class TestStaging(_FakePlatform, TransactionCase):
     def test_every_heartbeat_from_a_copy_says_staging(self):
         self.neutralize()
         with patch(POST, side_effect=self.staging_server()):
-            link = self.License.action_connect()
-            link.action_check_approval()
+            link = self.paired()
             link._heartbeat()
             self.License._cron_heartbeat()
         beats = self.sent(HEARTBEAT)
@@ -135,8 +112,7 @@ class TestStaging(_FakePlatform, TransactionCase):
 
     def test_a_production_heartbeat_carries_no_staging(self):
         with patch(POST, side_effect=self.server()):
-            link = self.License.action_connect()
-            link.action_check_approval()
+            link = self.paired()
             link._heartbeat()
         beats = self.sent(HEARTBEAT)
         self.assertEqual(len(beats), 2)
@@ -148,22 +124,18 @@ class TestStaging(_FakePlatform, TransactionCase):
         """The heartbeat is the privacy boundary: one more flag, no name, no
         address, no production label."""
         self.neutralize()
-        with patch(POST, side_effect=self.staging_server(poll=_response(200, {
-                'status': 'linked', 'key': 'mpk_live_key',
-                'staging_of': 'acme.odoo.com'}))):
-            link = self.License.action_connect()
-            link.action_check_approval()
+        with patch(POST, side_effect=self.staging_server()):
+            self.paired()
         [heartbeat] = self.sent(HEARTBEAT)
         self.assertIs(heartbeat['staging'], True)
-        self.assertNotIn('acme', repr(heartbeat))
+        self.assertNotIn('staging_of', heartbeat)
 
     def test_the_fetch_cron_on_a_copy_asks_again_and_reads_nothing(self):
         """A copy's answer lapses like any other. The fetch cron asks again on
         a copy before it stops at the copy's return; it never opens a mailbox."""
         self.neutralize()
         with patch(POST, side_effect=self.staging_server()):
-            link = self.License.action_connect()
-            link.action_check_approval()
+            link = self.paired()
         link.write({'valid_until': fields.Datetime.now(),
                     'last_check': fields.Datetime.subtract(fields.Datetime.now(), hours=1)})
         self.calls.clear()
@@ -184,8 +156,7 @@ class TestStaging(_FakePlatform, TransactionCase):
         secret = encryption_utils.encrypt_value(self.env, 'refresh-token')
         self.assertEqual(encryption_utils.decrypt_value(self.env, secret), 'refresh-token')
         with patch(POST, side_effect=self.staging_server()):
-            link = self.License.action_connect()
-            link.action_check_approval()
+            link = self.paired()
         self.assertTrue(database_is_copy(self.env))
         self.assertIs(encryption_utils.decrypt_value(self.env, secret), False)
         self.assertTrue(self.env['res.config.settings'].create({}).x_is_copy)
@@ -206,8 +177,7 @@ class TestStaging(_FakePlatform, TransactionCase):
         """Connected or not, a sign-in is a credential for a live mailbox."""
         self.neutralize()
         with patch(POST, side_effect=self.staging_server()):
-            link = self.License.action_connect()
-            link.action_check_approval()
+            self.paired()
         self.calls.clear()
         with patch(POST, side_effect=self.staging_server()), \
                 self.assertRaisesRegex(UserError, 'is a copy'):
@@ -220,8 +190,7 @@ class TestStaging(_FakePlatform, TransactionCase):
             staging=True, improve=True, improve_host='https://mailpro.test/i/7-abc',
             improve_token='phc_test', replay_sample=1))
         with patch(POST, side_effect=self.server(heartbeat=_response(200, answer))):
-            link = self.License.action_connect()
-            link.action_check_approval()
+            link = self.paired()
         self.assertTrue(link.improve)
         self.assertFalse(self.License.improve_active())
 
@@ -230,11 +199,9 @@ class TestStaging(_FakePlatform, TransactionCase):
 
     def test_a_production_key_on_a_copy_with_another_uuid_connects_again(self):
         """The restored key was paired for production's uuid: the platform
-        answers `wrong_database`, the gate offers Connect, and Connect pairs
-        the copy as staging after forgetting the old key."""
+        answers `wrong_database` and the gate offers Connect, pan_apps'."""
         with patch(POST, side_effect=self.server()):
-            link = self.License.action_connect()
-            link.action_check_approval()
+            link = self.paired()
         self.neutralize()
         with patch(POST, side_effect=self.server(heartbeat=_response(
                 403, {'status': 'wrong_database'}))):
@@ -242,18 +209,12 @@ class TestStaging(_FakePlatform, TransactionCase):
         self.assertEqual(link.status, 'invalid')
         self.assertIn('Connect again', link.last_error)
         self.assertEqual(self.License.inbox_gate(), {'connected': False, 'pairs': True})
-        self.calls.clear()
-        with patch(POST, side_effect=self.staging_server()):
-            self.License.action_connect()
-        self.assertEqual(link.status, 'pending')
-        self.assertFalse(link.key_encrypted)
-        self.assertIs(self.sent(START)[0]['staging'], True)
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestOnlyTheLinkReadsPastTheGate(TransactionCase):
     """`decrypt_link_secret` skips the copy gate. It is for the Pantalytics
-    key and the pairing's device token, which open no mailbox; a mailbox
+    key, which opens no mailbox; a mailbox
     credential read through it would undo the copy's whole promise."""
 
     def test_nothing_but_the_license_calls_it(self):

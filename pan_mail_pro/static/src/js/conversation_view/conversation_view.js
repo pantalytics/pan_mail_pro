@@ -619,7 +619,7 @@ export class ConversationView extends Component {
 
     /** Connect from the gate itself (#380): the pairing starts here and the
      *  approval page opens in this tab. After Approve the platform sends the
-     *  browser to `/mail_pro/pantalytics/return`, which collects the key and
+     *  browser to `/pan_apps/pantalytics/return`, which collects the key and
      *  lands back on this screen, the place it was pressed on. Before, the
      *  button opened Settings, where a second Connect button and "Not
      *  connected" read as if the first click had failed.

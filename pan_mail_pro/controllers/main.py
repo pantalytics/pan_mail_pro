@@ -11,7 +11,6 @@ from ..models.mail_provider_client import (
     oauth_redirect_uri,
 )
 from ..models.pan_mail_domain import address_domain, display_host, normalize_address
-from ..models.pan_mail_license import CONNECT_BACK_KEY
 from ..models.pan_mail_provider import MS_APP_SESSION_KEY, SIGN_IN_OUTCOME_KEY
 from ..models.res_users import (
     INBOX_URL,
@@ -748,28 +747,3 @@ class MailProOAuthController(http.Controller):
         _logger.info('[OAuth] %s signed in as %s, an address of their mailbox %s: '
                      'reactivated', user.login, email, mailbox.email)
         return True
-
-
-class MailProPantalyticsController(http.Controller):
-    """Where the Pantalytics approval page sends the admin back to.
-
-    A redirect from our site after Approve, so this is not an OAuth callback
-    and nothing about it is registered anywhere. It collects the key and,
-    while setup is not finished, lands on Settings, Mail Pro: Connect is step
-    1 of that checklist and the next step (the email provider) is there, so
-    an Inbox with "No mailbox yet" is the wrong place to arrive (Rutger's
-    test, 6 Nov). Once setup is done, a reconnect lands where Connect was
-    pressed (`pan.mail.license._remember_back`), Settings when the session
-    does not say.
-    """
-
-    @http.route('/mail_pro/pantalytics/return', type='http', auth='user')
-    def pantalytics_return(self, **kwargs):
-        if request.env.user.has_group('base.group_system'):
-            link = request.env['pan.mail.license'].current()
-            if link:
-                link.collect_on_return()
-        back = request.session.pop(CONNECT_BACK_KEY, None)
-        if not request.env['pan.mail.setup'].sudo().is_ready():
-            return request.redirect(SETTINGS_URL)
-        return request.redirect(_safe_back(back, SETTINGS_URL))
