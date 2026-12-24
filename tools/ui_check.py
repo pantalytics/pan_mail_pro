@@ -898,7 +898,10 @@ class Checks:
 
             # A key the answer said no to (no plan): a new pairing is not the
             # fix, so the same button opens the account page, which says what is.
-            self.call('pan.mail.license', 'write', [link[0]['id']], {'status': 'canceled'})
+            # On a key of its own: pan_apps' signed answer cannot be written over
+            # RPC, and without one the row reads Checking, not canceled.
+            self.call('pan.mail.license', 'write', [link[0]['id']],
+                      {'status': 'canceled', 'key_encrypted': 'ui-check'})
             page.goto(f'{self.base}/odoo/action-{action}', wait_until='domcontentloaded')
             page.wait_for_selector('.o_mailpro_gate_screen button', timeout=30000)
             page.click('.o_mailpro_gate_screen button')
@@ -2232,7 +2235,7 @@ class Checks:
             self.fail('a record with mail has no Open in Inbox button')
             self.error_free('the chatter')
             return
-        if 'open in mail' not in door.inner_text().strip().lower():
+        if 'open in inbox' not in door.inner_text().strip().lower():
             self.fail(f'the door reads "{door.inner_text().strip()}"')
         self.shot('chatter-open-in-mail.png')
 
