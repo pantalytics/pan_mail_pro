@@ -3,83 +3,18 @@
     'name': "Mail Pro - Email Integration",
     'summary': "Your own mailbox in Odoo: Microsoft 365, Gmail or IMAP/SMTP",
     'description': """
-        Mail Pro - Secure Professional Email Integration
-        ====================================================
+        Mail Pro
+        ========
 
-        Full control over your email - Microsoft 365, Google Workspace or any
-        IMAP/SMTP mailbox. Send from your own address, and read back as much
-        of the mailbox as you choose.
+        Your own mailbox in Odoo.
 
-        Key Benefits:
-        -------------
-        - **Full sender control**: Choose exactly which mailbox to send from
-        - **Secure**: OAuth 2.0 where the provider offers it, encrypted credential storage
-        - **Replies land**: An answer to a mail Odoo sent lands on its record, with no setting
-        - **Proper addresses**: No confusing "notifications@..." or reply-to aliases
+        - Send from personal and shared mailboxes
+        - Replies on the right record
+        - Sync level per mailbox
+        - Microsoft 365 (Graph API), Google Workspace (Gmail API), IMAP/SMTP
+        - Encrypted credentials
 
-        Features:
-        ---------
-        **Outgoing Email:**
-        - 'Send From' dropdown in email composer (like Outlook)
-        - Send from personal, shared, or group mailboxes
-        - Default mailbox configuration per user
-        - Correct From and Reply-To headers
-
-        **Incoming Email:**
-        - Automatic sync from your mailboxes, every minute, whatever the provider
-        - One sync level per mailbox, each keeping strictly more than the one above:
-          replies only (default); also your own replies from the Sent folder;
-          also new email from existing contacts; also new email from everyone,
-          who then become contacts
-        - Threading by our own headers, then the References chain, then the
-          provider's thread id
-        - Route new conversations to a team alias, so they create a lead or a ticket
-        - Internal email, between your own domains, is never synced
-
-        **Providers:**
-        - Microsoft 365 via the Graph API (OAuth 2.0)
-        - Google Workspace via the Gmail API (OAuth 2.0)
-        - Any IMAP/SMTP mailbox (Soverin, Fastmail, your own server) via
-          server, login and password
-
-        **Security:**
-        - OAuth 2.0 authentication where the provider offers it
-        - Encrypted credential storage using Fernet encryption
-        - Microsoft 365 signs in through the Pantalytics Mail Pro app
-          (verified publisher Pantalytics BV, no client secret), or through
-          your own single-tenant Azure app registration if you prefer
-
-        How to Use:
-        -----------
-        **Sending:**
-        1. For quick messages: Use the inline Chatter composer (uses your default mailbox)
-        2. To select a specific mailbox: Click the full screen icon in Chatter
-        3. Set your default mailbox in: Settings → Users → Your User → Mail Pro tab
-
-        **Receiving:**
-        1. Replies to mail Odoo sent land on their record with no setting at all
-        2. For more, go to Settings → Technical → Email → Mail Pro → Mailboxes,
-           open a mailbox and pick a Sync level on the Sync Settings tab
-        3. New email lands on the sender's contact, or on the team you route it to
-
-        Why this module?
-        ----------------
-        Built-in email options have limitations:
-
-        1. Standard SMTP: Requires insecure DNS settings
-        2. Microsoft Outlook App: No control over sender - always "notifications@..."
-        3. Fetchmail: Complex setup, no Graph API support
-
-        This module gives you full control through the provider's own API.
-
-        Documentation:
-        --------------
-        Full setup guide: https://odoo.pantalytics.com/knowledge/article/116
-
-        Setup Instructions:
-        -------------------
-        After installation, go to Settings → Mail Pro
-        Follow the step-by-step guide for your provider.
+        Setup: Settings > Mail Pro.
 
         API Permissions for Microsoft 365 (delegated). The Pantalytics Mail Pro
         app carries all of them; an own app registration needs them in Azure,
@@ -224,8 +159,6 @@
     'images': [
         'static/description/banner.png',
         'static/description/composer_screenshot.png',
-        'static/description/settings_screenshot.png',
-        'static/description/sync_screenshot.png',
     ],
     'installable': True,
     'application': True,
