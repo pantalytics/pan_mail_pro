@@ -97,7 +97,7 @@ class TestInternalDomain(TransactionCase):
              'date': datetime(2026, 5, 12, 10, n, 0)}
             for n in (1, 2, 3)
         ]
-        real_get_domains = Domain.get_domains
+        real_get_domains = Domain._get_domains
         reads = []
 
         def counting_get_domains(domain_self):
@@ -108,7 +108,7 @@ class TestInternalDomain(TransactionCase):
                           return_value=messages, autospec=True), \
              patch.object(type(self.processor), '_process_message',
                           fake_process_message), \
-             patch.object(Domain, 'get_domains', counting_get_domains):
+             patch.object(Domain, '_get_domains', counting_get_domains):
             self.processor._process_mailbox(mailbox)
 
         self.assertEqual(len(seen), 3)
@@ -127,7 +127,7 @@ class TestInternalDomain(TransactionCase):
             'counterparts': [{'email': 'a@company.com'}, {'email': 'b@company.com'},
                              {'email': 'customer@example.com'}],
         }
-        with patch.object(Domain, 'get_domains', autospec=True,
+        with patch.object(Domain, '_get_domains', autospec=True,
                           side_effect=AssertionError('searched')):
             self.assertIsNone(self.processor._gate_internal_domain(ctx))
         self.assertEqual(ctx['contact_email'], 'customer@example.com')
