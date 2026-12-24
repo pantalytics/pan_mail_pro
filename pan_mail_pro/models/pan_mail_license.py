@@ -659,6 +659,8 @@ class PanMailLicense(models.Model):
             'res_model': self._name,
             'res_id': self.id,
             'view_mode': 'form',
+            # The Inbox's gate opens it over RPC, where Odoo fills in no views.
+            'views': [(False, 'form')],
             'target': 'current',
         }
 

@@ -192,3 +192,5 @@ class TestChecking(test_inbox_gate._Platform, TransactionCase):
         self.assertEqual((gate['action'], gate['title']), ('account', 'No Subscription'))
         action = self.License.action_open_account()
         self.assertEqual(action['res_model'], 'pan.mail.license')
+        self.assertEqual(action['views'], [(False, 'form')],
+                         'the web client opens no action without its views')
