@@ -324,20 +324,20 @@ class TestOAuthCallback(HttpCase):
             self._callback(code='authcode', state='nonce-123')
             replay = self._callback(code='authcode', state='nonce-123')
 
-        self.assertIn('Security validation failed', replay.text)
+        self.assertIn('The sign-in was not verified', replay.text)
 
     def test_a_foreign_state_is_refused(self):
         self._arm_state()
         response = self._callback(code='authcode', state='somebody-elses-nonce')
 
-        self.assertIn('Security validation failed', response.text)
+        self.assertIn('The sign-in was not verified', response.text)
         self.assertFalse(self._accounts())
 
     def test_no_state_at_all_is_refused(self):
         self._arm_state()
         response = self._callback(code='authcode')
 
-        self.assertIn('Security validation failed', response.text)
+        self.assertIn('The sign-in was not verified', response.text)
         self.assertFalse(self._accounts())
 
     def test_a_grant_with_no_code_stores_nothing(self):
@@ -368,12 +368,12 @@ class TestOAuthCallback(HttpCase):
             response = self._callback(code='authcode', state='nonce-123')
 
         self.assertIn('Connection Failed', response.text)
-        self.assertIn('did not say which address', response.text)
+        self.assertIn('No email address received', response.text)
         self.assertFalse(self._accounts())
         row = self._ledger()
         self.assertEqual(len(row), 1)
         self.assertEqual(row.level, 'error')
-        self.assertIn('did not say which address', row.message)
+        self.assertIn('No email address received', row.message)
 
     def test_a_blank_address_never_lands_on_another_identity_s_tokens(self):
         """Connected as A, then a second consent whose /me fails. The tokens
@@ -415,7 +415,7 @@ class TestOAuthCallback(HttpCase):
         self.assertEqual(response.status_code, 303, 'signed in all the same')
         notice = self._stored()[SIGN_IN_NOTICE_KEY]
         self.assertEqual(notice['type'], 'warning')
-        self.assertIn('Your mailbox is not set up yet', notice['message'])
+        self.assertIn('An administrator adds your mailbox', notice['message'])
         self.assertEqual(len(self._accounts()), 1)
         self.assertFalse(self.env['pan.mail.mailbox'].sudo().with_context(
             active_test=False).search([('owner_user_id', '=', self.user.id)]))
@@ -492,7 +492,7 @@ class TestOAuthCallback(HttpCase):
             self._arm_state()
             self._callback(code='authcode', state='nonce-123')
             self.assertEqual(sorted(Domain.get_domains()), ['company.test', 'old-tenant.test'])
-            self.assertIn('company.test was added to the internal domains',
+            self.assertIn('Internal domain added: company.test',
                           self._stored()[SIGN_IN_NOTICE_KEY]['message'])
             Domain.set_domains(['old-tenant.test'])
             self._arm_state()

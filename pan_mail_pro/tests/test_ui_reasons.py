@@ -11,6 +11,7 @@ and the one spelling of an address.
 import json
 from unittest.mock import patch
 
+from odoo import fields
 from odoo.exceptions import UserError, ValidationError
 from odoo.tests import tagged
 
@@ -47,6 +48,13 @@ class TestFailureKinds(MailProTestCase):
                 ('invalid_grant: AADSTS70043 token expired', 'Sign-In Expired', 'sign_in'),
                 ('Owner "X" has no connected Microsoft 365 account.',
                  'No Sign-In for This Address', 'sign_in'),
+                ('info@x.test has no sign-in of its own. Gmail needs one for a '
+                 'shared address.', 'No Sign-In for This Address', 'sign_in'),
+                ('Setup not finished (Step 1 of 3: Domains).', 'Setup Not Finished',
+                 'provider'),
+                # As rows from before 19.0.60.4.0 say it.
+                ('Mail Pro is still being set up (Step 1 of 3).', 'Setup Not Finished',
+                 'provider'),
                 ('LOGIN failed: authentication failed', 'Login Refused', 'server_login'),
                 ('Refused', 'Provider Refused', 'check_access')):
             with self.subTest(message=message):
@@ -169,7 +177,8 @@ class TestOwnAzureApp(MailProTestCase):
         super().setUp()
         self.env['pan.mail.license'].sudo().search([]).unlink()
         self.env['pan.mail.license'].sudo().create(
-            {'status': 'active', 'key_encrypted': 'stored-key'})
+            {'status': 'active', 'key_encrypted': 'stored-key',
+             'valid_until': fields.Datetime.add(fields.Datetime.now(), days=14)})
         self.env['pan.mail.provider'].sudo().search([]).unlink()
         self.provider = self.env['pan.mail.provider'].create({
             'provider': 'outlook', 'client_id': 'app', 'client_secret': 'shh',
@@ -279,7 +288,7 @@ class TestNotificationPicker(MailProTestCase):
         self.assertTrue(self.notification_mailbox.is_notification_mailbox)
 
     def test_unticking_the_last_one_says_where_to_pick(self):
-        with self.assertRaisesRegex(UserError, 'switch on Notification Mailbox under Advanced'):
+        with self.assertRaisesRegex(UserError, 'Switch on Notification Mailbox on another'):
             self.notification_mailbox.write({'is_notification_mailbox': False})
 
     def test_a_broken_ticked_one_is_red_on_the_mailboxes_row(self):
@@ -295,7 +304,8 @@ class TestPantalyticsAccountPage(MailProTestCase):
         super().setUp()
         self.env['pan.mail.license'].sudo().search([]).unlink()
         self.link = self.env['pan.mail.license'].sudo().create(
-            {'status': 'active', 'key_encrypted': 'stored-key'})
+            {'status': 'active', 'key_encrypted': 'stored-key',
+             'valid_until': fields.Datetime.add(fields.Datetime.now(), days=14)})
 
     def test_a_failed_payment_is_red_with_its_fix(self):
         self.link.status = 'past_due'
@@ -361,7 +371,7 @@ class TestOneSpellingPerAddress(MailProTestCase):
 
     def test_both_spellings_of_an_internationalised_domain_are_one_address(self):
         self._create('info@xn--bcher-kva.de')
-        with self.assertRaisesRegex(ValidationError, 'already registered'):
+        with self.assertRaisesRegex(ValidationError, 'already in use'):
             self._create('info@bücher.de')
 
     def test_the_domain_row_shows_the_domain_as_read(self):

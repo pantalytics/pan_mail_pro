@@ -184,7 +184,7 @@ class TestTheSwitch(TransactionCase):
 
     def test_without_a_pantalytics_connection_the_switch_says_where_to_connect(self):
         with patch(PLATFORM_POST) as post, a_browser(self.env), \
-                self.assertRaisesRegex(UserError, 'Pantalytics Account'):
+                self.assertRaisesRegex(UserError, 'Not connected to Pantalytics'):
             self.row.action_switch_to_pantalytics()
         post.assert_not_called()
         self.assertEqual(self.row.registration, 'own')

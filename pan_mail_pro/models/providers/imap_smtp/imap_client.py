@@ -261,9 +261,9 @@ class ImapSmtpClient(models.AbstractModel):
     @api.model
     def _no_oauth_error(self):
         return UserError(_(
-            'IMAP/SMTP accounts are not connected through a consent screen. '
-            'Enter the server, login and password on the email account instead '
-            '(Settings → Technical → Email → Email Accounts).'
+            'IMAP/SMTP has no sign-in screen. Enter the server, login and '
+            'password on the email account (Settings > Technical > Email > '
+            'Email Accounts).'
         ))
 
     @api.model

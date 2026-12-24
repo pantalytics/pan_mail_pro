@@ -331,7 +331,7 @@ class TestLicense(TransactionCase):
         self.assertIn('503', row.message)
         self.assertNotIn('503', link.last_error, 'the page shows words, not a code')
         self.assertIn('failed', self.License.not_allowed_error())
-        self.assertNotIn('Connect this Odoo instance', self.License.not_allowed_error())
+        self.assertNotIn('Not connected to Pantalytics', self.License.not_allowed_error())
 
         with patch(POST, side_effect=self.server()):
             self.License._retry_if_stuck()  # too soon after the last check
@@ -356,11 +356,11 @@ class TestLicense(TransactionCase):
         link = self.connected(heartbeat=_response(403, {'status': 'wrong_database'}))
         self.assertEqual(link.status, 'invalid')
         self.assertFalse(link.is_entitled())
-        self.assertIn('another Odoo database', link.last_error)
-        self.assertIn('no longer recognises', self.License.not_allowed_error())
+        self.assertIn('This database is a copy', link.last_error)
+        self.assertIn('Key refused', self.License.not_allowed_error())
         row = self.ledger()
         self.assertEqual(row.level, 'error')
-        self.assertIn('another Odoo database', row.message)
+        self.assertIn('This database is a copy', row.message)
 
     def test_a_duplicate_with_a_new_uuid_behaves_as_a_copy_at_once(self):
         """Odoo's Duplicate gives the database a new uuid and nobody ticked
@@ -400,21 +400,21 @@ class TestLicense(TransactionCase):
 
     def test_the_refusal_names_the_state_it_is_in(self):
         License = self.License
-        self.assertIn('Connect this Odoo instance', License.not_allowed_error())
+        self.assertIn('Not connected to Pantalytics', License.not_allowed_error())
         with patch(POST, side_effect=self.server()):
             link = License.action_connect()
-        self.assertIn('waiting for approval', License.not_allowed_error())
+        self.assertIn('Waiting for approval', License.not_allowed_error())
         link.status = 'revoked'
-        self.assertIn('replaced or revoked', License.not_allowed_error())
+        self.assertIn('Disconnected from Pantalytics', License.not_allowed_error())
         link.status = 'canceled'
-        self.assertIn('no Mail Pro subscription', License.not_allowed_error())
+        self.assertIn('No Mail Pro subscription', License.not_allowed_error())
 
     def test_an_entitled_instance_is_not_reconnected_by_accident(self):
         """Connecting again would revoke the live key on the server. Disconnect
         is the deliberate step."""
         link = self.connected()
         with patch(POST, side_effect=self.server()), self.assertRaisesRegex(
-                UserError, 'already connected'):
+                UserError, 'Already connected'):
             self.License.action_connect()
         self.assertTrue(link.is_entitled())
 
@@ -474,7 +474,7 @@ class TestLicense(TransactionCase):
         row = self.ledger()
         self.assertEqual(len(row), 1)
         self.assertEqual(row.level, 'error')
-        self.assertIn('no longer recognises', row.message)
+        self.assertIn('Key refused', row.message)
 
     def test_connect_again_after_a_refused_or_revoked_key(self):
         """Settings shows one button when the key is dead, and that button is
@@ -776,14 +776,14 @@ class TestConnectedOnly(TransactionCase):
                 patch.object(type(fetcher), '_process_mailbox') as process:
             fetcher._cron_fetch_incoming_mail()
         self.assertEqual(mailbox.state, 'error')
-        self.assertIn('Connect this Odoo instance', mailbox.error_message)
+        self.assertIn('Not connected to Pantalytics', mailbox.error_message)
         process.assert_not_called()
 
     def test_sync_now_says_why(self):
         mailbox = self.env['pan.mail.mailbox'].sudo().create({
             'email': 'gate-now@example.com', 'mailbox_type': 'shared'})
         with patch.object(type(self.env['pan.mail.setup']), 'is_ready', return_value=True), \
-                self.assertRaisesRegex(UserError, 'Connect this Odoo instance'):
+                self.assertRaisesRegex(UserError, 'Not connected to Pantalytics'):
             mailbox.action_sync_now()
 
     def test_a_new_account_is_refused_and_an_existing_one_can_reconnect(self):

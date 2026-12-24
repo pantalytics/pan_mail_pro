@@ -101,7 +101,7 @@ people who use your Odoo is your part.
 - **Connecting says the server or Pantalytics "did not answer".** Try again
   in a minute. If it keeps failing, this server probably cannot make outgoing
   HTTPS requests to `mcp.pantalytics.com`; ask whoever runs it.
-- **A user sees "Connect this Odoo instance to Pantalytics" when connecting
+- **A user sees "Not connected to Pantalytics" when connecting
   their mailbox.** The instance is not connected, or its connection lapsed.
   An administrator connects it under **Settings > Mail Pro**. Existing
   accounts can still reconnect.

@@ -44,10 +44,11 @@ class MailMessage(models.Model):
     # threads that only exist here, at a lower confidence than the scoped
     # index, and the rows stop mattering once they pass the thread age limit.
     # -------------------------------------------------------------------------
+    # Provider thread handle recorded before pan.mail.thread.link existed.
+    # Read by the matcher only; no longer written.
     x_provider_thread_id = fields.Char(
         string='Provider Thread ID (legacy)',
-        help='Provider thread handle recorded before pan.mail.thread.link existed. '
-             'Read by the matcher only; no longer written.',
+        help='Legacy provider thread ID.',
         index='btree_not_null',
     )
 
@@ -67,14 +68,17 @@ class MailMessage(models.Model):
     # which is a different question with a different screen (Discuss). See
     # ARCHITECTURE.md section 9.18.
     # -------------------------------------------------------------------------
+    # The handle the provider knows this message by, inside the mailbox that
+    # holds it. Used to mark it read or unread at the provider; not an RFC
+    # Message-ID.
     x_provider_message_id = fields.Char(
         string='Provider Message ID',
         index='btree_not_null',
-        help='The handle the provider knows this message by, inside the mailbox '
-             'that holds it. Used to mark it read or unread at the provider; '
-             'not an RFC Message-ID.',
+        help='Message ID at the provider.',
     )
 
+    # Whether the mailbox has read this message. Mirrored from the provider;
+    # not a per-user flag.
     x_is_read = fields.Boolean(
         # "status" so a Custom Filter search for the word Outlook uses finds it.
         string='Read status',
@@ -84,8 +88,7 @@ class MailMessage(models.Model):
         # unread mail, and a database that lights up entirely on upgrade would
         # be worse than one that lights up on the next refresh.
         index=True,
-        help='Whether the mailbox has read this message. Mirrored from the '
-             'provider; not a per-user flag.',
+        help='Whether the mailbox has read this message.',
     )
 
     def write(self, vals):
@@ -160,12 +163,13 @@ class MailMessage(models.Model):
     # direction per conversation to count Inbox and Sent in one query. A third
     # value, or a renamed one, has to keep `outgoing` the maximum or move that
     # count back to a query of its own. `tests/test_conversation_api.py` pins it.
+    # Set when this message was sent or received through Mail Pro. Empty for
+    # notes, system logs and mail that predates the feature.
     x_direction = fields.Selection(
         [('incoming', 'Incoming'), ('outgoing', 'Outgoing')],
         string='Direction',
         index='btree_not_null',
-        help='Set when this message was sent or received through Mail Pro. '
-             'Empty for notes, system logs and mail that predates the feature.',
+        help='Empty for notes and system logs.',
     )
 
     x_mailbox_id = fields.Many2one(
@@ -184,6 +188,8 @@ class MailMessage(models.Model):
         help='The credentials that carried this message.',
     )
 
+    # Model of the linked document, as a relation rather than a string, so the
+    # lens can group and filter on it.
     x_res_model_id = fields.Many2one(
         'ir.model',
         string='Linked Document Model',
@@ -191,8 +197,7 @@ class MailMessage(models.Model):
         store=True,
         index='btree_not_null',
         ondelete='cascade',
-        help='Model of the linked document, as a relation rather than a string, '
-             'so the lens can group and filter on it.',
+        help='Model of the linked document.',
     )
 
     x_document_name = fields.Char(
@@ -228,18 +233,20 @@ class MailMessage(models.Model):
     # no Bcc, and the sender's copy in Sent Items is stripped of it at the
     # provider boundary (ARCHITECTURE.md section 3).
     # -------------------------------------------------------------------------
+    # To addresses as they stood on the mail. Written by the sync; display
+    # only.
     x_email_to = fields.Char(
         string='To',
         readonly=True,
-        help='To addresses as they stood on the mail. Written by the sync; '
-             'display only.',
+        help='To addresses as they stood on the mail.',
     )
 
+    # Cc addresses as they stood on the mail. Written by the sync; display
+    # only.
     x_email_cc = fields.Char(
         string='Cc',
         readonly=True,
-        help='Cc addresses as they stood on the mail. Written by the sync; '
-             'display only.',
+        help='Cc addresses as they stood on the mail.',
     )
 
     # -- computes ---------------------------------------------------------- #

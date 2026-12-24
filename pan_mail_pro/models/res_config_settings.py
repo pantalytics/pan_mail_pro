@@ -163,7 +163,7 @@ class ResConfigSettings(models.TransientModel):
     x_improve_on = fields.Boolean(compute='_compute_license')
     x_improve_refused = fields.Boolean(
         config_parameter=IMPROVE_REFUSED_PARAM,
-        help='Send nothing from this Odoo, whatever the workspace chose.',
+        help='Applies to this Odoo instance only.',
     )
     # The toggle on the page. It reads the positive way round, so what is
     # stored is its inverse: off here is the refusal.
@@ -212,7 +212,7 @@ class ResConfigSettings(models.TransientModel):
         link = self.env['pan.mail.license'].current()
         apps = self.env['pan.apps.link'].current()
         expired = bool(link) and link.pairing_expired()
-        if apps.status == 'active' or _own_key_live(link):
+        if self.env['pan.mail.license']._pan_apps_connected() or _own_key_live(link):
             # pan_apps is the connection (decision 2026-12-10); a database
             # paired through Mail Pro's own Connect keeps its key running
             # until pan_apps connects.
@@ -410,10 +410,11 @@ class ResConfigSettings(models.TransientModel):
                 row['count'] = 1
             else:
                 row['todo'] = True
-        elif self.env['pan.mail.license']._pan_apps_waiting():
-            # Connected, Mail Pro's first answer not in yet: its level says
-            # when it is asked again. Not red: nothing is broken.
-            row['value'] = _('Waiting for Pantalytics')
+        elif self.env['pan.mail.license'].checking() \
+                and not self.env['pan.mail.license'].current().valid_until:
+            # Linked, the first answer not in yet: its level says when it is
+            # asked again. Not red: nothing broke.
+            row['value'] = _('Checking')
         elif self.x_license_status in BROKEN_STATUSES \
                 or self.x_license_sync_blocked or self.x_license_mail_paused:
             row['count'] = 1
@@ -470,7 +471,8 @@ class ResConfigSettings(models.TransientModel):
         """What a row of the card opens (`mailpro_rows`). Called on an empty
         recordset: the settings record is not saved for a click."""
         if not self.env.user.has_group('base.group_system'):
-            raise AccessError(_('Only an administrator can open the Mail Pro settings.'))
+            raise AccessError(_('Only administrators can open the Mail Pro '
+                                'settings.'))
         if key == 'account':
             return self._open_account_row()
         if key == 'provider':
@@ -497,8 +499,8 @@ class ResConfigSettings(models.TransientModel):
         License = self.env['pan.mail.license']
         link = License.current()
         apps = self.env['pan.apps.link'].current()
-        if apps.status == 'active' or _own_key_live(link):
-            return link.action_open() if link else License.action_open_pan_apps()
+        if License._pan_apps_connected() or _own_key_live(link):
+            return License.action_open_account()
         if apps.status == 'pending':
             apps.action_check_approval()
             if apps.status == 'pending' and apps.verify_url:

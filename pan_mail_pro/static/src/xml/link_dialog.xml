@@ -11,7 +11,7 @@
             <input type="text" class="form-control o_mailpro_link_search"
                    t-ref="this.searchRef" autofocus="autofocus"
                    aria-label="Search contact, lead, order and more"
-                   placeholder="Search contact, lead, order..."
+                   placeholder="Search"
                    t-on-input="this.onSearch"/>
             <ul class="o_mailpro_link_list">
                 <li t-foreach="this.state.rows" t-as="row" t-key="row.model + (row.res_id ? '-' + row.res_id : '') + (row.unlink ? '-unlink' : '')">
@@ -28,7 +28,7 @@
                         <t t-esc="row.label"/>
                         <!-- Where the conversation is now, so the top row
                              reads as "another one of these". -->
-                        <span t-if="row.current" class="o_mailpro_link_row_note">where it is now</span>
+                        <span t-if="row.current" class="o_mailpro_link_row_note">Current</span>
                         <span t-if="row.record" class="o_mailpro_link_row_note" t-esc="row.model_label"/>
                     </button>
                 </li>
@@ -37,8 +37,7 @@
                  empty result arrive instead of meeting it on the next tab. -->
             <div aria-live="polite">
                 <p t-if="!this.state.rows.length and !this.state.loading" class="o_mailpro_link_empty">
-                    <t t-if="this.state.search">Nothing matches that.</t>
-                    <t t-else="">Nothing to link to here.</t>
+                    No Records Found
                 </p>
             </div>
         </Dialog>
@@ -52,14 +51,14 @@
     <t t-name="pan_mail_pro.VerifyDialog">
         <Dialog size="'sm'" title="this.title" contentClass="'o_mailpro_verify_dialog'">
             <label class="form-label" for="o_mailpro_verify_password">
-                Password of <t t-esc="this.props.email"/> at your mail server
+                Password of <t t-esc="this.props.email"/>
             </label>
             <input type="password" id="o_mailpro_verify_password" class="form-control"
                    t-ref="this.inputRef" autocomplete="current-password"
                    t-att-disabled="this.state.busy"
                    t-on-keydown="this.onKeydown"/>
             <p t-if="this.state.wrong" class="o_mailpro_verify_wrong mb-0 mt-2" role="alert">
-                The mail server did not accept that password. Try again.
+                Password not accepted. Try again.
             </p>
             <p t-if="this.state.error" class="o_mailpro_verify_wrong mb-0 mt-2" role="alert" t-esc="this.state.error"/>
             <t t-set-slot="footer">

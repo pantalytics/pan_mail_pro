@@ -76,6 +76,7 @@ FAILURE_TYPES = {
 # Every other failure is the provider, or the way to it, refusing the mail.
 DEFAULT_FAILURE_TYPE = 'mail_smtp'
 
+# Stored on every held mail and matched there: a new text would leave them held.
 NOTIFICATION_PENDING_REASON = (
     'Waiting for the Notification mailbox to be configured '
     '(Settings → Mail Pro). This email will be sent automatically once it is.'
@@ -107,10 +108,12 @@ class MailMail(models.Model):
     # (reachable here through delegation) is the mailbox that actually carried
     # the mail, stamped only once it went out; the two differ on a mail that
     # could not be sent.
+    # Mailbox this email is sent from. Empty means the author's default
+    # mailbox.
     x_send_from_mailbox_id = fields.Many2one(
         'pan.mail.mailbox',
         string='Send From',
-        help='Mailbox this email is sent from. Empty means the author\'s default mailbox.',
+        help="Empty: the author's default mailbox.",
     )
 
     # Written by `_fail`: this mail failed and certainly did not leave, so its
@@ -589,8 +592,10 @@ class MailMail(models.Model):
         on Odoo 18, whose envelope has Odoo's own Resend, has Odoo's Retry on
         the mail itself, which only an administrator can open."""
         if self.is_notification and 'mail.resend.message' not in self.env:
-            return _('Its author or an administrator can press Retry behind the red envelope.')
-        return _('An administrator can retry it under Settings → Technical → Email → Emails.')
+            return _('The author or an administrator can press Try Again '
+                     'behind the red envelope.')
+        return _('An administrator can retry it under Settings > Technical > '
+                 'Email > Emails.')
 
     def _unconfirmed_reason(self, error):
         """The sentence for a mail that was handed over and never answered
@@ -611,20 +616,17 @@ class MailMail(models.Model):
             # `requests`' and `ssl`'s, so the same two sentences apply.
             first_line = error.splitlines()[0][:200] if error.strip() else error
             if 'CERTIFICATE_VERIFY_FAILED' in error or 'SSLError' in error:
-                return _('The mail provider could not be reached from this server: a '
-                         'certificate check failed. Ask whoever runs this server about '
-                         'its outgoing connections. (%s)') % first_line
+                return _('Mail provider not reachable: a certificate check '
+                         'failed on this server. (%s)') % first_line
             if 'HTTPSConnectionPool' in error or 'Max retries exceeded' in error \
                     or 'Connection refused' in error or 'timed out' in error:
-                return _('The mail provider could not be reached from this server. '
-                         '%(retry)s (%(error)s)', retry=self._retry_hint(), error=first_line)
+                return _('Mail provider not reachable. %(retry)s (%(error)s)', retry=self._retry_hint(), error=first_line)
             return error
         text = str(error) or error.__class__.__name__
         first_line = text.splitlines()[0][:200] if text.strip() else text
         if isinstance(error, requests.exceptions.SSLError) or 'SSL' in error.__class__.__name__:
-            return _('The mail provider could not be reached from this server: a '
-                     'certificate check failed. Ask whoever runs this server about '
-                     'its outgoing connections. (%s)') % first_line
+            return _('Mail provider not reachable: a certificate check failed '
+                     'on this server. (%s)') % first_line
         if isinstance(error, smtplib.SMTPException):
             # Before OSError: SMTPException is one since Python 3.4.
             return _('The mail server refused the message: %s') % first_line
@@ -632,8 +634,7 @@ class MailMail(models.Model):
                               requests.exceptions.Timeout, OSError)):
             # OSError covers the sockets IMAP/SMTP speak over: refused,
             # unreachable, name not known, timed out.
-            return _('The mail provider could not be reached from this server. '
-                     '%(retry)s (%(error)s)', retry=self._retry_hint(), error=first_line)
+            return _('Mail provider not reachable. %(retry)s (%(error)s)', retry=self._retry_hint(), error=first_line)
         return first_line
 
     @staticmethod
@@ -647,8 +648,8 @@ class MailMail(models.Model):
         if len(failures) == 1:
             return failures[0]
         return _(
-            '%(reason)s\n\n(%(others)d more email(s) could not be sent either. '
-            'Each carries its own reason under Settings → Technical → Email.)',
+            '%(reason)s\n\n(%(others)d more emails were not sent. See Settings > '
+            'Technical > Email > Emails.)',
             reason=failures[0], others=len(failures) - 1,
         )
 
@@ -886,7 +887,7 @@ class MailMail(models.Model):
 
         # The client caught the transport error itself and handed back its
         # text: the same sentence-making applies as to one that escaped.
-        error = result.get('error') or _('Failed to send email.')
+        error = result.get('error') or _('The email was not sent.')
         if result.get('not_sent') is False:
             return self._fail(self._unconfirmed_reason(error), mailbox=mailbox)
         return self._fail(self._readable_reason(error), mailbox=mailbox,
@@ -960,8 +961,8 @@ class MailMail(models.Model):
         where to put it right."""
         who = ', '.join('%s ("%s")' % (name, address) if name else '"%s"' % address
                         for name, address in invalid)
-        return _('Not sent: the email address of %(who)s is not an email address. '
-                 'Correct it on the contact. %(retry)s',
+        return _('Not sent: %(who)s has an invalid email address. Correct it '
+                 'on the contact. %(retry)s',
                  who=who, retry=self._retry_hint())
 
     def _sync_notifications(self):
@@ -1591,10 +1592,9 @@ class MailMail(models.Model):
             fallback = self._admin_notification_mailbox(archived_ok=on_copy)
             if fallback and not self._fits_admin_fallback():
                 raise RoutingError(_(
-                    'No Notification Mailbox to send this from yet. %(address)s '
-                    'sends system email to colleagues meanwhile, never mail to '
-                    'people outside the company: tick Notification Mailbox on '
-                    'one under Settings → Mail Pro.',
+                    'No notification mailbox. %(address)s only sends system '
+                    'email to colleagues. Turn on Notification Mailbox on a '
+                    'mailbox under Settings > Mail Pro.',
                     address=fallback.email,
                 ))
             mailbox = fallback
@@ -1604,9 +1604,9 @@ class MailMail(models.Model):
                     "sending from administrator mailbox %s", self.id, mailbox.email)
         if not mailbox:
             raise RoutingError(_(
-                'No mailbox to send system email from yet. Connect your own '
-                'mailbox under My Preferences → Mail Pro, or tick Notification '
-                'Mailbox on one under Settings → Mail Pro.'
+                'No notification mailbox. Connect your own under My '
+                'Preferences > Mail Pro, or turn on Notification Mailbox on '
+                'one under Settings > Mail Pro.'
             ))
         if on_copy:
             return (mailbox, None)

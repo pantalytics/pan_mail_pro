@@ -445,10 +445,10 @@ export class ConversationView extends Component {
             // links reads it, and so does the tour, which only teaches
             // linking to somebody who can (#401).
             canLink: Boolean(session.pan_mail_can_link),
-            // Whether the gate's Connect starts a pairing (`inbox_gate`), and
-            // whether one is being asked for, so a second press does not
-            // start a second.
-            gatePairs: true,
+            // What the gate says and what its button does (`inbox_gate`), and
+            // whether it is doing it, so a second press does not start a
+            // second.
+            gate: { action: "connect", title: "", note: "" },
             connecting: false,
             error: "",
             // The banner says what broke, not only that something did, and
@@ -545,7 +545,7 @@ export class ConversationView extends Component {
             } else {
                 const gate = await this.orm.call("pan.mail.license", "inbox_gate", []);
                 this.state.connected = gate.connected;
-                this.state.gatePairs = gate.pairs;
+                this.state.gate = gate;
             }
             if (!this.state.connected) {
                 this.state.loading = false;
@@ -624,19 +624,31 @@ export class ConversationView extends Component {
      *  button opened Settings, where a second Connect button and "Not
      *  connected" read as if the first click had failed.
      *
-     *  A link holding a key the answer said no to (no plan, a lapsed
-     *  answer) is not fixed by a new pairing: Settings says what is. */
+     *  Linked and not confirmed yet: the button asks Pantalytics again, here.
+     *  A link the answer said no to (no plan) is not fixed by a new pairing:
+     *  the account page says what is. */
     async connectPantalytics() {
-        if (!this.state.gatePairs) {
-            this.openConnectSettings();
-            return;
-        }
         if (this.state.connecting) {
             return;
         }
         this.state.connecting = true;
         const { pathname, search, hash } = browser.location;
         try {
+            if (this.state.gate.action === "check") {
+                const gate = await this.orm.call("pan.mail.license", "action_check_again", []);
+                if (gate.connected) {
+                    // The session says not connected until the page loads.
+                    browser.location.reload();
+                } else {
+                    this.state.gate = gate;
+                }
+                return;
+            }
+            if (this.state.gate.action === "account") {
+                await this.action.doAction(
+                    await this.orm.call("pan.mail.license", "action_open_account", []));
+                return;
+            }
             const action = await this.orm.call("pan.mail.license", "action_connect_open", [], {
                 context: { pan_mail_back: pathname + search + hash },
             });
@@ -644,6 +656,14 @@ export class ConversationView extends Component {
         } finally {
             this.state.connecting = false;
         }
+    }
+
+    get gateButton() {
+        return {
+            connect: _t("Connect to Pantalytics"),
+            check: _t("Check Again"),
+            account: _t("Pantalytics Account"),
+        }[this.state.gate.action];
     }
 
     /** Settings, Mail Pro: the same URL the OAuth controller and the mailbox
@@ -987,7 +1007,7 @@ export class ConversationView extends Component {
             // retry rather than clearing the pane.
             this.improve.failed("conversation_list", error);
             if (seq === this.listSeq) {
-                this.state.error = _t("Could not load your conversations.");
+                this.state.error = _t("Conversations were not loaded. Try again.");
                 this.state.errorReason = serverReason(error);
                 this.loadRemedy(error);
             }
@@ -1135,7 +1155,7 @@ export class ConversationView extends Component {
             }
             this.improve.failed("live_message", error);
             if (seq === this.conversationSeq) {
-                this.state.error = _t("Could not open that email.");
+                this.state.error = _t("The email was not opened. Try again.");
             }
             console.warn("[Mail Pro] live message failed to open", error);
         } finally {
@@ -1182,7 +1202,7 @@ export class ConversationView extends Component {
                     res_id: resId,
                 });
             if (!result.linked) {
-                this.state.error = _t("Odoo would not take that email in.");
+                this.state.error = _t("The email was not added to Odoo.");
                 return;
             }
             this.state.live = null;
@@ -1198,7 +1218,7 @@ export class ConversationView extends Component {
             });
         } catch (error) {
             this.improve.failed("live_import", error);
-            this.state.error = _t("Could not add that email to Odoo.");
+            this.state.error = _t("The email was not added to Odoo. Try again.");
             console.warn("[Mail Pro] live import failed", error);
         } finally {
             this.state.liveBusy = false;
@@ -1217,7 +1237,7 @@ export class ConversationView extends Component {
     async loadRemedy(error) {
         if (!error?.data) {
             this.state.errorRemedy = _t(
-                "Odoo did not answer. Check your connection and try again.");
+                "Odoo did not answer. Try again.");
             return;
         }
         try {
@@ -1417,7 +1437,7 @@ export class ConversationView extends Component {
             this.improve.failed("unfold", error);
             this.state.unfolded[key] = false;
             this.notification.add(
-                _t("Could not read that conversation."), { type: "warning" });
+                _t("The conversation was not loaded. Try again."), { type: "warning" });
             console.warn("[Mail Pro] could not unfold a conversation", error);
         } finally {
             if (gen === this.threadGen) {
@@ -1851,7 +1871,7 @@ export class ConversationView extends Component {
             });
         } catch (error) {
             this.improve.failed("live_archive", error);
-            this.state.error = _t("Could not archive that email.");
+            this.state.error = _t("The email was not archived. Try again.");
             console.warn("[Mail Pro] live archive failed", error);
             this.state.conversations = rows;
             return;
@@ -1965,7 +1985,7 @@ export class ConversationView extends Component {
             }
             this.improve.failed("conversation", error);
             if (seq === this.conversationSeq) {
-                this.state.error = _t("Could not open that conversation.");
+                this.state.error = _t("The conversation was not opened. Try again.");
                 this.state.errorReason = serverReason(error);
                 this.loadRemedy(error);
             }
@@ -2814,8 +2834,8 @@ export class ConversationView extends Component {
      */
     get searchScope() {
         return this.spansMailboxes
-            ? _t("The search covers every mailbox you can read. Clear it to see the folder again.")
-            : _t("The search covers this mailbox. Try another one, or clear it.");
+            ? _t("Searched in all mailboxes")
+            : _t("Searched in this mailbox");
     }
 
     /**
@@ -3069,7 +3089,7 @@ export class ConversationView extends Component {
             this.composer.open({}, "reply", draftId, composerId);
         } catch (error) {
             this.improve.failed("draft", error);
-            this.notification.add(_t("Could not open that draft."), { type: "danger" });
+            this.notification.add(_t("The draft was not opened. Try again."), { type: "danger" });
             console.warn("[Mail Pro] draft failed to open", error);
         }
     }
@@ -3085,7 +3105,7 @@ export class ConversationView extends Component {
     deleteDraft(draftId) {
         this.dialog.add(ConfirmationDialog, {
             title: _t("Delete this draft"),
-            body: _t("The text is not kept anywhere else."),
+            body: _t("This cannot be undone."),
             confirmLabel: _t("Delete"),
             confirm: () => this.discardDraft(draftId),
             cancel: () => {},
@@ -3205,12 +3225,12 @@ export class ConversationView extends Component {
             );
         } catch (error) {
             this.improve.failed("link", error);
-            this.notification.add(_t("Could not link this conversation."), { type: "danger" });
+            this.notification.add(_t("The conversation was not linked. Try again."), { type: "danger" });
             console.warn("[Mail Pro] linking failed", error);
             return;
         }
         this.notification.add(
-            _t("Linked to %s. New mail in this conversation is linked there too.", linked.name),
+            _t("Linked to %s", linked.name),
             { type: "success" }
         );
         // Which way the correction came: the one-click suggestion, the

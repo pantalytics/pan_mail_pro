@@ -198,12 +198,13 @@ class PanMailDomain(models.Model):
     _order = 'name'
     _rec_name = 'name'
 
+    # A domain your company owns, like company.com. Email between your domains
+    # stays out of Odoo.
     name = fields.Char(
         string='Domain',
         required=True,
         index=True,
-        help='A domain your company owns, like company.com. Email between your '
-             'domains stays out of Odoo.',
+        help='A domain your company owns, like company.com.',
     )
 
     @api.depends('name')
@@ -214,7 +215,7 @@ class PanMailDomain(models.Model):
 
     _name_unique = Constraint(
         'UNIQUE(name)',
-        'That domain is already on the list.',
+        'This domain is already on the list.',
     )
 
     @api.model_create_multi
@@ -303,7 +304,8 @@ class PanMailDomain(models.Model):
         """
         if not self.env.su and not self.env.user.has_group(
                 'pan_mail_pro.group_mail_mailbox_manager'):
-            raise AccessError(_('Only a mailbox manager can change the internal domains.'))
+            raise AccessError(_('Only mailbox managers can change the internal '
+                                'domains.'))
         wanted = self._parse(', '.join(domains))
         existing = self.sudo().search([])
         (existing.filtered(lambda d: d.name not in wanted)).unlink()
@@ -334,12 +336,8 @@ class PanMailDomain(models.Model):
         if self.is_configured():
             return None
         return _(
-            'No internal email domains are configured. Mail Pro cannot be used '
-            'yet, because without them it cannot tell your colleagues from your '
-            'customers — and every internal email, confidential ones included, '
-            'would be copied into Odoo.\n\n'
-            'Go to Settings → Mail Pro → Internal domains and enter your company '
-            'domains.'
+            'No internal domains. Add your company domains under Settings > '
+            'Mail Pro, or internal email is copied into Odoo.'
         )
 
     # -------------------------------------------------------------------------
@@ -475,7 +473,8 @@ class PanMailDomain(models.Model):
         """
         if not self.env.su and not self.env.user.has_group(
                 'pan_mail_pro.group_mail_mailbox_manager'):
-            raise AccessError(_('Only a mailbox manager can change the internal domains.'))
+            raise AccessError(_('Only mailbox managers can change the internal '
+                                'domains.'))
         have = set(self.get_domains())
         return self.sudo().create(
             [{'name': d} for d in self.suggest_domains() if d not in have]).ids

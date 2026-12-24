@@ -721,7 +721,7 @@ template selector back in the body, and Send saves the composer and calls
 `action_send_mail` itself, from the pane, because the pane is what closes when
 the mail is out.
 
-19.0.15.3.0 opens door 1: **Open in mail**, in every chatter on a record that
+19.0.15.3.0 opens door 1: **Open in Inbox** (then named Open in mail), in every chatter on a record that
 carries an emailed message. The chatter shows what is filed on one record and
 the conversation may be larger, so the button is the way across. It is drawn by
 inheriting Odoo's own `mail.Chatter` template
@@ -1509,8 +1509,7 @@ app at none, and each stop above the first turns on exactly one more row, which
 is what makes it a ladder rather than a menu. An empty mark is a row a higher
 stop brings in, so the top stop leaves none empty; the row no stop brings in
 says Never instead of drawing a mark that waits for a stop that does not come
-(#513). Each row's info dot unfolds one
-muted line on which record Mail Pro links the conversation to; one line under
+(#513). One line under
 the grid names what no stop lets in (internal domains, Block Email Sync). The
 grid is a claim about the gates, so `tests/test_sync_level_slider.py` holds the
 widget's rows to `_reads_sent_folder`, `_syncs_new_conversations` and
@@ -3712,9 +3711,10 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   A carried section answered with neither (too_soon, bad_request, an answer
   pan_apps could not verify) on a row without a key of its own is
   `_pan_apps_waiting()`: `_retry_if_stuck` asks pan_apps again every
-  `RETRY_MINUTES` instead of a day later, the Settings row reads "Waiting
-  for Pantalytics" rather than a red count, and the account level and the
-  sign-in refusal say when it is asked next (`waiting_message`).
+  `RETRY_MINUTES` instead of a day later. Linked and not confirmed is one
+  state, `checking()`, on either key: the Settings row, the account page and
+  the Inbox's gate all read "Checking", the last two with Check Again
+  (`action_check_again`) and the time of the next check.
   **A database paired through Mail Pro keeps its key**: no migration moves
   it, nothing changes until pan_apps is connected, and the platform adopts
   the existing installation when pan_apps' heartbeat carries it. A copy is a
@@ -3742,8 +3742,8 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   unfinished), pan_apps keeps it in the session and its return route
   (`/pan_apps/pantalytics/return`) pops it once, and on a copy pan_apps'
   start says `staging`, which the platform accepts for pan_apps as for
-  Mail Pro (`STAGING_PAIRED`). pan_apps already connected, the gate's
-  Connect opens its settings instead of pairing again.
+  Mail Pro (`STAGING_PAIRED`). pan_apps already connected, the gate
+  offers Check Again or the account page instead of pairing again.
   **Release order:** the platform, then pan_apps on every instance, then
   this version, then both `latest_version`s checked; a Mail Pro whose
   pan_apps is not installed is skipped from Odoo's module graph
