@@ -241,7 +241,7 @@ class TestStaging(_FakePlatform, TransactionCase):
             link._heartbeat()
         self.assertEqual(link.status, 'invalid')
         self.assertIn('Connect again', link.last_error)
-        self.assertEqual(self.License.inbox_gate(), {'connected': False, 'pairs': True})
+        self.assertEqual(self.License.inbox_gate()['action'], 'connect')
         self.calls.clear()
         with patch(POST, side_effect=self.staging_server()):
             self.License.action_connect()

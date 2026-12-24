@@ -46,13 +46,13 @@
                              production it is a copy of. -->
                         <button t-if="this.isAdmin" type="button" class="btn btn-primary btn-sm o_mailpro_gate_connect"
                                 t-att-disabled="this.state.connecting"
-                                t-on-click="this.connectPantalytics">Connect to Pantalytics</button>
+                                t-on-click="this.connectPantalytics" t-esc="this.gateButton"/>
                     </div>
                 </div>
                 <div class="o_mailpro_gate d-flex flex-column align-items-center justify-content-center flex-grow-1 text-center">
-                    <h2 class="o_mailpro_gate_title">Not connected to Pantalytics</h2>
-                    <p t-if="this.isAdmin" class="o_mailpro_gate_text">Connect this Odoo with the button above.</p>
-                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to connect it.</p>
+                    <h2 class="o_mailpro_gate_title" t-esc="this.state.gate.title"/>
+                    <p t-if="this.state.gate.note" class="o_mailpro_gate_text" t-esc="this.state.gate.note"/>
+                    <p t-elif="!this.isAdmin" class="o_mailpro_gate_text">Ask your administrator</p>
                 </div>
             </div>
             <!-- No mailbox on the database yet: the way back to the setup
@@ -67,9 +67,8 @@
                     </div>
                 </div>
                 <div class="o_mailpro_gate o_mailpro_gate_no_mailbox d-flex flex-column align-items-center justify-content-center flex-grow-1 text-center">
-                    <h2 class="o_mailpro_gate_title">No mailbox yet</h2>
-                    <p t-if="this.isAdmin" class="o_mailpro_gate_text">Finish the setup with the button above.</p>
-                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to add one.</p>
+                    <h2 class="o_mailpro_gate_title">No Mailbox</h2>
+                    <p t-if="!this.isAdmin" class="o_mailpro_gate_text">Ask your administrator</p>
                 </div>
             </div>
             <t t-else="">

@@ -212,7 +212,7 @@ class ResConfigSettings(models.TransientModel):
         link = self.env['pan.mail.license'].current()
         apps = self.env['pan.apps.link'].current()
         expired = bool(link) and link.pairing_expired()
-        if apps.status == 'active' or _own_key_live(link):
+        if self.env['pan.mail.license']._pan_apps_connected() or _own_key_live(link):
             # pan_apps is the connection (decision 2026-12-10); a database
             # paired through Mail Pro's own Connect keeps its key running
             # until pan_apps connects.
@@ -410,10 +410,11 @@ class ResConfigSettings(models.TransientModel):
                 row['count'] = 1
             else:
                 row['todo'] = True
-        elif self.env['pan.mail.license']._pan_apps_waiting():
-            # Connected, Mail Pro's first answer not in yet: its level says
-            # when it is asked again. Not red: nothing is broken.
-            row['value'] = _('Waiting for Pantalytics')
+        elif self.env['pan.mail.license'].checking() \
+                and not self.env['pan.mail.license'].current().valid_until:
+            # Linked, the first answer not in yet: its level says when it is
+            # asked again. Not red: nothing broke.
+            row['value'] = _('Checking')
         elif self.x_license_status in BROKEN_STATUSES \
                 or self.x_license_sync_blocked or self.x_license_mail_paused:
             row['count'] = 1
@@ -497,8 +498,8 @@ class ResConfigSettings(models.TransientModel):
         License = self.env['pan.mail.license']
         link = License.current()
         apps = self.env['pan.apps.link'].current()
-        if apps.status == 'active' or _own_key_live(link):
-            return link.action_open() if link else License.action_open_pan_apps()
+        if License._pan_apps_connected() or _own_key_live(link):
+            return License.action_open_account()
         if apps.status == 'pending':
             apps.action_check_approval()
             if apps.status == 'pending' and apps.verify_url:

@@ -847,8 +847,8 @@ class Checks:
             if not page.query_selector('.o_mailpro_gate_screen .o_mailpro_topbar .btn-primary'):
                 self.fail('the Inbox gate has no primary button in its bar')
             title = page.query_selector('.o_mailpro_gate_title')
-            if not title or title.inner_text().strip() != 'Not connected to Pantalytics':
-                self.fail('the Inbox gate does not say "Not connected to Pantalytics"')
+            if not title or title.inner_text().strip() != 'Not Connected':
+                self.fail('the Inbox gate does not say "Not Connected"')
             if page.query_selector('.o_mailpro_gate img') or \
                     page.query_selector('.o_mailpro_gate_screen a:has-text("Back to Odoo")'):
                 self.fail('the Inbox gate still draws a logo or a "Back to Odoo"')
@@ -897,17 +897,16 @@ class Checks:
             self.error_free('Inbox connected from its gate')
 
             # A key the answer said no to (no plan): a new pairing is not the
-            # fix, so the same button opens Settings, which says what is.
+            # fix, so the same button opens the account page, which says what is.
             self.call('pan.mail.license', 'write', [link[0]['id']], {'status': 'canceled'})
             page.goto(f'{self.base}/odoo/action-{action}', wait_until='domcontentloaded')
             page.wait_for_selector('.o_mailpro_gate_screen button', timeout=30000)
             page.click('.o_mailpro_gate_screen button')
             try:
-                page.wait_for_selector('div.app_settings_block[data-key=pan_mail_pro]',
-                                       timeout=60000)
+                page.wait_for_selector('.o_mailpro_license', timeout=60000)
             except Exception:
                 self.fail('the Inbox gate on a workspace with no plan does not open '
-                          'the Mail Pro settings')
+                          'the account page')
             self.error_free('Inbox gate with no plan')
         finally:
             page.unroute(f'{approval}**')

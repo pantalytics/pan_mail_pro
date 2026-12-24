@@ -3712,9 +3712,10 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   A carried section answered with neither (too_soon, bad_request, an answer
   pan_apps could not verify) on a row without a key of its own is
   `_pan_apps_waiting()`: `_retry_if_stuck` asks pan_apps again every
-  `RETRY_MINUTES` instead of a day later, the Settings row reads "Waiting
-  for Pantalytics" rather than a red count, and the account level and the
-  sign-in refusal say when it is asked next (`waiting_message`).
+  `RETRY_MINUTES` instead of a day later. Linked and not confirmed is one
+  state, `checking()`, on either key: the Settings row, the account page and
+  the Inbox's gate all read "Checking", the last two with Check Again
+  (`action_check_again`) and the time of the next check.
   **A database paired through Mail Pro keeps its key**: no migration moves
   it, nothing changes until pan_apps is connected, and the platform adopts
   the existing installation when pan_apps' heartbeat carries it. A copy is a
@@ -3742,8 +3743,8 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   unfinished), pan_apps keeps it in the session and its return route
   (`/pan_apps/pantalytics/return`) pops it once, and on a copy pan_apps'
   start says `staging`, which the platform accepts for pan_apps as for
-  Mail Pro (`STAGING_PAIRED`). pan_apps already connected, the gate's
-  Connect opens its settings instead of pairing again.
+  Mail Pro (`STAGING_PAIRED`). pan_apps already connected, the gate
+  offers Check Again or the account page instead of pairing again.
   **Release order:** the platform, then pan_apps on every instance, then
   this version, then both `latest_version`s checked; a Mail Pro whose
   pan_apps is not installed is skipped from Odoo's module graph

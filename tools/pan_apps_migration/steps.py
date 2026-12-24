@@ -315,7 +315,7 @@ def after_upgrade(env):
     check(phase, 'sync_allowed() still yes', License.sync_allowed())
     gate = License.inbox_gate()
     check(phase, 'Inbox gate open', gate.get('connected') is True, gate)
-    check(phase, 'Inbox gate offers no new pairing', gate.get('pairs') is False, gate)
+    check(phase, 'Inbox gate offers no new pairing', gate.get('action') is False, gate)
     check(phase, 'Pantalytics connected for the Microsoft start',
           env['pan.mail.provider']._pantalytics_connected())
     settings_rows(phase, env)

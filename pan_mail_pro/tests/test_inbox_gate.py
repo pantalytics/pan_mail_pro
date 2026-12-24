@@ -100,6 +100,10 @@ class TestInboxGate(_Platform, TransactionCase):
         self.env['pan.apps.entitlement'].sudo().search([]).unlink()
         self.stand_in()
 
+    def assertGate(self, connected, action):
+        gate = self.License.inbox_gate()
+        self.assertEqual((gate['connected'], gate['action']), (connected, action))
+
     def test_connect_starts_pan_apps_pairing_in_this_tab(self):
         """Not a new tab: one opened after the call answers is no longer the
         click, and Brave and Safari block it. And not a pairing of Mail Pro's
@@ -113,52 +117,52 @@ class TestInboxGate(_Platform, TransactionCase):
         self.assertNotIn('staging', self.platform.sent(START)[0])
 
     def test_an_unconnected_instance_shows_the_gate_and_connect_pairs(self):
-        self.assertEqual(self.License.inbox_gate(), {'connected': False, 'pairs': True})
+        self.assertGate(False, 'connect')
 
     def test_an_approved_pairing_is_collected_when_the_inbox_loads(self):
         """Whoever approved and reached the Inbox some other way than the
         link back finds it open: no Check again, nothing to press."""
         self.License.action_connect_open()
         gate = self.License.inbox_gate()
-        self.assertEqual(gate, {'connected': True, 'pairs': False})
+        self.assertEqual((gate['connected'], gate['action']), (True, False))
         self.assertEqual(self.apps().status, 'active')
         self.assertTrue(self.License.carried())
 
     def test_before_approval_the_gate_stays_and_the_pairing_waits(self):
         self.platform.poll = (200, {'status': 'pending'})
         self.License.action_connect_open()
-        self.assertEqual(self.License.inbox_gate(), {'connected': False, 'pairs': True})
+        self.assertGate(False, 'connect')
         self.assertEqual(self.apps().status, 'pending')
 
     def test_an_expired_pairing_is_dropped_and_connect_starts_a_new_one(self):
         self.platform.poll = (410, {'status': 'expired'})
         self.License.action_connect_open()
-        self.assertEqual(self.License.inbox_gate(), {'connected': False, 'pairs': True})
+        self.assertGate(False, 'connect')
         self.assertEqual(self.apps().status, 'not_connected')
 
     def test_an_answer_that_said_no_is_not_paired_again(self):
         """No plan on the workspace: a second pairing gets the same answer.
-        The gate's button opens Settings, which says what to do."""
+        The gate's button opens the account page, which says what to do."""
         self.platform.apps = {'mail_pro': self.platform.signed(
             test_pan_apps_carried.TestPanAppsCarried.entitlement(self, status='canceled'))}
         self.License.action_connect_open()
-        self.assertEqual(self.License.inbox_gate(), {'connected': False, 'pairs': False})
+        self.assertGate(False, 'account')
         self.assertEqual(self.License.current().status, 'canceled')
 
     def test_a_key_of_mail_pros_own_the_answer_said_no_to_is_not_paired_again(self):
         self.License.sudo().create({'status': 'canceled', 'key_encrypted': 'no'})
-        self.assertEqual(self.License.inbox_gate(), {'connected': False, 'pairs': False})
+        self.assertGate(False, 'account')
 
     def test_a_dead_key_is_paired_again(self):
         self.License.sudo().create({'status': 'revoked', 'key_encrypted': 'gone'})
-        self.assertEqual(self.License.inbox_gate(), {'connected': False, 'pairs': True})
+        self.assertGate(False, 'connect')
 
-    def test_connected_pan_apps_opens_its_settings_not_a_second_pairing(self):
+    def test_connected_pan_apps_opens_the_account_page_not_a_second_pairing(self):
         self.License.action_connect_open()
         self.License.inbox_gate()
         calls = len(self.platform.calls)
         action = self.License.action_connect_open()
-        self.assertEqual(action['res_model'], 'res.config.settings')
+        self.assertEqual(action['res_model'], 'pan.mail.license')
         self.assertFalse(self.platform.sent(START)[1:])
         self.assertEqual(len(self.platform.calls), calls)
 
@@ -182,10 +186,10 @@ class TestInboxGate(_Platform, TransactionCase):
         """pan_apps says `staging` on a copy, and only there."""
         self.env['ir.config_parameter'].sudo().set_param('database.is_neutralized', True)
         self.platform.staging = True
-        self.assertEqual(self.License.inbox_gate(), {'connected': False, 'pairs': True})
+        self.assertGate(False, 'connect')
         action = self.License.action_connect_open()
         self.assertEqual(action['url'], APPROVAL)
-        self.assertEqual(self.License.inbox_gate(), {'connected': True, 'pairs': False})
+        self.assertGate(True, False)
         self.assertIs(self.platform.sent(START)[0]['staging'], True)
 
 

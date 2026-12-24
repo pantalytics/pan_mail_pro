@@ -126,7 +126,7 @@ import requests
 
 from odoo import _, api, fields, models, release
 from odoo.exceptions import AccessError, UserError, ValidationError
-from odoo.tools import format_date, format_datetime
+from odoo.tools import format_date, format_datetime, format_time
 from odoo.http import request
 
 from . import encryption_utils
@@ -244,7 +244,7 @@ STATUS_SELECTION = [
     ('trialing', 'Trial'),
     ('past_due', 'Payment Failed'),
     ('canceled', 'No Subscription'),
-    ('revoked', 'Revoked'),
+    ('revoked', 'Disconnected'),
     ('invalid', 'Key Refused'),
 ]
 
@@ -473,11 +473,14 @@ class PanMailLicense(models.Model):
         statuses = dict(self._fields['status']._description_selection(self.env))
         for link in self:
             when = link._when
-            broken = link.status in BROKEN_STATUSES
+            checking = link.checking()
+            # A refusal from before the link was paired again is old news
+            # while the new answer is still to come.
+            broken = link.status in BROKEN_STATUSES and not checking
             # A fact, grey like the others: the red is the reason row below,
             # and the count is on the Settings row that opens this page.
             status = {'key': 'status', 'label': _('Status'),
-                      'value': statuses.get(link.status, ''), 'chevron': False}
+                      'value': self._state_label(), 'chevron': False}
             facts = [
                 status,
                 {'key': 'plan', 'label': _('Plan'), 'value': link.plan or '',
@@ -490,6 +493,8 @@ class PanMailLicense(models.Model):
                  'value': when(link.connected_on), 'chevron': False},
                 {'key': 'last_check', 'label': _('Last Check'),
                  'value': when(link.last_check), 'chevron': False},
+                {'key': 'next_check', 'label': _('Next Check'),
+                 'value': self._next_retry_time() if checking else '', 'chevron': False},
             ]
             if link.message:
                 facts.append({'key': 'message', 'label': _('From Pantalytics'),
@@ -498,16 +503,12 @@ class PanMailLicense(models.Model):
             # Why it is red, first: what Pantalytics last refused, and the
             # status in its own words, with the one row that fixes it.
             reason = []
-            if link.last_error:
+            if link.last_error and not (checking and link.status in BROKEN_STATUSES):
                 reason.append({'key': 'last_error', 'label': link.last_error,
                                'tone': 'danger', 'chevron': False})
             if broken:
                 reason.append({'key': 'status_reason', 'label': statuses.get(link.status, ''),
                                'tone': 'danger', 'chevron': False})
-            elif self._pan_apps_waiting():
-                # Not broken: waiting on the first answer, and when it is asked.
-                reason.append({'key': 'waiting', 'label': self.waiting_message(),
-                               'tone': 'muted', 'chevron': False})
             # Usage and the invoice live at Pantalytics: a row out, named for
             # what is wrong when something is (no plan, a payment that
             # failed, the month's mails used without a card), not a copy of
@@ -553,7 +554,7 @@ class PanMailLicense(models.Model):
                 reason.append(again)
             if reason:
                 groups.insert(0, {'rows': reason})
-            if link.check_again:
+            if link.check_again or checking:
                 actions.append({'key': 'check_again', 'label': _('Check Again'),
                                 'action': True, 'chevron': False})
             if actions:
@@ -593,7 +594,10 @@ class PanMailLicense(models.Model):
         if key == 'check_again' and self._turned_off_in_workspace():
             return self._ask_pan_apps_now()
         if key == 'check_again':
-            return self.action_check_approval()
+            self.action_check_again()
+            if self.checking():
+                return self._notify(self.waiting_message(), 'warning')
+            return False
         if key == 'connect_again' and self._reconnects_pan_apps():
             return self._reconnect_pan_apps()
         if key in ('connect_again', 'connection'):
@@ -863,7 +867,7 @@ class PanMailLicense(models.Model):
         status = link.status if link else 'not_connected'
         tail = _(' Until then incoming mail is not synced and no new mailbox '
                  'can be connected. Sending keeps working.')
-        if self._pan_apps_waiting():
+        if self.checking() and not link.last_error:
             head = self.waiting_message()
         elif status in DEAD_STATUSES and link.last_error and not link.sudo().key_encrypted:
             # Refused through pan_apps (`_take_carried`): its reason, not a key's.
@@ -891,9 +895,7 @@ class PanMailLicense(models.Model):
             head = _('The last check with Pantalytics failed: %s It is retried '
                      'automatically.') % link.last_error
         else:
-            head = _('Pantalytics has not confirmed this Odoo instance yet. It is '
-                     'asked again automatically; Settings, Mail Pro shows the '
-                     'result.')
+            head = self.waiting_message()
         return head + tail
 
     def _check_admin(self):
@@ -969,11 +971,12 @@ class PanMailLicense(models.Model):
         `/pan_apps/pantalytics/return`, with the key collected and nothing
         left to press. The same tab, because a new one opened after this call
         answers is no longer the click, and Brave and Safari block it.
-        pan_apps already connected: its settings, not a second pairing."""
+        pan_apps already connected: the account page, not a second pairing."""
         self._check_admin()
         Apps = self.env['pan.apps.link']
-        if Apps.current().status == 'active':
-            return self.action_open_pan_apps()
+        if self._pan_apps_connected():
+            # Nothing to pair: the page that says what is wrong.
+            return self.action_open_account()
         back = self.env.context.get('pan_mail_back')
         if back is None and request:
             back = _referer_path()
@@ -1004,9 +1007,11 @@ class PanMailLicense(models.Model):
         is still pending gets the key collected here first, the same
         collection the return route makes: whoever approved and reached the
         Inbox by another way than the link back finds it open, with nothing
-        to press. `pairs`: whether Connect, a new pairing, is the fix. On a
-        link holding a key the answer said no to, it is not, and the gate's
-        button opens Settings, which says what is."""
+        to press. `title` is the link's one status (`_state_label`), and
+        `action` what the gate's button does about it: `connect` pairs,
+        `check` asks Pantalytics again (`action_check_again`), `account`
+        opens the account page, on a link holding a key the answer said no
+        to: a new pairing gets the same answer."""
         link = self.current()
         if link:
             link.collect_on_return()
@@ -1018,11 +1023,18 @@ class PanMailLicense(models.Model):
             except UserError as error:
                 _logger.info('[License] collecting pan_apps\' key: %s', error)
             link = self.current()
-        return {
-            'connected': bool(link) and link.sync_allowed(),
-            'pairs': apps.status != 'active' and (
-                not link or link.status in PAIRING_STATUSES),
-        }
+        if link and link.sync_allowed():
+            return {'connected': True, 'action': False, 'title': '', 'note': ''}
+        gate = {'connected': False, 'title': self._state_label(), 'note': ''}
+        if self.checking():
+            gate.update(action='check',
+                        note=_('Next check: %s') % self._next_retry_time())
+        elif not self._pan_apps_connected() and (
+                not link or link.status in PAIRING_STATUSES):
+            gate['action'] = 'connect'
+        else:
+            gate['action'] = 'account'
+        return gate
 
     def action_check_approval(self):
         """Collect the key once the admin has approved in their browser.
@@ -1168,6 +1180,51 @@ class PanMailLicense(models.Model):
         return self.env['pan.apps.link'].entitlement(CARRIED_CODE) is not None
 
     @api.model
+    def checking(self):
+        """Linked to Pantalytics, and neither confirmed nor refused: the
+        answer never came, or it lapsed. The one question behind "Checking"
+        on the Settings card, the account page, the Inbox's gate and the
+        refusals, so no two of them can disagree."""
+        link = self.current()
+        if link and link.is_entitled():
+            return False
+        if link and link.sudo().key_encrypted and link.status in ENTITLED_STATUSES:
+            return True
+        return self._pan_apps_waiting()
+
+    @api.model
+    def _state_label(self):
+        """The link's one status, in the words every screen shows."""
+        link = self.current()
+        if self.checking():
+            return _('Checking')
+        if link and link.status not in PAIRING_STATUSES:
+            return dict(self._fields['status']._description_selection(self.env))[link.status]
+        if self.env['pan.apps.link'].current().status == 'pending':
+            return _('Waiting for Approval')
+        return dict(self._fields['status']._description_selection(self.env))[
+            link.status or 'not_connected']
+
+    @api.model
+    def action_check_again(self):
+        """Check Again: ask Pantalytics now, whatever the retry clock says,
+        and answer with the gate's new state (`inbox_gate`)."""
+        self._check_admin()
+        link = self.current()
+        if self._pan_apps_waiting():
+            self._ask_pan_apps_now()
+        elif link:
+            link.action_check_approval()
+        return self.inbox_gate()
+
+    @api.model
+    def action_open_account(self):
+        """The account page. The row is made when a first heartbeat failed
+        before it could leave one: the page is where Check Again is."""
+        self._check_admin()
+        return (self.current() or self.sudo().create({})).action_open()
+
+    @api.model
     def _pan_apps_connected(self):
         link = self.env['pan.apps.link'].current()
         return bool(link) and link.status == 'active' and self._pan_apps_belongs_here(link)
@@ -1230,24 +1287,33 @@ class PanMailLicense(models.Model):
         link = self.current()
         if link and (link.sudo().key_encrypted or link.is_entitled()):
             return False
-        return self._pan_apps_connects() and not self.carried()
+        return self._pan_apps_connected() and self._pan_apps_connects() \
+            and not self.carried()
 
     @api.model
     def _next_retry(self):
         """When `_retry_if_stuck` asks again: RETRY_MINUTES after the last
-        attempt, which `_carried_section` stamps on the row."""
+        attempt, which `_carried_section` stamps on the row. Before the
+        first section the clock is the last ask (`_ask_pan_apps`)."""
         link = self.current()
         now = fields.Datetime.now()
-        if not link or not link.last_check or self._pan_apps_owes_a_section():
+        if self._pan_apps_owes_a_section():
+            asked = self._asked_pan_apps_at()
+            return max(now, asked + timedelta(minutes=RETRY_MINUTES)) if asked else now
+        if not link or not link.last_check:
             return now
         return max(now, link.last_check + timedelta(minutes=RETRY_MINUTES))
 
     @api.model
     def waiting_message(self):
-        """The one line a customer waiting on the first answer reads."""
-        return _('Pantalytics has not confirmed Mail Pro for this Odoo instance '
-                 'yet. It is asked again automatically at %s.') % self._when(
-                     self._next_retry())
+        """The one line a customer waiting on an answer reads."""
+        return _('Pantalytics is checking Mail Pro. Next check: %s') % \
+            self._next_retry_time()
+
+    @api.model
+    def _next_retry_time(self):
+        """The clock time only: it is minutes away."""
+        return format_time(self.env, self._next_retry(), time_format='short')
 
     @api.model
     def _pan_apps_status(self):
@@ -1280,7 +1346,7 @@ class PanMailLicense(models.Model):
                 'res_model': 'res.config.settings',
                 'view_mode': 'form',
                 'target': 'inline',
-                'context': {'module': 'general_settings', 'bin_size': False},
+                'context': {'module': 'pan_apps', 'bin_size': False},
             }
         return self.action_connect_open()
 

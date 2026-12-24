@@ -445,10 +445,10 @@ export class ConversationView extends Component {
             // links reads it, and so does the tour, which only teaches
             // linking to somebody who can (#401).
             canLink: Boolean(session.pan_mail_can_link),
-            // Whether the gate's Connect starts a pairing (`inbox_gate`), and
-            // whether one is being asked for, so a second press does not
-            // start a second.
-            gatePairs: true,
+            // What the gate says and what its button does (`inbox_gate`), and
+            // whether it is doing it, so a second press does not start a
+            // second.
+            gate: { action: "connect", title: "", note: "" },
             connecting: false,
             error: "",
             // The banner says what broke, not only that something did, and
@@ -545,7 +545,7 @@ export class ConversationView extends Component {
             } else {
                 const gate = await this.orm.call("pan.mail.license", "inbox_gate", []);
                 this.state.connected = gate.connected;
-                this.state.gatePairs = gate.pairs;
+                this.state.gate = gate;
             }
             if (!this.state.connected) {
                 this.state.loading = false;
@@ -624,19 +624,31 @@ export class ConversationView extends Component {
      *  button opened Settings, where a second Connect button and "Not
      *  connected" read as if the first click had failed.
      *
-     *  A link holding a key the answer said no to (no plan, a lapsed
-     *  answer) is not fixed by a new pairing: Settings says what is. */
+     *  Linked and not confirmed yet: the button asks Pantalytics again, here.
+     *  A link the answer said no to (no plan) is not fixed by a new pairing:
+     *  the account page says what is. */
     async connectPantalytics() {
-        if (!this.state.gatePairs) {
-            this.openConnectSettings();
-            return;
-        }
         if (this.state.connecting) {
             return;
         }
         this.state.connecting = true;
         const { pathname, search, hash } = browser.location;
         try {
+            if (this.state.gate.action === "check") {
+                const gate = await this.orm.call("pan.mail.license", "action_check_again", []);
+                if (gate.connected) {
+                    // The session says not connected until the page loads.
+                    browser.location.reload();
+                } else {
+                    this.state.gate = gate;
+                }
+                return;
+            }
+            if (this.state.gate.action === "account") {
+                await this.action.doAction(
+                    await this.orm.call("pan.mail.license", "action_open_account", []));
+                return;
+            }
             const action = await this.orm.call("pan.mail.license", "action_connect_open", [], {
                 context: { pan_mail_back: pathname + search + hash },
             });
@@ -644,6 +656,14 @@ export class ConversationView extends Component {
         } finally {
             this.state.connecting = false;
         }
+    }
+
+    get gateButton() {
+        return {
+            connect: _t("Connect to Pantalytics"),
+            check: _t("Check Again"),
+            account: _t("Pantalytics Account"),
+        }[this.state.gate.action];
     }
 
     /** Settings, Mail Pro: the same URL the OAuth controller and the mailbox
