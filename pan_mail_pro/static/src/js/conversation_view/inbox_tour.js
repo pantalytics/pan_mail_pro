@@ -70,12 +70,12 @@ function steps() {
     if (!document.querySelector(".o_mailpro_inbox")) {
         return [];
     }
-    const record = _t("Every conversation sits on an Odoo record. Your reply lands in its chatter.");
-    const link = _t("Wrong record? Link it to another one. The rest of the conversation follows.");
+    const record = _t("The linked Odoo record");
+    const link = _t("Link to another record");
     const contact = markup(_t(
-        "Mail that matched no other record is linked to the sender's contact. Find it under <b>Linked to a contact</b>."
+        "Mail on the contact only: <b>Linked to a contact</b>"
     ));
-    const search = _t("Search this folder by sender, subject or a word in the mail.");
+    const search = _t("Search by sender, subject or text");
     return [
         // A monitor, in the issue's order.
         {

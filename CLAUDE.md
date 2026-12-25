@@ -85,7 +85,7 @@ Docs, `tools/` and CI sit at the repository root around it (ARCHITECTURE.md
 | `models/pan_mail_draft.py` | The one thing the Inbox stores: a saved composer, on the record its mail will be sent from, private to its author. Not the provider's draft -- see ARCHITECTURE.md §1 |
 | `models/pan_mail_conversation.py` | The read side of the Inbox, open to every internal user: the RPC methods behind the screen, no table, no sudo for an answer. `conversation_messages()` is the one the chevron in the conversation list unfolds, and it returns three fields per mail rather than a body |
 | `static/src/js/conversation_view/conversation_view.js` | The Inbox itself: four panes (**mailbox list, conversation list, conversation, Odoo record** -- the names are fixed in ARCHITECTURE.md §1), one client action, the tab strip (Mail / Mail + notes / Files / Activities) that replaced the record pane's chatter, the Followers button at its end that opens the chatter's own follower list, the chevron in the conversation list that unfolds a conversation into its own mails and opens the pane on the one you pick, and Odoo's own `SearchBar` over the top: the filters are a search view (`view_pan_mail_inbox_search`), what it produces is a domain over `mail.message` |
-| `static/src/js/chatter_door.js` | Door 1: **Open in mail** in Odoo's own chatter, on a record that carries an emailed message. Counts the record's threads, then opens the Inbox on the conversation or on the record's list |
+| `static/src/js/chatter_door.js` | Door 1: **Open in Inbox** in Odoo's own chatter, on a record that carries an emailed message. Counts the record's threads, then opens the Inbox on the conversation or on the record's list |
 | `static/src/js/conversation_view/use_panes.js` | How wide each pane is, which ones are folded away (the mailbox list from a round button in the top bar left of New Email, the conversation list and the Odoo record from a round button on their own divider), and whether the record has the screen to itself. Dragged, keyboard-resizable, stored in the browser -- except the zoom, which is a reading mode and not a preference, and which slides the record over the other three panes rather than replacing them (`--mailpro-zoom-from` is where it starts, measured by the screen), and the window's shape: below 1400px the conversation and the Odoo record take turns in one column, swapped from the record's divider button; below 768px every pane takes turns and the mailbox list is a drawer. A folded pane stays in the DOM at no width so the fold animates |
 | `static/src/js/conversation_view/inbox_tour.js` | The Inbox's tour (#393): Odoo's own `web_tour`, four steps on how mail and records are linked, offered once per user the first time the list has mail (`web_tour.tour` row in `data/web_tour_tour.xml`), and again from the "?" beside the search. Steps advance on a click, never on Next: that is 19.0's tour |
 | `static/src/js/conversation_view/swipe.js` | The phone's swipe between panes: right is back, left is the Odoo record. The pane follows the finger, then commits or springs back; the browser's edge gesture and a mail that scrolls sideways are left alone |
@@ -775,9 +775,9 @@ After every `/compact`, update the **Lessons Learned** section below with new in
 ### A copy connects, and its answer keeps it a copy (19.0.33.2.0)
 
 - **A gate that is the module's off switch needed one exception, and it is
-  a function, not a flag.** The Pantalytics key and the device token are
-  Fernet like every credential, so `decrypt_value` refused them on a copy
-  and a copy could never pair. An `on_copy=True` keyword would be one
+  a function, not a flag.** The Pantalytics key is
+  Fernet like every credential, so `decrypt_value` refused it on a copy
+  and a copy could never report in. An `on_copy=True` keyword would be one
   argument away from reading a refresh token on staging.
   `decrypt_link_secret` is its own name, and `tests/test_staging.py` fails
   when anything but the license calls it (it greps for the call, not the
@@ -826,7 +826,7 @@ After every `/compact`, update the **Lessons Learned** section below with new in
   #370's Microsoft way back. No platform change, no timer.
 - **A path the platform fixes is a place the session remembers.** The
   return URL is scheme, host and one fixed path, so nothing the Odoo puts in
-  the start call survives the trip. `CONNECT_BACK_KEY` holds the screen,
+  the start call survives the trip. pan_apps' `CONNECT_BACK_KEY` holds the screen,
   `_safe_back` checks it on the way out, and it is popped, so a second visit
   to the return route lands on Settings again.
 - **A new pairing is not the fix for every closed gate.** The gate shows on
@@ -909,8 +909,8 @@ After every `/compact`, update the **Lessons Learned** section below with new in
   logged `cannot execute INSERT in a read-only transaction` before Odoo
   retried on a read/write cursor. It worked, and it read as broken to
   anyone who opens the log. A read never mints the key now
-  (`generate=False`): a link that can say yes to improving was connected,
-  and connecting encrypts the device token, so the key is already there.
+  (`generate=False`): a link that can say yes to improving has a mailbox
+  signed in, and that credential minted the key.
   No hook, no migration, no state for an env-var key to disagree with.
 - **An ERROR in the log is not in the summary.** The retry made the test
   pass, so the summary said 0 errors. `tools/ci_assert_tests.sh` now fails

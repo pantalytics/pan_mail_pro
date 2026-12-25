@@ -91,7 +91,7 @@ class TestConnectBanner(TransactionCase):
         self._set_up_provider()
         real_gate = self.user.with_context(pan_mail_pro_real_gate=True)
         self.assertFalse(real_gate._pan_mail_should_prompt_connect())
-        with self.assertRaisesRegex(UserError, 'Connect this Odoo instance'):
+        with self.assertRaisesRegex(UserError, 'Not connected to Pantalytics'):
             real_gate.action_connect_mailbox('gmail')
         self.env['pan.mail.license'].sudo().create({
             'status': 'active', 'valid_until': fields.Datetime.now() + timedelta(days=1)})
@@ -112,11 +112,15 @@ class TestConnectBanner(TransactionCase):
         self.assertNotIn('Settings', blocker)
 
     def test_an_administrator_is_sent_to_the_setup(self):
-        self.assertIn('Settings > Mail Pro', self.user.x_pan_mail_connect_blocker)
+        self.assertTrue(self.user.x_pan_mail_finish_setup)
+        self.assertEqual(self.user.action_pan_mail_finish_setup()['url'],
+                         '/odoo/settings#pan_mail_pro')
+        self.assertFalse(self.user.with_user(self.user).x_pan_mail_finish_setup)
 
     def test_a_password_provider_names_the_account(self):
         self._set_up_provider(provider='imap', client_id=False, client_secret=False)
-        self.assertIn('IMAP/SMTP', self.user.x_pan_mail_connect_blocker)
+        self.assertEqual(self.user.x_pan_mail_connect_blocker, 'Set by an administrator')
+        self.assertFalse(self.user.x_pan_mail_finish_setup)
 
     def test_nothing_blocks_a_ready_instance(self):
         self._set_up_provider()

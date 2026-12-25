@@ -110,12 +110,12 @@ class TestPanAppsConnection(TransactionCase):
 
     def test_a_refused_own_key_without_pan_apps_says_so_as_before(self):
         self.own_key(status='invalid')
-        with self.assertRaisesRegex(Exception, 'no longer recognises'):
+        with self.assertRaisesRegex(Exception, 'Key refused'):
             self.start(own=_response(401, {'status': 'invalid'}))
 
     def test_pan_apps_not_connected_starts_nothing(self):
         self.pan_apps(status='pending')
-        with self.assertRaisesRegex(Exception, 'Pantalytics Account'):
+        with self.assertRaisesRegex(Exception, 'Not connected to Pantalytics'):
             self.start()
         self.assertFalse(self.own_calls or self.apps_calls)
         self.assertFalse(self.env['pan.mail.provider']._pantalytics_connected())
@@ -130,17 +130,17 @@ class TestPanAppsConnection(TransactionCase):
 
     # --- gap 2: the Pantalytics Account row ------------------------------------
 
-    def test_pan_apps_connected_reads_connected_and_opens_its_settings(self):
+    def test_pan_apps_connected_reads_connected_and_opens_the_account_page(self):
         """Before Mail Pro's first answer through it there is no row of Mail
-        Pro's own: the row opens pan_apps' settings, not a pairing."""
+        Pro's own: the row opens the account page, not a pairing."""
         self.pan_apps()
         settings = self.env['res.config.settings'].create({})
         self.assertEqual(settings.x_license_state, 'connected')
         Apps = type(self.env['pan.apps.link'])
         with patch.object(Apps, 'action_connect', side_effect=AssertionError('paired again')):
             action = settings.action_open_row('account')
-        self.assertEqual((action['res_model'], action['context']['module']),
-                         ('res.config.settings', 'general_settings'))
+        self.assertEqual((action['res_model'], action['res_id']),
+                         ('pan.mail.license', self.License.current().id))
 
     def test_the_row_names_the_workspace_pan_apps_answered_for(self):
         self.pan_apps()
@@ -154,7 +154,7 @@ class TestPanAppsConnection(TransactionCase):
         rows = json.loads(link.rows)['groups'][-1]['rows']
         self.assertEqual([(r['key'], r['value']) for r in rows], [('connection', 'Connected')])
         self.assertEqual(link.action_open_row('connection')['context']['module'],
-                         'general_settings')
+                         'pan_apps')
 
     def test_nothing_connected_opens_pan_apps_connect_not_mail_pro_s(self):
         self.assertEqual(self.account_row()['value'], 'Set Up')

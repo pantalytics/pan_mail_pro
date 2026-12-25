@@ -168,10 +168,10 @@ class TestFailedMail(FailedMailCase):
 
     def test_the_texts_name_the_retry_that_exists(self):
         menu = self.env.ref('mail.menu_mail_mail')
-        path = menu.complete_name.replace('/', ' → ')
+        path = menu.complete_name.replace('/', ' > ')
         self.assertIn(path, self.env['mail.mail']._retry_hint(), 'a mail with no envelope')
         mail = self._mail()
-        where = path if 'mail.resend.message' in self.env else 'Retry behind the red envelope'
+        where = path if 'mail.resend.message' in self.env else 'Try Again behind the red envelope'
         self.assertIn(where, mail._retry_hint())
         self.external_partner.email = 'klant@@customer'
         self._send(mail)
@@ -290,7 +290,7 @@ class TestRetryButton(FailedMailCase):
         lost = self._mail()
         self._send(lost, error='Connection unexpectedly closed: timed out', not_sent=False)
         self.assertIn('may have arrived', lost.failure_reason)
-        self.assertNotIn('Retry', lost.failure_reason)
+        self.assertNotIn('Try Again', lost.failure_reason)
         raised = self._mail()
         with patch.object(self.client, 'send_message', side_effect=TimeoutError('timed out')), \
                 mute_logger(MAIL_LOG):

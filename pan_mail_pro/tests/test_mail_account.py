@@ -221,7 +221,7 @@ class TestMailAccount(TransactionCase):
             'email': 'first@test.local', 'provider': 'outlook', 'user_id': self.user.id,
             'refresh_token': 'first-refresh', 'access_token': 'first-access',
         })
-        with self.assertRaisesRegex(UserError, 'connected as first@test.local'):
+        with self.assertRaisesRegex(UserError, 'Connected as first@test.local'):
             self.Account._store_tokens(
                 'outlook', self.user, 'second@test.local', 'second-access', 'second-refresh', False)
         account.invalidate_recordset()

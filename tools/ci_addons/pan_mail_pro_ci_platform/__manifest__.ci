@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-# The Pantalytics platform's pairing starts (Mail Pro's own and pan_apps'),
-# for the UI check.
+# The Pantalytics platform's pairing start (pan_apps'), for the UI check.
 #
 # The Inbox's gate connects by itself (pan_mail_pro#380): Odoo's server asks
 # the platform for a pairing, and the browser opens the approval page it names.

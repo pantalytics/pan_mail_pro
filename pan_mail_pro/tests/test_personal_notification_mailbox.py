@@ -160,6 +160,6 @@ class TestMailboxFormOnePage(MailProTestCase):
         self.shared_mailbox.invalidate_recordset(['access_ids', 'status_message'])
         self.assertEqual(
             self.shared_mailbox.status_message,
-            'Exchange refused it. Allow that sign-in to send as this address in '
+            'Exchange refused it. Allow Send As for the sign-in in '
             'your mail admin.')
         self.assertNotIn('check again', self.shared_mailbox.status_message)

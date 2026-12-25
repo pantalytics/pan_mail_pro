@@ -19,21 +19,15 @@
             <div style="margin: 0px; padding: 0px; font-size: 13px;">
                 <p>Hello <t t-out="object.name or ''">Colleague</t>,</p>
                 <p>
-                    <t t-out="object.company_id.name or ''">Your company</t> now sends and
-                    receives email from Odoo through your own mailbox. Connect your account
-                    once and everything you send from Odoo goes out from your own address.
+                    Connect your mailbox to send and receive email in Odoo.
                 </p>
                 <div style="margin: 16px 0px;">
                     <a t-attf-href="{{ object.get_base_url() }}/mail_pro/connect"
                        style="background-color: #714B67; padding: 8px 16px; text-decoration: none;
                               color: #fff; border-radius: 5px; display: inline-block;">
-                        Connect my mailbox
+                        Connect Mailbox
                     </a>
                 </div>
-                <p style="color: #888888; font-size: 12px;">
-                    You will be asked to sign in with your email account and approve access.
-                    Odoo stores no password — only a token you can revoke at any time.
-                </p>
             </div>
         </field>
     </record>

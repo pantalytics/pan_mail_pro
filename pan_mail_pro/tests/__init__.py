@@ -65,6 +65,7 @@ from . import test_mailbox_heartbeat
 from . import test_license
 from . import test_pan_apps_carried
 from . import test_inbox_gate
+from . import test_checking
 from . import test_mail_limit
 from . import test_rpc_surface
 from . import test_recipient_split

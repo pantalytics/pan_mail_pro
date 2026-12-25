@@ -276,12 +276,13 @@ class PanMailMailbox(models.Model):
     # filter on it. It is not what the mailbox *is*, so it is not on screen
     # (#371). The column keeps its technical name: renaming a stored field
     # breaks every database that restarts on the new code before `-u`.
+    # Personal: only the owner sends from it, with their own sign-in. Shared:
+    # anyone may send from it.
     mailbox_type = fields.Selection([
         ('personal', 'Personal'),
         ('shared', 'Shared'),
     ], string='Sending policy', compute='_compute_mailbox_type', store=True, readonly=True,
-        help='Personal: only the owner sends from it, with their own sign-in. '
-             'Shared: anyone may send from it.')
+        help='Personal: only the owner sends from it. Shared: anyone may send from it.')
 
     # What the mailbox is at Microsoft 365 or Google, and nothing of Mail
     # Pro's own: `address_kind` through `ADDRESS_KIND_TYPES`. Before the
@@ -298,29 +299,31 @@ class PanMailMailbox(models.Model):
     # does the job says the same thing without the exception.
     # Named for the model it is not: `mail.mail.is_notification` is Odoo's own
     # flag for "this mail is a notification", and the two meet in mail_mail.py.
+    # System emails — user invitations, password resets, activity reminders —
+    # are sent from this mailbox. Exactly one mailbox has this ticked.
     is_notification_mailbox = fields.Boolean(
         string='Notification Mailbox',
         default=False,
         tracking=True,
-        help='System emails — user invitations, password resets, activity '
-             'reminders — are sent from this mailbox. Exactly one mailbox has '
-             'this ticked.',
+        help='Sends system emails: invitations, password resets, reminders. One mailbox only.',
     )
 
+    # Owner of their own address: this is their personal mailbox. Owner of any
+    # other address: their sign-in reads and sends it (Microsoft 365). On
+    # Google, sign in as the address itself instead.
     owner_user_id = fields.Many2one(
         'res.users',
         string='Owner',
         tracking=True,
         domain="[('x_pan_mail_connected', '=', True)]",
-        help='Owner of their own address: this is their personal mailbox. '
-             'Owner of any other address: their sign-in reads and sends it '
-             '(Microsoft 365). On Google, sign in as the address itself instead.',
+        help='This user signs in for the mailbox.',
         index=True
     )
+    # The address is the owner's own, so whoever connected it owns it and the
+    # form does not show the owner.
     owner_is_address = fields.Boolean(
         compute='_compute_owner_is_address',
-        help='The address is the owner\'s own, so whoever connected it owns it '
-             'and the form does not show the owner.')
+        help="The address is the owner's own.")
 
     @api.depends('owner_user_id', 'owner_user_id.email', 'owner_user_id.login',
                  'owner_user_id.x_pan_mail_account_ids.email',
@@ -583,13 +586,14 @@ class PanMailMailbox(models.Model):
     # run last succeed" is `last_check_date`; the Runs level reads
     # `pan.mail.sync.run`. Labelled for what it is, because its old label
     # ("Last synced") was read as the second question in the database.
+    # Date of the newest message read from the inbox: the point the next run
+    # reads from. It does not move on a run that finds no new mail; see 'Last
+    # checked' for that.
     last_sync_date = fields.Datetime(
         string='Newest mail read',
         readonly=True,
         compute='_compute_sync_state', inverse='_inverse_sync_state',
-        help='Date of the newest message read from the inbox: the point the '
-             'next run reads from. It does not move on a run that finds no '
-             "new mail; see 'Last checked' for that."
+        help='Date of the newest message read from the inbox.'
     )
     # One cursor per folder. A single cursor across both had to be the minimum
     # of the two so the quieter folder was never skipped, which meant a mailbox
@@ -597,13 +601,13 @@ class PanMailMailbox(models.Model):
     # re-read months of inbox every minute. Empty means "no cursor of its own
     # yet": the Sent scan then resumes from `last_sync_date`, which is where
     # the shared cursor left it.
+    # Timestamp of the last message read from the Sent folder. Kept apart from
+    # 'Newest mail read' so a quiet folder cannot hold the other one back.
     last_sent_sync_date = fields.Datetime(
         string='Sent folder synced',
         readonly=True,
         compute='_compute_sync_state', inverse='_inverse_sync_state',
-        help="Timestamp of the last message read from the Sent folder. Kept "
-             "apart from 'Newest mail read' so a quiet folder cannot hold the "
-             "other one back."
+        help='Timestamp of the last message read from the Sent folder.'
     )
     # The heartbeat, and the only field on this model that means "we looked".
     # The two cursors above are the date of the newest message read, so on a
@@ -612,24 +616,26 @@ class PanMailMailbox(models.Model):
     # minute. A cursor answers "when did mail last arrive"; nothing answered
     # "when did we last check", so the screen could not say a mailbox was fine
     # and put two buttons there instead.
+    # When this mailbox last completed a sync run, whether or not there was
+    # anything to read. Kept apart from 'Newest mail read', which is the date
+    # of the newest message read.
     last_check_date = fields.Datetime(
         string='Last checked',
         readonly=True,
         copy=False,
         compute='_compute_sync_state', inverse='_inverse_sync_state',
-        help="When this mailbox last completed a sync run, whether or not "
-             "there was anything to read. Kept apart from 'Newest mail read', "
-             "which is the date of the newest message read."
+        help='When the last sync run finished.'
     )
+    # Where a new conversation in this mailbox lands: the alias of a team, a
+    # Documents folder or a journal, as Odoo's own mail gateway would route
+    # it. Empty: the sender's contact. Replies always follow their
+    # conversation.
     alias_id = fields.Many2one(
         'mail.alias',
         string='Routing',
         tracking=True,
         domain="[('alias_name', '!=', False)]",
-        help="Where a new conversation in this mailbox lands: the alias of a "
-             "team, a Documents folder or a journal, as Odoo's own mail "
-             "gateway would route it. Empty: the sender's contact. Replies "
-             "always follow their conversation."
+        help="New conversations go to this alias. Empty: the sender's contact."
     )
     # The Routing row's red word: an alias only routes a *new*
     # conversation, and below `contacts` none comes in. Said on the row
@@ -661,10 +667,11 @@ class PanMailMailbox(models.Model):
     # address it goes to, and the message it is on the contact of that
     # address. The reply is a later message on the same contact
     # (`_test_mail_reply`); nothing else is kept.
+    # An address outside the company, one you can reply from: the test mail
+    # goes there, and the reply proves mail comes back in.
     test_mail_to = fields.Char(
         string='Send To',
-        help='An address outside the company, one you can reply from: the test '
-             'mail goes there, and the reply proves mail comes back in.')
+        help='An address outside the company that you can reply from.')
     test_mail_message_id = fields.Many2one(
         'mail.message', string='Test Mail', ondelete='set null', readonly=True,
         copy=False)
@@ -673,31 +680,32 @@ class PanMailMailbox(models.Model):
         readonly=True,
         help='Error message from last failed sync attempt'
     )
+    # Reset by the first run that succeeds. Once it reaches the escalation
+    # limit the mailbox goes to Error and a person has to look at it.
     sync_failure_count = fields.Integer(
         string='Consecutive Sync Failures',
         readonly=True,
         copy=False,
         default=0,
-        help='Reset by the first run that succeeds. Once it reaches the '
-             'escalation limit the mailbox goes to Error and a person has to '
-             'look at it.',
+        help='Reset by the next successful sync.',
     )
+    # After a failed run the cron waits until this time before it reads the
+    # mailbox again, longer after every failure, at most an hour. Cleared by
+    # the first run that succeeds. Run Now does not wait.
     sync_retry_at = fields.Datetime(
         string='Next Try',
         readonly=True,
         copy=False,
-        help='After a failed run the cron waits until this time before it '
-             'reads the mailbox again, longer after every failure, at most an '
-             'hour. Cleared by the first run that succeeds. Run Now does not '
-             'wait.',
+        help='Next sync after a failure.',
     )
 
+    # When this mailbox last asked its provider which messages are unread.
+    # Throttles the refresh the Inbox asks for on every visit.
     read_state_synced = fields.Datetime(
         string='Read State Refreshed',
         readonly=True,
         copy=False,
-        help='When this mailbox last asked its provider which messages are '
-             'unread. Throttles the refresh the Inbox asks for on every visit.',
+        help='When the read state was last refreshed.',
     )
 
     # A shared address that is its own account at a provider with a sign-in
@@ -893,11 +901,11 @@ class PanMailMailbox(models.Model):
             # planned in Odoo before it exists at the provider.
             return _('Create it in your mail admin, then Check Now.')
         if self.address_kind in ('resource', 'alias'):
-            return _('Use the address of a real mailbox.')
+            return _('Use a real mailbox address.')
         if any(row.can_read == 'no' for row in rows):
-            return _('Give that sign-in access to the mailbox in your mail admin.')
+            return _('Give the sign-in access in your mail admin.')
         if any(row.can_send == 'no' for row in rows):
-            return _('Allow that sign-in to send as this address in your mail admin.')
+            return _('Allow Send As for the sign-in in your mail admin.')
         return False
 
     def _access_sentence(self):
@@ -976,8 +984,7 @@ class PanMailMailbox(models.Model):
                 record.status_message = failure_text(failure_kind(record.error_message))[1]
             elif record._sync_is_stale():
                 record.status_message = _(
-                    'No completed check since %s. The sync runs every minute, '
-                    'so this mailbox is not being read.',
+                    'Not synced since %s.',
                     fields.Datetime.to_string(record.last_check_date),
                 )
             elif record.state == 'draft' and not record._access_problem():
@@ -1060,9 +1067,7 @@ class PanMailMailbox(models.Model):
         self.write(vals)
         if count == SYNC_FAILURE_LIMIT:
             self._tell_owner_and_managers(_(
-                'Mail Pro could not read this mailbox %(count)s times in a row. '
-                'It keeps trying, at most once an hour, and picks up the mail it '
-                'missed as soon as it gets through. The provider said: %(reason)s',
+                '%(count)s syncs failed. Next try within an hour. %(reason)s',
                 count=count, reason=reason))
 
     def _tell_owner_and_managers(self, body):
@@ -1113,7 +1118,8 @@ class PanMailMailbox(models.Model):
             self.write(vals)
         if recovered:
             # The people told it was failing hear that it is not.
-            self._tell_owner_and_managers(_('Mail Pro can read this mailbox again and is picking up the mail it missed.'))
+            self._tell_owner_and_managers(_('Sync resumed. Missed mail is '
+                                            'being imported.'))
 
     # -------------------------------------------------------------------------
     # The mailbox page and its levels (the Mail Pro canvas, 04 to 09)
@@ -1296,7 +1302,8 @@ class PanMailMailbox(models.Model):
         """Turn the sync back on where it stopped: everything since then comes in."""
         self.ensure_one()
         self.write({'sync_enabled': True})
-        self.message_post(body=_('Sync resumed by %s: catching up from where it stopped.',
+        self.message_post(body=_('Sync resumed by %s. Missed mail is being '
+                                 'imported.',
                                  self.env.user.name))
         return True
 
@@ -1310,8 +1317,8 @@ class PanMailMailbox(models.Model):
             vals['last_sent_sync_date'] = now
         self._write_sync_state(vals)
         self.write({'sync_enabled': True})
-        self.message_post(body=_('Sync resumed by %s: only mail from now on; mail that '
-                                 'arrived while it was off stays out of Odoo.',
+        self.message_post(body=_('Sync resumed by %s. Missed mail is not '
+                                 'imported.',
                                  self.env.user.name))
         return True
 
@@ -1622,7 +1629,7 @@ class PanMailMailbox(models.Model):
             if record.active:
                 archive = {'key': 'archive', 'label': _('Archive'), 'destructive': True,
                            'chevron': False,
-                           'confirm': _('Mail Pro stops reading and sending with %s.',
+                           'confirm': _('Sending and receiving stop for %s.',
                                         record.email or _('this mailbox'))}
             else:
                 archive = record._action_row('unarchive', _('Unarchive'))
@@ -1922,9 +1929,7 @@ class PanMailMailbox(models.Model):
             raise UserError(_('Enter the address to send the test mail to.'))
         if self.env['pan.mail.domain'].is_internal(address):
             raise UserError(_(
-                '%s is one of your own domains, and Mail Pro keeps internal mail '
-                'out of Odoo. Use an address outside the company, such as a '
-                'personal one.', address))
+                '%s is an internal domain. Use an address outside the company.', address))
         partner = self.env['res.partner'].sudo().with_context(
             active_test=False).search([('email_normalized', '=', address)], limit=1) \
             or self.env['res.partner'].sudo().create({'name': address, 'email': address})
@@ -1934,8 +1939,7 @@ class PanMailMailbox(models.Model):
             pan_mail_test_mail=True,
         ).message_post(
             subject=_('Mail Pro Test Mail'),
-            body=_('This mail was sent from Odoo through %s. Reply to it: the '
-                   'reply comes back in on this contact.', self.email),
+            body=_('Test mail from %s. Reply to test receiving.', self.email),
             partner_ids=[partner.id],
             message_type='comment',
             subtype_xmlid='mail.mt_comment',
@@ -1983,7 +1987,7 @@ class PanMailMailbox(models.Model):
             return False
         self.write({'sync_enabled': True})
         self.env['pan.mail.setup']._finish_first_run()
-        self._message_log(body=_('Sync started, because a mail was sent from this mailbox.'))
+        self._message_log(body=_('Sync started: first mail sent from this mailbox'))
         _logger.info('[Incoming Mail] Sync started for %s after its first sent mail', self.email)
         return True
 
@@ -2107,9 +2111,8 @@ class PanMailMailbox(models.Model):
                 # IMAP: a shared address is its own account, so there is
                 # nothing an owner could connect on its behalf.
                 return _(
-                    'Shared mailbox "%(email)s" has no credentials of its own. On '
-                    '%(provider)s a shared address is its own account, not a '
-                    'delegation of someone else\'s.',
+                    '%(email)s has no sign-in of its own. %(provider)s needs '
+                    'one for a shared address.',
                     email=self.email, provider=provider,
                 )
             who = sender or self.owner_user_id
@@ -2118,9 +2121,9 @@ class PanMailMailbox(models.Model):
                     'Nobody is connected who could send from shared mailbox "%s".'
                 ) % self.email
             return _(
-                '"%(who)s" has no connected %(provider)s account, so nothing can '
-                'send from shared mailbox "%(email)s". Connect it under My Preferences '
-                '→ Mail Pro, with SendAs rights on that address.',
+                '%(who)s has no connected %(provider)s account to send from '
+                '%(email)s. Connect it under My Preferences > Mail Pro, with '
+                'Send As on that address.',
                 who=who.name, provider=provider, email=self.email,
             )
 
@@ -2178,9 +2181,8 @@ class PanMailMailbox(models.Model):
             # their own mailbox has nothing to press, so the sentence is
             # the way on.
             raise AccessError(_(
-                'Only a mailbox manager may sync or check %(mailbox)s. Ask your '
-                'administrator to do it, or to give you the Mailbox Manager '
-                'role under Settings, Users.',
+                'Only mailbox managers can sync or check %(mailbox)s. Ask your '
+                'administrator.',
                 mailbox=', '.join(self.mapped('email')) or _('this mailbox')))
 
     # -------------------------------------------------------------------------
@@ -2301,9 +2303,7 @@ class PanMailMailbox(models.Model):
 
         if database_is_copy(self.env):
             raise UserError(_(
-                'This Odoo instance is neutralized (a staging or test copy). Syncing '
-                'would read live mail and post notifications back out, so it is '
-                'refused here.'
+                'This Odoo instance is neutralized (staging). Sync is off.'
             ))
 
         setup = self.env['pan.mail.setup']
@@ -2570,8 +2570,8 @@ class PanMailMailbox(models.Model):
         if leaving and not self.search_count(others, limit=1):
             return
         raise UserError(_(
-            '%s sends Odoo\'s notifications. Open the mailbox that takes over, and '
-            'switch on Notification Mailbox under Advanced first.',
+            '%s is the notification mailbox. Switch on Notification Mailbox on '
+            'another mailbox first.',
             ', '.join(self.filtered('is_notification_mailbox').mapped('email'))))
 
     def _check_notification_kept(self, vals):
@@ -2764,7 +2764,8 @@ class PanMailMailbox(models.Model):
                     ('id', '!=', record.id)
                 ]).filtered(lambda other: same(other.email) == wanted)
                 if existing:
-                    raise ValidationError(_('This email address is already registered!'))
+                    raise ValidationError(_('This email address is already in '
+                                            'use.'))
 
     @api.constrains('mailbox_type', 'is_notification_mailbox', 'owner_user_id', 'sync_level', 'provider')
     def _check_owner_required(self):
@@ -2834,9 +2835,8 @@ class PanMailMailbox(models.Model):
                 continue
             if not record.owner_user_id.x_pan_mail_connected:
                 raise ValidationError(_(
-                    'The notification mailbox sends with its owner\'s sign-in, and '
-                    '%(owner)s has not signed in yet. Sign in under Settings → Mail Pro '
-                    '→ Email Provider (or My Preferences → Mail Pro), then save again.',
+                    '%(owner)s has not signed in yet. Sign in under My '
+                    'Preferences > Mail Pro, then save again.',
                     owner=record.owner_user_id.name or _('nobody'),
                 ))
 
@@ -2887,9 +2887,8 @@ class PanMailMailbox(models.Model):
             if record._syncs_more_than_replies() and not record.is_notification_mailbox:
                 if not self.env['mail.mail']._notification_mailbox():
                     raise ValidationError(_(
-                        'A mailbox for system email is required before a mailbox can '
-                        'sync. Connect your own mailbox, or tick "Notification '
-                        'Mailbox" on the mailbox that should send system email.'
+                        'No notification mailbox. Turn on Notification Mailbox '
+                        'on one mailbox first.'
                     ))
 
     @api.constrains('route_to_team', 'alias_id')

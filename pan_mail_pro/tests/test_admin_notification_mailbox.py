@@ -176,7 +176,7 @@ class TestAdminNotificationMailbox(TransactionCase):
             self.assertFalse(self.env['pan.mail.setup'].is_ready())
         self.env['pan.mail.domain'].set_domains([])
         self.assertFalse(self._cron())
-        self.assertIn('still being set up', self.colleague_mailbox.error_message)
+        self.assertIn('Setup not finished', self.colleague_mailbox.error_message)
 
     def test_no_sender_at_all_still_stops(self):
         self._sign_out_admin()
@@ -204,7 +204,7 @@ class TestAdminNotificationMailbox(TransactionCase):
     def test_setup_that_is_open_says_so(self):
         self.env['pan.mail.domain'].set_domains([])
         reason = self.env['pan.mail.setup'].not_ready_error()
-        self.assertIn('still being set up', reason)
+        self.assertIn('Setup not finished', reason)
         self.assertEqual(failure_kind(reason), 'setup_open')
 
     # -- which mail it may send ---------------------------------------------
@@ -220,7 +220,7 @@ class TestAdminNotificationMailbox(TransactionCase):
         self.assertTrue(mail._is_awaiting_notification_mailbox())
         with self.assertRaises(RoutingError) as raised:
             mail._resolve_route()
-        self.assertIn('never mail to people outside the company', str(raised.exception))
+        self.assertIn('only sends system email to colleagues', str(raised.exception))
 
     def test_a_customer_s_password_reset_waits(self):
         portal = self.env['res.users'].with_context(no_reset_password=True).create({
