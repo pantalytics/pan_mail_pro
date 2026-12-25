@@ -62,7 +62,7 @@ _logger = logging.getLogger(__name__)
 # Start Sync was pressed: the first run is over (`first_run_done`).
 FIRST_RUN_DONE_PARAM = 'pan_mail_pro.first_run_done'
 # The internal domains proposed from the sign-in, not saved yet: JSON,
-# `[[domain, on], ...]` (`proposed_domains`).
+# `[[domain, on], ...]` (`_proposed_domains`).
 PROPOSED_DOMAINS_PARAM = 'pan_mail_pro.proposed_domains'
 # The card's rows, and so the first run's steps: Pantalytics Account, Email
 # Provider, Mailboxes.
@@ -313,7 +313,7 @@ class PanMailSetup(models.AbstractModel):
         for the reasons `propose_internal_domain` gives.
         """
         Domain = self.env['pan.mail.domain'].sudo()
-        listed = set(Domain.get_domains())
+        listed = set(Domain._get_domains())
         if not listed or not user.has_group('pan_mail_pro.group_mail_mailbox_manager'):
             return ''
         provider = self.env['pan.mail.provider'].current().provider
@@ -374,7 +374,7 @@ class PanMailSetup(models.AbstractModel):
             [('sync_enabled', '=', True)], limit=1))
 
     @api.model
-    def finish_first_run(self):
+    def _finish_first_run(self):
         """The first run is over, once. The personal mailboxes it held with
         their sync off (a colleague who signed in between Save Domains and
         Start Sync, or the admin's own when another mailbox ended the run)
@@ -406,7 +406,7 @@ class PanMailSetup(models.AbstractModel):
                                ('sync_enabled', '=', False)], limit=1)
 
     @api.model
-    def proposed_domains(self):
+    def _proposed_domains(self):
         """The internal domains proposed from the sign-in, as
         `[(domain, on)]`, while none is saved yet."""
         if self.env['pan.mail.domain'].is_configured():
@@ -441,7 +441,7 @@ class PanMailSetup(models.AbstractModel):
                 if name not in names:
                     names.append(name)
         if names:
-            known = dict(self.proposed_domains())
+            known = dict(self._proposed_domains())
             self._store_proposed([(name, known.get(name, True)) for name in names])
             _logger.info('[OAuth] Proposed %s as the internal domains', ', '.join(names))
         return names
@@ -454,7 +454,7 @@ class PanMailSetup(models.AbstractModel):
     def toggle_proposed_domain(self, name):
         self._check_domains_manager()
         self._store_proposed([(domain, (not on) if domain == name else on)
-                              for domain, on in self.proposed_domains()])
+                              for domain, on in self._proposed_domains()])
 
     def _check_domains_manager(self):
         if not self.env.su and not self.env.user.has_group(
@@ -467,7 +467,7 @@ class PanMailSetup(models.AbstractModel):
         domains, which opens the gate, and the reader's own mailbox is made
         for the first run (`claim_first_mailbox`)."""
         self._check_domains_manager()
-        wanted = [name for name, on in self.proposed_domains() if on]
+        wanted = [name for name, on in self._proposed_domains() if on]
         if not wanted:
             raise UserError(_('Turn on at least one domain.'))
         self.env['pan.mail.domain'].sudo().set_domains(wanted)

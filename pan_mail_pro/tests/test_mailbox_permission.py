@@ -20,7 +20,8 @@ stop it, because it is not a SendAs.
   Those tests use the admin user for exactly that reason.
 - Mail created under `sudo()` — every notification Odoo sends — skips the
   create guard by design. The send-time check catches that case, by asking
-  about the mail's *author* rather than whoever is executing.
+  about whoever *made* the message, and about its author only when Odoo itself
+  made it (`tests/test_sending_user.py`).
 """
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests import tagged
@@ -150,8 +151,7 @@ class TestMailboxPermission(MailProTestCase):
     @mute_logger('odoo.addons.pan_mail_pro.models.mail_mail')
     def test_send_refuses_when_author_may_not_use_mailbox(self):
         """Covers the sudo path, where the create guard deliberately stands
-        aside. Checking the author rather than the executor is what makes this
-        work for mail Odoo created on somebody's behalf.
+        aside. This mail is the superuser's, so its author is who is asked.
 
         This used to reroute to another mailbox instead of refusing, because
         raising from inside the send loop stalled every mail queued behind it.
