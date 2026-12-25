@@ -17,7 +17,7 @@
             <!-- Add Send From field after the email_from field -->
             <xpath expr="//field[@name='email_from']" position="after">
                 <field name="x_send_from_mailbox_id"
-                       placeholder="Select mailbox to send from..."
+                       placeholder="Select a mailbox"
                        invisible="subtype_is_log or x_on_test_instance"
                        domain="['&amp;', ('active', '=', True), ('is_notification_mailbox', '=', False), '|', ('mailbox_type', '=', 'shared'), '&amp;', ('mailbox_type', '=', 'personal'), ('owner_user_id', '=', uid)]"
                        options="{'no_create': True, 'no_open': True}"/>
@@ -25,7 +25,7 @@
                        invisible="not x_on_test_instance or subtype_is_log"/>
                 <div colspan="2" class="text-muted o_mailpro_test_instance"
                      invisible="not x_on_test_instance or subtype_is_log">
-                    This is a test Odoo instance. Every email goes to the test inbox, not to the recipient, so you cannot pick another sender.
+                    Staging. All email goes to the test inbox.
                 </div>
             </xpath>
         </field>

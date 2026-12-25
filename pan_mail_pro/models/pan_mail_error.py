@@ -139,10 +139,11 @@ class PanMailError(models.Model):
 
     code = fields.Char(required=True, index=True, size=MAX_CODE_LENGTH)
     flow = fields.Selection(FLOWS, required=True, index=True)
+    # A warning is a failure the module recovers from on its own, such as a
+    # provider asking it to wait. An error needs a person, or a fix.
     level = fields.Selection(
         [('warning', 'Warning'), ('error', 'Error')], required=True, default='error',
-        help='A warning is a failure the module recovers from on its own, such as a '
-             'provider asking it to wait. An error needs a person, or a fix.')
+        help='Warning: Mail Pro recovers on its own. Error: a person must act.')
     provider = fields.Selection(PROVIDER_SELECTION)
     mailbox_id = fields.Many2one('pan.mail.mailbox', ondelete='set null', index=True)
     account_id = fields.Many2one('pan.mail.account', ondelete='set null')

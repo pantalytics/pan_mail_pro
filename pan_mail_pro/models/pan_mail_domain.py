@@ -198,12 +198,13 @@ class PanMailDomain(models.Model):
     _order = 'name'
     _rec_name = 'name'
 
+    # A domain your company owns, like company.com. Email between your domains
+    # stays out of Odoo.
     name = fields.Char(
         string='Domain',
         required=True,
         index=True,
-        help='A domain your company owns, like company.com. Email between your '
-             'domains stays out of Odoo.',
+        help='A domain your company owns, like company.com.',
     )
 
     @api.depends('name')
@@ -214,7 +215,7 @@ class PanMailDomain(models.Model):
 
     _name_unique = Constraint(
         'UNIQUE(name)',
-        'That domain is already on the list.',
+        'This domain is already on the list.',
     )
 
     @api.model_create_multi
@@ -344,12 +345,8 @@ class PanMailDomain(models.Model):
         if self.is_configured():
             return None
         return _(
-            'No internal email domains are configured. Mail Pro cannot be used '
-            'yet, because without them it cannot tell your colleagues from your '
-            'customers — and every internal email, confidential ones included, '
-            'would be copied into Odoo.\n\n'
-            'Go to Settings → Mail Pro → Internal domains and enter your company '
-            'domains.'
+            'No internal domains. Add your company domains under Settings > '
+            'Mail Pro, or internal email is copied into Odoo.'
         )
 
     # -------------------------------------------------------------------------

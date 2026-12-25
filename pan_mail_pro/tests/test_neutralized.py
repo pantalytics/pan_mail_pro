@@ -123,7 +123,7 @@ class TestNeutralizedDatabase(MailProTestCase):
 
         arch = self.env.ref('pan_mail_pro.view_mail_compose_message_form_inherit').arch
         self.assertIn('subtype_is_log or x_on_test_instance', arch)
-        self.assertIn('Every email goes to the test inbox', arch)
+        self.assertIn('All email goes to the test inbox', arch)
 
         self.env['ir.config_parameter'].sudo().set_param('database.is_neutralized', False)
         self.assertFalse(

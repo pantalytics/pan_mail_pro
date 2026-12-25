@@ -39,7 +39,7 @@ class TestInboxReads(TransactionCase):
     def test_a_reader_who_may_not_post_is_told_where_reply_would_be(self):
         line = re.search(r'<span t-if="this.cannotPost"[^>]*>([^<]+)</span>', self.template)
         self.assertTrue(line, 'no line where Reply would be')
-        self.assertIn('not reply', line.group(1))
+        self.assertIn('Read Only', line.group(1))
         self.assertIn('get cannotPost()', self.js)
         self.assertIn('can_post === false', self.js)
 

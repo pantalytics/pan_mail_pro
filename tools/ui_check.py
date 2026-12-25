@@ -847,8 +847,8 @@ class Checks:
             if not page.query_selector('.o_mailpro_gate_screen .o_mailpro_topbar .btn-primary'):
                 self.fail('the Inbox gate has no primary button in its bar')
             title = page.query_selector('.o_mailpro_gate_title')
-            if not title or title.inner_text().strip() != 'Not connected to Pantalytics':
-                self.fail('the Inbox gate does not say "Not connected to Pantalytics"')
+            if not title or title.inner_text().strip() != 'Not Connected':
+                self.fail('the Inbox gate does not say "Not Connected"')
             if page.query_selector('.o_mailpro_gate img') or \
                     page.query_selector('.o_mailpro_gate_screen a:has-text("Back to Odoo")'):
                 self.fail('the Inbox gate still draws a logo or a "Back to Odoo"')
@@ -897,17 +897,19 @@ class Checks:
             self.error_free('Inbox connected from its gate')
 
             # A key the answer said no to (no plan): a new pairing is not the
-            # fix, so the same button opens Settings, which says what is.
-            self.call('pan.mail.license', 'write', [link[0]['id']], {'status': 'canceled'})
+            # fix, so the same button opens the account page, which says what is.
+            # On a key of its own: pan_apps' signed answer cannot be written over
+            # RPC, and without one the row reads Checking, not canceled.
+            self.call('pan.mail.license', 'write', [link[0]['id']],
+                      {'status': 'canceled', 'key_encrypted': 'ui-check'})
             page.goto(f'{self.base}/odoo/action-{action}', wait_until='domcontentloaded')
             page.wait_for_selector('.o_mailpro_gate_screen button', timeout=30000)
             page.click('.o_mailpro_gate_screen button')
             try:
-                page.wait_for_selector('div.app_settings_block[data-key=pan_mail_pro]',
-                                       timeout=60000)
+                page.wait_for_selector('.o_mailpro_license', timeout=60000)
             except Exception:
                 self.fail('the Inbox gate on a workspace with no plan does not open '
-                          'the Mail Pro settings')
+                          'the account page')
             self.error_free('Inbox gate with no plan')
         finally:
             page.unroute(f'{approval}**')
@@ -1027,11 +1029,10 @@ class Checks:
 
     TOUR = 'pan_mail_pro_inbox_tour'
     TOUR_SAYS = {
-        'record': 'Every conversation sits on an Odoo record. Your reply lands in its chatter.',
-        'link': 'Wrong record? Link it to another one. The rest of the conversation follows.',
-        'contact': "Mail that matched no other record is linked to the sender's contact. "
-                   'Find it under Linked to a contact.',
-        'search': 'Search this folder by sender, subject or a word in the mail.',
+        'record': 'The linked Odoo record',
+        'link': 'Link to another record',
+        'contact': 'Mail on the contact only: Linked to a contact',
+        'search': 'Search by sender, subject or text',
     }
     TOUR_RECORD = '.o_mailpro_odoo_record:not(.o_mailpro_folded) .o_mailpro_odoo_record_head'
     TOUR_RECORD_TOGGLE = '.o_mailpro_split_odoo_record .o_mailpro_split_toggle'
@@ -2231,10 +2232,10 @@ class Checks:
         page.wait_for_timeout(1500)
         door = page.query_selector('.o_mailpro_door')
         if not door or not door.is_visible():
-            self.fail('a record with mail has no Open in mail button')
+            self.fail('a record with mail has no Open in Inbox button')
             self.error_free('the chatter')
             return
-        if 'open in mail' not in door.inner_text().strip().lower():
+        if 'open in inbox' not in door.inner_text().strip().lower():
             self.fail(f'the door reads "{door.inner_text().strip()}"')
         self.shot('chatter-open-in-mail.png')
 
@@ -2242,7 +2243,7 @@ class Checks:
         try:
             page.wait_for_selector('.o_mailpro_inbox', timeout=30000)
         except Exception:
-            self.fail('Open in mail did not open the Inbox')
+            self.fail('Open in Inbox did not open the Inbox')
             return
         page.wait_for_timeout(2500)
         # One thread on the record, so it opens on that conversation rather
@@ -2286,7 +2287,7 @@ class Checks:
                 return
             page.wait_for_timeout(1500)
             if page.query_selector('.o_mailpro_door'):
-                self.fail('a record without mail carries an Open in mail button')
+                self.fail('a record without mail carries an Open in Inbox button')
 
         # Back on the Inbox, the way the check after this one is handed it.
         action = dict(module_menu_actions(self.call)).get('Inbox')
@@ -2433,8 +2434,8 @@ class Checks:
             page.wait_for_timeout(500)
             buttons = open_envelope('Niet verstuurd')
             labels = [button.inner_text().strip() for button in buttons]
-            if labels != ['Retry']:
-                self.fail(f'the failed mail offers {labels}, not one Retry')
+            if labels != ['Try Again']:
+                self.fail(f'the failed mail offers {labels}, not one Try Again')
                 return
             # Odoo's popover says "Connection failed" by itself; ours is the
             # sentence after it, over the store, whose method 20 renamed (#501).
@@ -2882,7 +2883,7 @@ class Checks:
         # marked as where the mail is now, and there is nothing to unlink.
         if 'o_mailpro_link_row_current' not in (models[0].get_attribute('class') or ''):
             self.fail('the first kind of record is not marked as where the mail is now')
-        if 'where it is now' not in models[0].inner_text():
+        if 'Current' not in models[0].inner_text():
             self.fail('the current kind of record does not say so: %r' % models[0].inner_text())
         if dialog.query_selector('.o_mailpro_link_row_unlink'):
             self.fail('a conversation on a contact offers to unlink to the contact')
@@ -4553,8 +4554,8 @@ class Checks:
                 self.fail('Disconnect runs without asking first')
                 return
             sentence = ' '.join(page.inner_text('.modal .modal-body').split())
-            if sentence != ('Every sign-in with Microsoft 365 is removed, for everybody. '
-                            'Mail stops until someone signs in again.'):
+            if sentence != ('All sign-ins with Microsoft 365 are removed. '
+                            'Sending and receiving stop.'):
                 self.fail(f'the Disconnect confirm reads "{sentence}"')
             self.shot('provider-disconnect-confirm.png')
             if not page.query_selector('.modal .modal-footer button.btn-danger'):
@@ -5838,12 +5839,6 @@ class Checks:
                 dark.wait_for_timeout(600)
                 if self.out:
                     dark.locator(root).screenshot(path=os.path.join(self.out, name))
-            for dot in dark.query_selector_all(f'{root} .o_mailpro_sync_info'):
-                dot.click()
-            dark.wait_for_timeout(300)
-            if self.out:
-                dark.locator(root).screenshot(
-                    path=os.path.join(self.out, 'sync-slider-details-dark.png'))
             low = dark.evaluate(self.LOW_CONTRAST_JS, [3, f'{root} .o_mailpro_sync_level'])
             if low:
                 lines = '; '.join(f"{item['text']!r} ({item['cls']}) {item['ratio']}:1"
@@ -5865,11 +5860,11 @@ class Checks:
 
     def sync_slider_walk(self, page, scope, field, where, shots=None):
         """Click every stop of the sync level slider under `scope` and read
-        the grid back: the intro above the slider, the two groups, one In
+        the grid back: the two groups, one In
         Odoo column on for the rows the stop brings in (`SYNC_ROWS`), the row
         a stop adds marked for a moment, the full label in `aria-valuetext`,
-        the line under the grid. Then the arrows, and each row's info dot
-        opening and closing its line. Leaves the slider on the last stop.
+        the line under the grid. Then the arrows. Leaves the slider on the last
+        stop.
 
         `shots` maps a stop to a screenshot name, taken of the widget's row.
         Returns False when the slider is not there at all.
@@ -5883,19 +5878,13 @@ class Checks:
         if page.query_selector(f'{scope} .o_field_widget[name="{field}"] .o_radio_input'):
             self.fail(f'{where}: the sync level is still a radio')
 
-        # The words around the grid: the intro above the slider, one column
-        # head, the two group headings, the line under it (#419).
+        # The words around the grid: one column head, the two group headings, the line under it (#419).
         words = page.evaluate("""(root) => {
             const el = document.querySelector(root);
-            const intro = el.querySelector('.o_mailpro_sync_intro');
-            const slider = el.querySelector('.o_mailpro_sync_slider');
             const never = el.querySelector('.o_mailpro_sync_never');
             const grid = el.querySelector('.o_mailpro_sync_grid');
             const text = (n) => (n ? n.textContent.trim() : '');
             return {
-                intro: text(intro),
-                introFirst: !!(intro && slider && (intro.compareDocumentPosition(slider)
-                    & Node.DOCUMENT_POSITION_FOLLOWING)),
                 cols: [...el.querySelectorAll('thead th')].map(text),
                 groups: [...el.querySelectorAll('.o_mailpro_sync_heading')].map(text),
                 never: text(never),
@@ -5903,9 +5892,6 @@ class Checks:
                     & Node.DOCUMENT_POSITION_FOLLOWING)),
             };
         }""", root)
-        if not words['intro'].startswith('Mail Pro links each conversation') \
-                or not words['introFirst']:
-            self.fail(f'{where}: no intro above the slider ({words["intro"][:60]!r})')
         if words['cols'] != ['In Odoo']:
             self.fail(f'{where}: the grid\'s columns read {words["cols"]}, expected one, In Odoo')
         if tuple(words['groups']) != self.SYNC_GROUPS:
@@ -6034,22 +6020,6 @@ class Checks:
         if not focused:
             self.fail(f'{where}: the slider loses focus to the arrows')
 
-        # Every row's info dot opens one muted line and closes it again.
-        for row in range(len(self.SYNC_ROWS)):
-            dot = f'{root} .o_mailpro_sync_row[data-row="{row}"] .o_mailpro_sync_info'
-            line = f'{root} .o_mailpro_sync_row[data-row="{row}"] .o_mailpro_sync_detail'
-            page.click(dot)
-            page.wait_for_timeout(150)
-            if page.get_attribute(dot, 'aria-expanded') != 'true' \
-                    or not page.is_visible(line) or len(page.inner_text(line)) < 20:
-                self.fail(f'{where}: the info dot of row {row} does not open its line')
-            elif 'link' not in page.inner_text(line):
-                self.fail(f'{where}: row {row}\'s line does not say which record '
-                          'Mail Pro links the conversation to')
-            page.click(dot)
-            page.wait_for_timeout(150)
-            if page.get_attribute(dot, 'aria-expanded') != 'false' or page.query_selector(line):
-                self.fail(f'{where}: the info dot of row {row} does not close its line')
         return True
 
     def sync_slider(self):

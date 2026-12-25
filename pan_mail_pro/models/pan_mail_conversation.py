@@ -545,13 +545,13 @@ class PanMailConversation(models.AbstractModel):
         the rest honest.
         """
         if not self.env.user._is_internal():
-            raise AccessError(_("Mail Pro's inbox is for internal users."))
+            raise AccessError(_('The Inbox is for internal users only.'))
         # The screen refuses too, before it draws (`session.pan_mail_connected`),
         # and this is what makes that refusal a rule rather than a courtesy:
         # every read the Inbox makes comes through here.
         if not self.env['pan.mail.license'].sync_allowed():
-            raise AccessError(_('Connect this Odoo to Pantalytics first: Settings, '
-                                'Mail Pro, Connect to Pantalytics.'))
+            raise AccessError(_('Not connected to Pantalytics. Connect under '
+                                'Settings > Mail Pro.'))
 
     def _page(self, limit, offset, default=DEFAULT_LIMIT):
         """Clamp what the client asked for.
@@ -600,9 +600,8 @@ class PanMailConversation(models.AbstractModel):
         in_database = module.latest_version or ''
         if module.state == 'to upgrade' or (on_disk and in_database and on_disk != in_database):
             return _(
-                "Mail Pro %(on_disk)s is on the server, this database still "
-                "runs %(in_database)s. Open Apps, search for Mail Pro and "
-                "press Upgrade.",
+                'Mail Pro %(on_disk)s is on the server, this database runs '
+                '%(in_database)s. Upgrade Mail Pro in Apps.',
                 on_disk=on_disk, in_database=in_database,
             )
         # Every other failure: the line the server gave is what there is. A
@@ -1135,12 +1134,10 @@ class PanMailConversation(models.AbstractModel):
         if (mailbox.mailbox_type != 'personal'
                 or mailbox.owner_user_id != self.env.user):
             raise AccessError(
-                _('Reading a mailbox in full is for its own owner. A shared '
-                  'mailbox is read through what the sync imported.'))
+                _('Only the owner can read the whole mailbox.'))
         if verified and not self._session_verified(self._live_account(mailbox)):
             raise AccessError(_(
-                'Confirm it is you first: sign in at your mail provider from '
-                'the Inbox, then this mailbox opens here.'))
+                "Confirm it's you in the Inbox first."))
         return mailbox
 
     def _live_account(self, mailbox):
@@ -1250,7 +1247,7 @@ class PanMailConversation(models.AbstractModel):
         """
         mailbox = self._own_mailbox(mailbox_id)
         if folder not in LIVE_FOLDERS:
-            raise AccessError(_('That folder is not one this screen reads.'))
+            raise AccessError(_('This folder is not available.'))
         limit, _offset = self._page(limit, 0, default=LIVE_LIMIT)
         client = mailbox._get_client()
         account = client.resolve_receiving_account(mailbox)
@@ -1302,7 +1299,7 @@ class PanMailConversation(models.AbstractModel):
                 provider_message_id=provider_message_id,
             )
         if not message:
-            raise AccessError(_('That message is no longer in this mailbox.'))
+            raise AccessError(_('This message is no longer in the mailbox.'))
         link = self._links_for_live([message]).get(message.get('message_id') or '')
         row = self._live_row(mailbox, message, link)
         # Sanitized here, and this is the one body in the module that is not.
@@ -1387,7 +1384,7 @@ class PanMailConversation(models.AbstractModel):
         if model:
             record = self._link_model(model).browse(int(res_id or 0)).exists()
             if not record:
-                raise UserError(_('That record no longer exists.'))
+                raise UserError(_('This record no longer exists.'))
             record.check_access('write')
             target = (record._name, record.id)
         client = mailbox._get_client()
@@ -1401,7 +1398,7 @@ class PanMailConversation(models.AbstractModel):
                 provider_message_id=provider_message_id,
             )
             if not message:
-                raise AccessError(_('That message is no longer in this mailbox.'))
+                raise AccessError(_('This message is no longer in the mailbox.'))
             folder = FOLDER_SENT if self._is_own_address(mailbox, message) else FOLDER_INBOX
             imported = self.env['pan.mail.fetcher'].sudo().with_context(
                 pan_mail_force_import=True,
@@ -1430,7 +1427,7 @@ class PanMailConversation(models.AbstractModel):
         """
         mailbox = self._own_mailbox(mailbox_id)
         if action not in LIVE_ACTIONS:
-            raise AccessError(_('That is not something this screen does to a mail.'))
+            raise AccessError(_('This action is not available.'))
         client = mailbox._get_client()
         account = client.resolve_receiving_account(mailbox)
         handles = [provider_message_id]
@@ -2271,8 +2268,8 @@ class PanMailConversation(models.AbstractModel):
             # Found, but not theirs to change: say why the list is empty
             # instead of "Nothing matches that".
             return [{'model': 'notice', 'notice': True,
-                     'label': _("You can't link mail to these records. "
-                                "Ask an admin for access.")}]
+                     'label': _("You can't link mail to these records. Ask "
+                                'your administrator for access.')}]
         return rows[:MAX_LINK_TARGETS]
 
     def _unlink_row(self, current_model, partner_id):

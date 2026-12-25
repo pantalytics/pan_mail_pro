@@ -79,7 +79,7 @@ class TestTeamMailbox(MailProTestCase):
         self.assertTrue(mailbox.access_message_level)
         self.assertIn('sales@company.test cannot read facturen@company.test.',
                       mailbox.access_message)
-        self.assertIn('Give that sign-in access', mailbox.access_message)
+        self.assertIn('Give the sign-in access', mailbox.access_message)
 
     def test_check_again_after_the_fix_turns_it_green(self):
         mailbox, _probe = self._add(self._answer(kind='none', can_read='no'))
@@ -191,7 +191,7 @@ class TestTeamMailbox(MailProTestCase):
         mailbox.sync_enabled = True
         for _i in range(SYNC_FAILURE_LIMIT):
             mailbox._record_sync_failure('Microsoft refused the sign-in')
-        post = mailbox.message_ids.filtered(lambda m: 'could not read this mailbox' in (m.body or ''))[:1]
+        post = mailbox.message_ids.filtered(lambda m: 'syncs failed' in (m.body or ''))[:1]
         self.assertTrue(post)
         self.assertIn(manager.partner_id, post.partner_ids)
         self.assertEqual(mailbox.sync_status, 'failing')

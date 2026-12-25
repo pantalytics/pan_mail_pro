@@ -16,7 +16,7 @@
             <xpath expr="//list" position="inside">
                 <header>
                     <button name="action_send_connect_invite" type="object"
-                            string="Send Mail Pro invite"
+                            string="Send Mail Pro Invitation"
                             groups="base.group_system"/>
                 </header>
             </xpath>
@@ -50,6 +50,13 @@
                                  cannot open. -->
                             <field name="x_pan_mail_connect_blocker" nolabel="1" readonly="1"
                                    class="text-muted" invisible="not x_pan_mail_connect_blocker"/>
+                            <field name="x_pan_mail_finish_setup" invisible="1"/>
+                            <div invisible="not x_pan_mail_finish_setup" class="mt-2">
+                                <button type="object"
+                                        name="action_pan_mail_finish_setup"
+                                        string="Finish Setup"
+                                        class="btn-primary"/>
+                            </div>
                             <div invisible="x_pan_mail_connect_blocker">
                                 <button type="object"
                                         name="action_connect_mailbox"
@@ -67,7 +74,7 @@
                          shape the brand guide gives a settings page
                          (brand.pantalytics.com/product-ui), in Odoo's own
                          group markup. -->
-                    <group string="Connected account" invisible="not x_pan_mail_connected">
+                    <group string="Connected Account" invisible="not x_pan_mail_connected">
                         <label for="x_pan_mail_connected_as" string="Connected as"/>
                         <div>
                             <field name="x_pan_mail_connected_as" nolabel="1" readonly="1"
@@ -77,11 +84,11 @@
                                         name="action_disconnect_mailbox"
                                         string="Disconnect"
                                         class="btn-link p-0 text-danger"
-                                        confirm="Odoo will stop sending and receiving mail for this account until you connect it again."/>
+                                        confirm="Sending and receiving stop for this account."/>
                             </div>
                         </div>
                         <field name="x_default_mailbox_id"
-                               string="Default mailbox"
+                               string="Default Mailbox"
                                domain="['|', ('mailbox_type', '=', 'shared'), '&amp;', ('mailbox_type', '=', 'personal'), ('owner_user_id', '=', id)]"
                                options="{'no_create': True, 'no_open': True}"/>
                     </group>
@@ -90,7 +97,7 @@
                          Absent until the connect flow has claimed their
                          address, which it cannot before the internal domains
                          are set. -->
-                    <group string="Personal mailbox"
+                    <group string="Personal Mailbox"
                            invisible="not x_pan_mail_connected or not x_pan_mail_personal_mailbox_id">
                         <field name="x_pan_mail_personal_mailbox_id" string="Mailbox"
                                readonly="1" options="{'no_open': True}"/>
@@ -130,6 +137,13 @@
                                  cannot open. -->
                             <field name="x_pan_mail_connect_blocker" nolabel="1" readonly="1"
                                    class="text-muted" invisible="not x_pan_mail_connect_blocker"/>
+                            <field name="x_pan_mail_finish_setup" invisible="1"/>
+                            <div invisible="not x_pan_mail_finish_setup" class="mt-2">
+                                <button type="object"
+                                        name="action_pan_mail_finish_setup"
+                                        string="Finish Setup"
+                                        class="btn-primary"/>
+                            </div>
                             <div invisible="x_pan_mail_connect_blocker">
                                 <button type="object"
                                         name="action_connect_mailbox"
