@@ -158,7 +158,7 @@ class TestFirstRunDomains(_FirstRun):
         names = self.setup_model.propose_internal_domains(
             self.admin, 'rene@jmbbv.test', ['jmbbv.test', 'gmail.com', 'JMBBV.onmicrosoft.test'])
         self.assertEqual(names, ['jmbbv.test', 'jmbbv.onmicrosoft.test'])
-        self.assertEqual(self.setup_model.proposed_domains(),
+        self.assertEqual(self.setup_model._proposed_domains(),
                          [('jmbbv.test', True), ('jmbbv.onmicrosoft.test', True)])
         self.assertFalse(self.env['pan.mail.domain'].is_configured())
         self.assertTrue(self.env['pan.mail.domain'].configuration_error())
@@ -168,7 +168,7 @@ class TestFirstRunDomains(_FirstRun):
             'name': 'Plain', 'login': 'plain@jmbbv.test',
             groups_field(self.env): [(6, 0, [self.env.ref('base.group_user').id])]})
         self.assertEqual(self.setup_model.propose_internal_domains(user, 'plain@jmbbv.test'), [])
-        self.assertEqual(self.setup_model.proposed_domains(), [])
+        self.assertEqual(self.setup_model._proposed_domains(), [])
 
     def test_save_opens_the_gate_and_makes_the_admin_s_mailbox(self):
         self.sign_in()
@@ -179,7 +179,7 @@ class TestFirstRunDomains(_FirstRun):
         self.assertEqual(saved, ['jmbbv.test'])
         self.assertEqual(self.env['pan.mail.domain'].get_domains(), ['jmbbv.test'])
         self.assertFalse(self.env['pan.mail.domain'].configuration_error())
-        self.assertEqual(self.setup_model.proposed_domains(), [], 'saved, nothing is proposed')
+        self.assertEqual(self.setup_model._proposed_domains(), [], 'saved, nothing is proposed')
         mailbox = self.setup_model.first_run_mailbox()
         self.assertEqual(mailbox.email, 'rene@jmbbv.test')
         self.assertFalse(mailbox.sync_enabled, 'its sync waits for Start Sync')
