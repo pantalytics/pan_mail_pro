@@ -1950,7 +1950,7 @@ class PanMailMailbox(models.Model):
         self.ensure_one()
         self._check_manager()
         self.write({'sync_enabled': True})
-        self.env['pan.mail.setup'].finish_first_run()
+        self.env['pan.mail.setup']._finish_first_run()
         from .res_users import SETTINGS_URL  # here: res_users loads after this model
         return {'type': 'ir.actions.act_url', 'target': 'self', 'url': SETTINGS_URL}
 
@@ -1982,7 +1982,7 @@ class PanMailMailbox(models.Model):
         if self.id not in [row[0] for row in self.env.cr.fetchall()]:
             return False
         self.write({'sync_enabled': True})
-        self.env['pan.mail.setup'].finish_first_run()
+        self.env['pan.mail.setup']._finish_first_run()
         self._message_log(body=_('Sync started, because a mail was sent from this mailbox.'))
         _logger.info('[Incoming Mail] Sync started for %s after its first sent mail', self.email)
         return True
@@ -2445,7 +2445,7 @@ class PanMailMailbox(models.Model):
         mailbox is off (stopped by failures, or switched off), and the admin's
         stopped mailbox would show the test mail in place of what broke."""
         if any(record.sync_enabled for record in self):
-            self.env['pan.mail.setup'].finish_first_run()
+            self.env['pan.mail.setup']._finish_first_run()
 
     def _verify_on_save(self):
         """Ask the provider about a mailbox the moment the form saves it, so
@@ -2469,7 +2469,7 @@ class PanMailMailbox(models.Model):
         with, and is left alone. Asked from the form only, behind the same
         key as the access check."""
         Domain = self.env['pan.mail.domain']
-        domains = Domain.get_domains()
+        domains = Domain._get_domains()
         for record in self:
             if record.mailbox_type == 'shared' and record.email \
                     and not Domain.is_internal(record.email, domains=domains):
