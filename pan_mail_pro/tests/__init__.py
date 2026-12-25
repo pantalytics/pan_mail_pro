@@ -28,6 +28,7 @@ from . import test_compose_signature
 from . import test_internal_notes
 from . import test_attachments
 from . import test_system_notifications
+from . import test_sending_user
 from . import test_no_mailbox_fallback
 from . import test_admin_notification_mailbox
 from . import test_provider_contract

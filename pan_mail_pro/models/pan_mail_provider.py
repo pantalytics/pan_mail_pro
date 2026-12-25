@@ -733,7 +733,7 @@ class PanMailProvider(models.Model):
     def _compute_domain_rows(self):
         setup = self.env['pan.mail.setup']
         for record in self:
-            proposed = setup.proposed_domains()
+            proposed = setup._proposed_domains()
             rows = [{'key': 'domain:%s' % name, 'label': display_host(name),
                      'pick': True, 'check': on, 'chevron': False}
                     for name, on in proposed]
@@ -1032,7 +1032,7 @@ class PanMailProvider(models.Model):
                 return self.action_connect_myself()
             return self._open_mailbox(personal)
         if key == 'domains':
-            if self.env['pan.mail.setup'].proposed_domains():
+            if self.env['pan.mail.setup']._proposed_domains():
                 return self._open_domains_level()
             return self.env['ir.actions.act_window']._for_xml_id(
                 'pan_mail_pro.action_pan_mail_domain')
