@@ -188,7 +188,7 @@ class TestMailboxHeartbeat(MailProTestCase):
         self.mailbox.write({'state': 'error', 'error_message': 'Graph said 503'})
         self.mailbox.invalidate_recordset()
         self.assertEqual(self.mailbox.status_message,
-                         'The provider asked the sync to wait. It tries again every minute.')
+                         'Next try within a minute.')
         self.assertNotIn('Graph', self.mailbox.status_message)
 
     # ------------------------------------------------- reported to Pantalytics

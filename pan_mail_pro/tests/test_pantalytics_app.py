@@ -121,9 +121,9 @@ class TestPantalyticsAppRow(TransactionCase):
         self.assertTrue(self.env['pan.mail.setup'].credentials_set('outlook'))
         self.assertEqual(row.status, 'not_connected', 'answered, nobody signed in yet')
 
-    def test_a_pending_or_refused_key_is_not_a_connection(self):
+    def test_no_key_or_a_refused_one_is_not_a_connection(self):
         row = self.Provider.create({'provider': 'outlook'})
-        link = connect_to_pantalytics(self.env, status='pending')
+        link = connect_to_pantalytics(self.env, status='not_connected')
         self.assertFalse(row._credentials_present())
         link.status = 'invalid'
         self.assertFalse(row._credentials_present())
@@ -178,21 +178,21 @@ class TestMicrosoftStart(TransactionCase):
         self.assertEqual(call['json'], {'return_url': base + '/mail_pro/microsoft/return'})
 
     def test_no_key_no_call_and_a_pointer_to_step_1(self):
-        with self.platform(), self.assertRaisesRegex(UserError, 'Pantalytics Account'):
+        with self.platform(), self.assertRaisesRegex(UserError, 'Not connected to Pantalytics'):
             self.env['pan.mail.license'].microsoft_start('https://odoo.test/x')
         self.assertFalse(self.calls)
 
     def test_the_platform_s_refusals_are_sentences(self):
         connect_to_pantalytics(self.env)
         for status, body, words in (
-                (401, {'status': 'invalid'}, 'no longer recognises'),
-                (503, {'status': 'not_configured'}, 'not available right now'),
+                (401, {'status': 'invalid'}, 'Key refused'),
+                (503, {'status': 'not_configured'}, 'is not available'),
                 (400, {'status': 'bad_request'}, 'Try again in a minute'),
                 (403, {'status': 'owned_elsewhere'}, 'another Pantalytics workspace'),
-                (403, {'status': 'wrong_database'}, 'needs its own connection'),
-                (200, {'status': 'ok', 'state': 's'}, 'does not understand'),
+                (403, {'status': 'wrong_database'}, 'is a copy'),
+                (200, {'status': 'ok', 'state': 's'}, 'Unexpected answer'),
                 (200, {'status': 'ok', 'state': 's', 'client_id': APP_ID,
-                       'redirect_uri': 'http://plain.test/cb'}, 'does not understand')):
+                       'redirect_uri': 'http://plain.test/cb'}, 'Unexpected answer')):
             with self.subTest(status=status, body=body):
                 with self.platform(_response(status, body)), \
                         self.assertRaisesRegex(UserError, words) as caught:
@@ -451,7 +451,7 @@ class TestMicrosoftReturn(HttpCase):
         exchange, me = self._grant()
         with exchange as redeem, me:
             response = self._return(code='authcode', state='somebody-elses-state')
-        self.assertIn('Security validation failed', response.text)
+        self.assertIn('The sign-in was not verified', response.text)
         redeem.assert_not_called()
         self.assertFalse(self._accounts())
         self.assertIn(MS_APP_SESSION_KEY, self._stored(),
@@ -461,7 +461,7 @@ class TestMicrosoftReturn(HttpCase):
         exchange, me = self._grant()
         with exchange as redeem, me:
             response = self._return(code='authcode', state='platform-state-1')
-        self.assertIn('Security validation failed', response.text)
+        self.assertIn('The sign-in was not verified', response.text)
         redeem.assert_not_called()
 
     def test_a_replayed_answer_is_refused(self):
@@ -470,7 +470,7 @@ class TestMicrosoftReturn(HttpCase):
         with exchange as redeem, me:
             self._return(code='authcode', state='platform-state-1')
             replay = self._return(code='authcode', state='platform-state-1')
-        self.assertIn('Security validation failed', replay.text)
+        self.assertIn('The sign-in was not verified', replay.text)
         self.assertEqual(redeem.call_count, 1)
 
     def test_microsoft_s_refusal_reaches_the_person(self):
@@ -532,7 +532,7 @@ class TestMicrosoftReturn(HttpCase):
             response = self.url_open('/mail_pro/connect', allow_redirects=False)
         post.assert_not_called()
         self.assertEqual(response.status_code, 200)
-        self.assertIn('Settings, Mail Pro, Pantalytics Account', response.text)
+        self.assertIn('An administrator connects under Settings', response.text)
 
 
 @tagged('pan_mail_pro', 'post_install', '-at_install')

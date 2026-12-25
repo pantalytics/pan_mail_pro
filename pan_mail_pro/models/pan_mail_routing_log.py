@@ -90,10 +90,11 @@ class PanMailRoutingLog(models.Model):
         required=True,
         index=True,
     )
+    # Matching rule that decided this, if any. Empty means no rule reached the
+    # routing threshold.
     rule = fields.Char(
         string='Rule',
-        help='Matching rule that decided this, if any. Empty means no rule '
-             'reached the routing threshold.',
+        help='Empty: no rule reached the routing threshold.',
     )
     confidence = fields.Float(string='Confidence', digits=(3, 2))
     reason = fields.Char(string='Reason')
@@ -104,26 +105,29 @@ class PanMailRoutingLog(models.Model):
         model_field='model',
         index=True,
     )
+    # Display name of the destination at the time of routing. Stored rather
+    # than computed so the log stays readable after the record is renamed or
+    # deleted.
     target_name = fields.Char(
         string='Destination',
-        help='Display name of the destination at the time of routing. Stored '
-             'rather than computed so the log stays readable after the record '
-             'is renamed or deleted.',
+        help='Display name of the destination at the time of routing.',
     )
 
+    # The handle the matcher keyed this conversation on: the provider's own
+    # thread id, or the root of the References chain for providers that have
+    # none.
     thread_id = fields.Char(
         string='Thread Key',
-        help="The handle the matcher keyed this conversation on: the "
-             "provider's own thread id, or the root of the References chain "
-             "for providers that have none.",
+        help='Thread ID the matcher used.',
     )
+    # How many Message-IDs the In-Reply-To and References headers yielded.
+    # Zero on a reply means the headers were empty by the time the matcher saw
+    # them, which is a different failure from "no rule matched" and used to be
+    # indistinguishable from it.
     reference_count = fields.Integer(
         string='References Read',
         default=0,
-        help='How many Message-IDs the In-Reply-To and References headers '
-             'yielded. Zero on a reply means the headers were empty by the '
-             'time the matcher saw them, which is a different failure from '
-             '"no rule matched" and used to be indistinguishable from it.',
+        help='Message-IDs found in In-Reply-To and References.',
     )
     reference_ids = fields.Char(
         string='References',
@@ -131,28 +135,31 @@ class PanMailRoutingLog(models.Model):
     )
 
     candidate_count = fields.Integer(string='Candidates', default=0)
+    # Every candidate the ladder produced, best first, with the rule and
+    # confidence that produced it. This is the diagnosis: it shows what the
+    # matcher nearly chose.
     candidates = fields.Text(
         string='Candidates Considered',
-        help='Every candidate the ladder produced, best first, with the rule '
-             'and confidence that produced it. This is the diagnosis: it shows '
-             'what the matcher nearly chose.',
+        help='Every candidate, best first.',
     )
 
+    # The best candidate the ladder found without reaching the routing
+    # threshold. One, not a list: the screen offers a suggestion somebody
+    # accepts or ignores, and the full candidate set stays in `candidates` for
+    # whoever is debugging.
     suggested_model = fields.Char(
         string='Suggested Model',
-        help='The best candidate the ladder found without reaching the '
-             'routing threshold. One, not a list: the screen offers a '
-             'suggestion somebody accepts or ignores, and the full candidate '
-             'set stays in `candidates` for whoever is debugging.',
+        help='Best candidate below the routing threshold.',
     )
     suggested_res_id = fields.Many2oneReference(
         string='Suggested Record',
         model_field='suggested_model',
     )
+    # Display name at the time of routing, stored for the same reason as
+    # `target_name`.
     suggested_name = fields.Char(
         string='Suggestion',
-        help='Display name at the time of routing, stored for the same reason '
-             'as `target_name`.',
+        help='Display name at the time of routing.',
     )
     suggested_reason = fields.Char(
         string='Why That One',
@@ -170,12 +177,13 @@ class PanMailRoutingLog(models.Model):
         default=False,
         help='Ticked by hand once someone has looked at this row.',
     )
+    # When a person linked this conversation somewhere else by hand. The rule
+    # on this row is the one they overruled, which is what says whether a rule
+    # is worth its place.
     corrected_at = fields.Datetime(
         string='Corrected',
         readonly=True,
-        help='When a person linked this conversation somewhere else by hand. '
-             'The rule on this row is the one they overruled, which is what '
-             'says whether a rule is worth its place.',
+        help='When a person linked this conversation somewhere else by hand.',
     )
 
     @api.depends('outcome', 'candidate_count')

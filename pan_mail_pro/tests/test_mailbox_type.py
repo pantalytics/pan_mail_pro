@@ -209,7 +209,7 @@ class TestAnAliasIsTheOwnersOwn(MailProTestCase):
         self.assertEqual(account.own_addresses, 'fabio@qubic.test')
         self.assertEqual(mailbox.mailbox_type, 'shared')
         self.assertTrue(mailbox._is_sendable_by(self.other_user))
-        self.assertIn('It stays shared', mailbox.message_ids[:1].body)
+        self.assertIn('stays shared', mailbox.message_ids[:1].body)
         self.assertIn('Other User', mailbox.message_ids[:1].body)
 
     def test_own_addresses_are_for_mailbox_managers(self):
@@ -325,7 +325,7 @@ class TestExactlyOneNotificationMailbox(MailProTestCase):
         self.assertTrue(created.is_notification_mailbox)
 
     def test_unticking_the_last_one_is_refused(self):
-        with self.assertRaisesRegex(UserError, 'Open the mailbox that takes over'):
+        with self.assertRaisesRegex(UserError, 'Switch on Notification Mailbox on another'):
             self.notification_mailbox.is_notification_mailbox = False
         self.assertTrue(self.notification_mailbox.is_notification_mailbox)
 
@@ -334,12 +334,12 @@ class TestExactlyOneNotificationMailbox(MailProTestCase):
         self.assertTrue(self.notification_mailbox.is_notification_mailbox)
 
     def test_archiving_the_last_one_is_refused(self):
-        with self.assertRaisesRegex(UserError, 'Open the mailbox that takes over'):
+        with self.assertRaisesRegex(UserError, 'Switch on Notification Mailbox on another'):
             self.notification_mailbox.action_archive()
         self.assertTrue(self.notification_mailbox.active)
 
     def test_deleting_the_last_one_is_refused(self):
-        with self.assertRaisesRegex(UserError, 'Open the mailbox that takes over'):
+        with self.assertRaisesRegex(UserError, 'Switch on Notification Mailbox on another'):
             self.notification_mailbox.unlink()
         self.assertTrue(self.notification_mailbox.exists())
 

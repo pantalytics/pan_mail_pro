@@ -313,7 +313,7 @@ class TestMailLimit(TransactionCase):
         self.assertEqual(mailbox.state, 'error')
         self.assertIn('500 mails this month. Add a card to keep receiving.',
                       mailbox.error_message)
-        self.assertIn('Sending keeps working', mailbox.error_message)
+        self.assertIn('Sending works', mailbox.error_message)
         process.assert_not_called()
 
     def test_sync_now_says_why(self):
@@ -373,5 +373,5 @@ class TestMailLimit(TransactionCase):
         click asks now instead of waiting for the cron."""
         self.answer(**self.over())
         with self.server(**self.over(card=True)):
-            self.link.action_check_approval()
+            self.link.action_check_again()
         self.assertFalse(self.License.incoming_paused())

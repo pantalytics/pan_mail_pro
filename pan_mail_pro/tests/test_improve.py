@@ -18,8 +18,7 @@ from odoo.addons.pan_mail_pro.compat import config_bool
 
 
 def _with_key(env):
-    """The key connecting to Pantalytics mints: `action_connect` encrypts the
-    device token, so every link that can say yes to improving has one."""
+    """The key the first encrypted credential mints."""
     encryption_utils.get_encryption_key(env)
 
 

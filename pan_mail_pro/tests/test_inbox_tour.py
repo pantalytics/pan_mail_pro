@@ -23,11 +23,10 @@ TOUR = 'pan_mail_pro_inbox_tour'
 # filter and not a folder; the search view searches sender, subject, contact and body, never
 # the record, and within the open folder.
 SENTENCES = [
-    "Every conversation sits on an Odoo record. Your reply lands in its chatter.",
-    "Wrong record? Link it to another one. The rest of the conversation follows.",
-    "Mail that matched no other record is linked to the sender's contact. "
-    "Find it under <b>Linked to a contact</b>.",
-    "Search this folder by sender, subject or a word in the mail.",
+    "The linked Odoo record",
+    "Link to another record",
+    "Mail on the contact only: <b>Linked to a contact</b>",
+    "Search by sender, subject or text",
 ]
 
 

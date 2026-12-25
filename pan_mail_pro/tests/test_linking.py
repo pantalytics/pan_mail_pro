@@ -420,7 +420,7 @@ class TestLinkPicker(TransactionCase):
             self.skipTest('contacts are writable for every user on this database')
         rows = Conversation.link_targets(search='Vandermolen')
         self.assertEqual([row.get('notice') for row in rows], [True])
-        self.assertIn('Ask an admin', rows[0]['label'])
+        self.assertIn('Ask your administrator', rows[0]['label'])
         self.assertEqual(Conversation.link_targets(search='Nobodyhere'), [])
 
     def test_the_picker_is_for_internal_users(self):

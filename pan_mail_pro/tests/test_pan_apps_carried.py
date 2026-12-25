@@ -256,13 +256,14 @@ class TestPanAppsCarried(TransactionCase):
         link = self.License.current()
         self.assertFalse(self.License.sync_allowed())
         self.assertTrue(self.License._pan_apps_waiting())
-        self.assertIn('asked again automatically at', self.License.not_allowed_error())
+        self.assertIn('Next check:', self.License.not_allowed_error())
         self.assertNotIn('Connect this Odoo', self.License.not_allowed_error())
         row = self.account_row()
-        self.assertEqual(row.get('value'), 'Waiting for Pantalytics')
+        self.assertEqual(row.get('value'), 'Checking')
         self.assertNotIn('count', row)
-        waiting = self.level_rows(link)['waiting']
-        self.assertIn('asked again automatically at', waiting['label'])
+        rows = self.level_rows(link)
+        self.assertEqual(rows['status']['value'], 'Checking')
+        self.assertTrue(rows['next_check']['value'])
         # Within the clock: nothing more is asked of the platform.
         beats = len(self.platform.heartbeats())
         self.env['pan.mail.fetcher']._cron_fetch_incoming_mail()
@@ -274,7 +275,7 @@ class TestPanAppsCarried(TransactionCase):
         self.assertEqual(len(self.platform.heartbeats()), beats + 1)
         self.assertTrue(self.License.sync_allowed())
         self.assertFalse(self.License._pan_apps_waiting())
-        self.assertNotIn('waiting', self.level_rows(link))
+        self.assertFalse(self.level_rows(link)['next_check']['value'])
         self.assertEqual(self.own_calls, [])
 
     def test_a_refusal_shows_only_without_a_key_of_its_own(self):
@@ -411,7 +412,7 @@ class TestPanAppsCarried(TransactionCase):
         apps._heartbeat_guarded()
         link = self.License.current()
         self.assertEqual(link.status, 'revoked')
-        self.assertIn('turned off', link.last_error)
+        self.assertIn('Turned off', link.last_error)
         self.assertIn('Check Again', link.last_error)
         rows = self.level_rows(link)
         self.assertNotIn('connect_again', rows)
@@ -455,7 +456,7 @@ class TestPanAppsCarried(TransactionCase):
         rows = self.level_rows(link)
         self.assertNotIn('connect_again', rows)
         self.assertNotIn('last_error', rows)
-        self.assertIn('approval', rows['waiting']['label'])
+        self.assertIn('Approve the connection', rows['waiting']['label'])
         Apps = type(self.Link)
         with patch.object(Apps, 'action_check_approval', return_value=True) as check:
             self.assertFalse(link.action_open_row('check_again'))

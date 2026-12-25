@@ -42,7 +42,7 @@ class TestUpAndRunning(MailProTestCase):
     def test_each_dot_keeps_the_colour_the_page_drew(self):
         """The rules moved out of the view's `invisible` expressions; these
         are the shapes each colour was written for."""
-        self.link.status = 'pending'
+        self.link.status = 'not_connected'
         self.assertEqual(self.Setup.step_dots()['account'], 'todo')
         self.link.status = 'revoked'
         real_gate = self.Setup.with_context(pan_mail_pro_real_gate=True)

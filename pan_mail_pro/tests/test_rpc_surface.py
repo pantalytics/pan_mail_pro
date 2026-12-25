@@ -10,7 +10,10 @@ portal user and on an unconnected instance and expects the same, and it pins
 the public surface of the models that search as sudo, so a new public method
 there is a decision somebody made rather than a door somebody left open.
 """
+from unittest.mock import patch
+
 from odoo.exceptions import AccessError
+from odoo.service.model import get_public_method
 from odoo.tests import TransactionCase, new_test_user, tagged
 
 # Public methods that may stay public: they read nothing a plain user could
@@ -203,14 +206,33 @@ class TestRpcSurface(TransactionCase):
 
     def test_the_pantalytics_connection_is_an_administrators(self):
         License = self.env['pan.mail.license']
+        link = License.sudo().create({'status': 'canceled'})
         with self.assertRaises(AccessError):
-            License.with_user(self.plain).action_connect()
-        link = License.sudo().create({'status': 'pending'})
-        with self.assertRaises(AccessError):
-            link.with_user(self.plain).action_check_approval()
+            link.with_user(self.plain).action_check_again()
         with self.assertRaises(AccessError):
             link.with_user(self.plain).action_disconnect()
-        self.assertEqual(link.status, 'pending')
+        self.assertEqual(link.status, 'canceled')
+
+    def test_the_account_page_rows_are_an_administrators(self):
+        """The row works on pan_apps' link, which `current()` answers as the
+        superuser: its own check would pass for anybody."""
+        link = self.env['pan.mail.license'].sudo().create({'status': 'not_connected'})
+        apps = self.env['pan.apps.link'].sudo()
+        (apps.current() or apps.create({})).write(
+            {'status': 'pending', 'device_token': 'surface'})
+        with patch.object(type(apps), '_call', return_value=(200, {'status': 'pending'})) as call:
+            for who in (self.plain, self.portal, self.manager):
+                with self.subTest(who=who.login), self.assertRaises(AccessError):
+                    link.with_user(who).action_open_row('check_again')
+        call.assert_not_called()
+
+    def test_what_only_our_own_code_calls_is_not_open_to_rpc(self):
+        """Ending the first run turns on the sync of every mailbox it held,
+        and a Microsoft sign-in is started under the installation's key."""
+        for model, name in (('pan.mail.setup', '_finish_first_run'),
+                            ('pan.mail.license', 'microsoft_start')):
+            with self.subTest(method=name), self.assertRaises(AccessError):
+                get_public_method(self.env[model].with_user(self.plain), name)
 
     def test_the_sudo_lookups_are_not_public(self):
         """`match`, `lookup` and `find_for_record` searched as sudo across every

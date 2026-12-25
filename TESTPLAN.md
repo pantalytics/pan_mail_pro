@@ -332,9 +332,9 @@ zien.
 - [ ] Nieuwe database: Instellingen → Mail Pro toont alleen de rij
       **Pantalytics Account** met **Set Up**; de Inbox toont één kaart met één knop en
       geen panes; de sync-cron haalt niets op
-- [ ] **Connect to Pantalytics**: nieuw tabblad op Pantalytics met de code al
+- [ ] **Connect to Pantalytics**: Pantalytics opent in dit tabblad met de code al
       in de link, inloggen, controleren dat de pagina déze Odoo noemt,
-      goedkeuren, knop terug naar Odoo (`/mail_pro/pantalytics/return`). De rij
+      goedkeuren, knop terug naar Odoo (`/pan_apps/pantalytics/return`). De rij
       Pantalytics Account zegt nu "Connected"; de accountpagina erachter noemt
       het Pantalytics-account, de Odoo-gebruiker en het tijdstip
 - [ ] Terugknop niet gebruiken maar het tabblad sluiten: in Odoo staat de

@@ -11,7 +11,6 @@ from ..models.mail_provider_client import (
     oauth_redirect_uri,
 )
 from ..models.pan_mail_domain import address_domain, display_host, normalize_address
-from ..models.pan_mail_license import CONNECT_BACK_KEY
 from ..models.pan_mail_provider import MS_APP_SESSION_KEY, SIGN_IN_OUTCOME_KEY
 from ..models.res_users import (
     INBOX_URL,
@@ -263,7 +262,7 @@ class MailProOAuthController(http.Controller):
             _logger.error('[OAuth] Pantalytics app state validation failed for user %s',
                           request.env.user.id)
             return _result_page(False, _('Connection Failed'),
-                                _('Security validation failed. Please try connecting again.'))
+                                _('The sign-in was not verified. Connect again.'))
         del request.session[MS_APP_SESSION_KEY]
         if pending.get('admin_consent'):
             return self._admin_consent_answer(kwargs)
@@ -276,13 +275,12 @@ class MailProOAuthController(http.Controller):
             _logger.warning('[OAuth] The organization approval was not given: %s - %s',
                             kwargs.get('error'), kwargs.get('error_description'))
             return _result_page(False, _('Not approved'), _(
-                'Microsoft did not approve Mail Pro for your organization: %s')
+                'Microsoft did not approve Mail Pro: %s')
                 % (kwargs.get('error_description') or kwargs.get('error') or _('no answer')))
         _logger.info('[OAuth] Mail Pro approved for Microsoft tenant %s', kwargs.get('tenant'))
         return _result_page(True, _('Approved'), _(
-            'Mail Pro is approved for your organization. Everybody can connect '
-            'their mailbox now.'), action_url='/mail_pro/connect',
-            action_label=_('Connect your mailbox'))
+            'Mail Pro is approved for your organization.'), action_url='/mail_pro/connect',
+            action_label=_('Connect Mailbox'))
 
     def _handle_callback(self, provider, sign_in=None, **kwargs):
         """`sign_in` is the session's record of a round through the
@@ -295,7 +293,7 @@ class MailProOAuthController(http.Controller):
         if user.share:
             _logger.warning('[OAuth] Portal user %s reached the %s callback', user.id, provider)
             return _result_page(False, _('Connection Failed'),
-                                _('Only internal users connect a mailbox.'))
+                                _('Only internal users can connect a mailbox.'))
 
         # A confirm-it's-you round comes back through the same registered
         # URL and is told apart by its nonce, which lives in the session and
@@ -327,12 +325,11 @@ class MailProOAuthController(http.Controller):
                     request.session[SIGN_IN_OUTCOME_KEY] = {'kind': 'approval'}
                     return request.redirect(_sign_in_back())
                 return _result_page(False, _('Approval needed'), _(
-                    'Your Microsoft 365 organization asks an administrator to '
-                    'approve Mail Pro once. Are you that administrator? Approve '
-                    'it now. If not, ask them to sign in to Odoo and press '
-                    'Connect, then approve.'),
+                    'A Microsoft 365 administrator must approve Mail Pro once. '
+                    'If that is not you, ask them to sign in to Odoo and '
+                    'approve.'),
                     action_url='/mail_pro/connect?admin_consent=1',
-                    action_label=_('Approve for the organization'))
+                    action_label=_('Approve'))
             return _result_page(False, _('Connection Failed'),
                                 f"{error}: {kwargs.get('error_description')}")
 
@@ -345,14 +342,15 @@ class MailProOAuthController(http.Controller):
             if not received_state or not stored_state or received_state != stored_state:
                 _logger.error('[OAuth] CSRF state validation failed for user %s', user.id)
                 return _result_page(False, _('Connection Failed'),
-                                    _('Security validation failed. Please try connecting again.'))
+                                    _('The sign-in was not verified. Connect '
+                                      'again.'))
             user.sudo().write({'x_pan_mail_oauth_state': False})
 
         code = kwargs.get('code')
         if not code:
             _logger.error('[OAuth] No authorization code received from %s', provider)
             return _result_page(False, _('Connection Failed'),
-                                _('No authorization code received.'))
+                                _('Not signed in. Connect again.'))
 
         try:
             tokens = self._exchange(client, provider, code, sign_in)
@@ -368,8 +366,7 @@ class MailProOAuthController(http.Controller):
                 # the outer except turns it into a ledger row like any other
                 # failed callback.
                 raise UserError(_(
-                    'The provider did not say which address was authorized, '
-                    'so nothing was stored. Try connecting again.'))
+                    'No email address received. Connect again.'))
 
             # A sign-in the registration cannot serve -- another tenant, a
             # consumer Google account -- is refused with the reason now,
@@ -448,12 +445,12 @@ class MailProOAuthController(http.Controller):
                 request.env['pan.mail.error']._record(
                     'oauth.callback_failed', exception, level='warning')
                 return self._signed_in('warning', _(
-                    'Signed in as %s. Your mailbox is not set up yet. An '
-                    'administrator can add it in Settings, Mail Pro.') % email)
+                    'Signed in as %s. An administrator adds your mailbox under '
+                    'Settings > Mail Pro.') % email)
 
             if added:
                 return self._signed_in('success', _(
-                    'Signed in as %(email)s. %(domain)s was added to the internal domains.')
+                    'Signed in as %(email)s. Internal domain added: %(domain)s')
                     % {'email': email, 'domain': display_host(added)})
             return self._signed_in('success', _('Signed in as %s') % email)
 
@@ -515,12 +512,12 @@ class MailProOAuthController(http.Controller):
             _logger.warning('[OAuth] %s refused the identity check: %s - %s',
                             provider, error, kwargs.get('error_description'))
             return _result_page(False, _('Not confirmed'), _(
-                '%s did not confirm the sign-in. Try again from the Inbox.')
+                '%s did not confirm the sign-in. Try again.')
                 % client.provider_label(), back=back)
         code = kwargs.get('code')
         if not code:
             return _result_page(False, _('Not confirmed'), _(
-                '%s sent no sign-in back. Try again from the Inbox.')
+                '%s did not confirm the sign-in. Try again.')
                 % client.provider_label(), back=back)
         Conversation = request.env['pan.mail.conversation']
         try:
@@ -537,8 +534,7 @@ class MailProOAuthController(http.Controller):
             _logger.warning('[OAuth] %s confirmed %s, not the %s behind mailbox %s',
                             provider, identity.get('email'), account.email, mailbox.id)
             return _result_page(False, _('Not confirmed'), _(
-                'That sign-in is %(theirs)s. Sign in as %(ours)s to read this '
-                'mailbox here. Nothing changed.',
+                'Signed in as %(theirs)s. Sign in as %(ours)s instead.',
                 theirs=identity.get('email') or _('another account'),
                 ours=account.email), back=back)
         Conversation._mark_session_verified(account)
@@ -565,7 +561,7 @@ class MailProOAuthController(http.Controller):
         code = kwargs.get('code')
         if not code or not mailbox:
             return _result_page(False, _('Connection Failed'),
-                                _('No authorization code received.'), back=back)
+                                _('Not signed in. Connect again.'), back=back)
         try:
             mailbox._check_manager()
             tokens = self._exchange(client, provider, code, None)
@@ -576,8 +572,7 @@ class MailProOAuthController(http.Controller):
                 _logger.warning('[OAuth] Address sign-in for %s came back as %s',
                                 mailbox.email, email)
                 return _result_page(False, _('Connection Failed'), _(
-                    'That sign-in is %(theirs)s. Sign in as %(ours)s to connect '
-                    'this mailbox. Nothing was stored.',
+                    'Signed in as %(theirs)s. Sign in as %(ours)s instead.',
                     theirs=email or _('another account'), ours=mailbox.email),
                     action_url='/mail_pro/connect?as_address=1&mailbox_id=%d' % mailbox.id,
                     action_label=_('Sign in again'), back=back)
@@ -748,28 +743,3 @@ class MailProOAuthController(http.Controller):
         _logger.info('[OAuth] %s signed in as %s, an address of their mailbox %s: '
                      'reactivated', user.login, email, mailbox.email)
         return True
-
-
-class MailProPantalyticsController(http.Controller):
-    """Where the Pantalytics approval page sends the admin back to.
-
-    A redirect from our site after Approve, so this is not an OAuth callback
-    and nothing about it is registered anywhere. It collects the key and,
-    while setup is not finished, lands on Settings, Mail Pro: Connect is step
-    1 of that checklist and the next step (the email provider) is there, so
-    an Inbox with "No mailbox yet" is the wrong place to arrive (Rutger's
-    test, 6 Nov). Once setup is done, a reconnect lands where Connect was
-    pressed (`pan.mail.license._remember_back`), Settings when the session
-    does not say.
-    """
-
-    @http.route('/mail_pro/pantalytics/return', type='http', auth='user')
-    def pantalytics_return(self, **kwargs):
-        if request.env.user.has_group('base.group_system'):
-            link = request.env['pan.mail.license'].current()
-            if link:
-                link.collect_on_return()
-        back = request.session.pop(CONNECT_BACK_KEY, None)
-        if not request.env['pan.mail.setup'].sudo().is_ready():
-            return request.redirect(SETTINGS_URL)
-        return request.redirect(_safe_back(back, SETTINGS_URL))

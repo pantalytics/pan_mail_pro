@@ -46,13 +46,13 @@
                              production it is a copy of. -->
                         <button t-if="this.isAdmin" type="button" class="btn btn-primary btn-sm o_mailpro_gate_connect"
                                 t-att-disabled="this.state.connecting"
-                                t-on-click="this.connectPantalytics">Connect to Pantalytics</button>
+                                t-on-click="this.connectPantalytics" t-esc="this.gateButton"/>
                     </div>
                 </div>
                 <div class="o_mailpro_gate d-flex flex-column align-items-center justify-content-center flex-grow-1 text-center">
-                    <h2 class="o_mailpro_gate_title">Not connected to Pantalytics</h2>
-                    <p t-if="this.isAdmin" class="o_mailpro_gate_text">Connect this Odoo with the button above.</p>
-                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to connect it.</p>
+                    <h2 class="o_mailpro_gate_title" t-esc="this.state.gate.title"/>
+                    <p t-if="this.state.gate.note" class="o_mailpro_gate_text" t-esc="this.state.gate.note"/>
+                    <p t-elif="!this.isAdmin" class="o_mailpro_gate_text">Ask your administrator</p>
                 </div>
             </div>
             <!-- No mailbox on the database yet: the way back to the setup
@@ -67,9 +67,8 @@
                     </div>
                 </div>
                 <div class="o_mailpro_gate o_mailpro_gate_no_mailbox d-flex flex-column align-items-center justify-content-center flex-grow-1 text-center">
-                    <h2 class="o_mailpro_gate_title">No mailbox yet</h2>
-                    <p t-if="this.isAdmin" class="o_mailpro_gate_text">Finish the setup with the button above.</p>
-                    <p t-else="" class="o_mailpro_gate_text">Ask an administrator to add one.</p>
+                    <h2 class="o_mailpro_gate_title">No Mailbox</h2>
+                    <p t-if="!this.isAdmin" class="o_mailpro_gate_text">Ask your administrator</p>
                 </div>
             </div>
             <t t-else="">
@@ -398,12 +397,11 @@
                              refuses the live read regardless; this is only
                              how the reader gets to the sign-in. -->
                         <div t-if="this.verifyNeeded" class="o_mailpro_verify" role="region" aria-label="Confirm it's you">
-                            <p t-if="this.verifyInfo.uses_oauth">Sign in with <t t-esc="this.verifyInfo.provider_label"/> to see your whole mailbox.</p>
-                            <p t-else="">Enter your mailbox password to see your whole mailbox.</p>
+                            <p>Sign in to see your whole mailbox</p>
                             <button type="button" class="btn btn-secondary btn-sm o_mailpro_verify_action"
                                     t-on-click="this.verifyMailbox">
                                 <t t-if="this.verifyInfo.uses_oauth">Sign in with <t t-esc="this.verifyInfo.provider_label"/></t>
-                                <t t-else="">Enter mailbox password</t>
+                                <t t-else="">Enter Password</t>
                             </button>
                         </div>
                         <t t-if="this.state.loading and !this.state.conversations.length">
@@ -418,33 +416,21 @@
                                  mail appears here" would say the mail does not
                                  exist, when it may be one mailbox over. -->
                             <div t-if="this.searching" class="o_mailpro_empty">
-                                <h3 class="o_mailpro_empty_title">Nothing matches that search in <t t-esc="this.folderLabel"/>.</h3>
+                                <h3 class="o_mailpro_empty_title">No Results</h3>
                                 <p class="o_mailpro_empty_text" t-esc="this.searchScope"/>
                             </div>
                             <div t-elif="this.isLive and !this.state.liveConnected" class="o_mailpro_empty">
-                                <h3 class="o_mailpro_empty_title">This mailbox is not connected.</h3>
-                                <p class="o_mailpro_empty_text">
-                                    Reading your own mailbox needs working credentials for it.
-                                </p>
+                                <h3 class="o_mailpro_empty_title">Mailbox Not Connected</h3>
                             </div>
                             <div t-elif="this.isLive" class="o_mailpro_empty">
-                                <h3 class="o_mailpro_empty_title">Nothing in <t t-esc="this.folderLabel"/>.</h3>
-                                <p class="o_mailpro_empty_text">
-                                    This is your mailbox itself, read as it is right now.
-                                </p>
+                                <h3 class="o_mailpro_empty_title">No Mail</h3>
                             </div>
                             <!-- Before the proof, Archive and Deleted are the
                                  confirm line above and nothing else: "Nothing
                                  in Archive" would say the folder is empty when
                                  it has not been read. -->
                             <div t-elif="!this.verifyNeeded" class="o_mailpro_empty">
-                                <h3 class="o_mailpro_empty_title">Nothing in <t t-esc="this.folderLabel"/> yet.</h3>
-                                <p t-if="this.state.folder === 'drafts'" class="o_mailpro_empty_text">
-                                    Mail you save instead of sending appears here.
-                                </p>
-                                <p t-else="" class="o_mailpro_empty_text">
-                                    New mail appears here as it arrives.
-                                </p>
+                                <h3 class="o_mailpro_empty_title">No Mail</h3>
                             </div>
                         </t>
                         <t t-else="">
@@ -673,13 +659,13 @@
                                 </div>
                             </div>
                             <div class="o_mailpro_unlinked">
-                                <span class="o_mailpro_unlinked_title">Not in Odoo. Only you can see this email.</span>
+                                <span class="o_mailpro_unlinked_title">Not in Odoo. Only you see this email.</span>
                                 <!-- The question this screen gets asked:
                                      where is Reply? A reply is sent on a
                                      record, so it waits for the one button
                                      above. Said here because on a phone that
                                      button is at the other end of the screen. -->
-                                <div class="o_mailpro_unlinked_hint">Add it to Odoo to reply.</div>
+                                <div class="o_mailpro_unlinked_hint">Add to Odoo to reply</div>
                             </div>
                         </div>
                         <div class="o_mailpro_messages">
@@ -759,7 +745,7 @@
                                     <!-- Where Reply would be: a reader who
                                          may not post here is told so, not
                                          left looking for the button. -->
-                                    <span t-if="this.cannotPost" class="o_mailpro_cannot_post text-muted small">You can read this mail but not reply to it.</span>
+                                    <span t-if="this.cannotPost" class="o_mailpro_cannot_post text-muted small">Read Only</span>
                                 </div>
                                     <!--
                                         The way to the Odoo record, on a phone
@@ -887,7 +873,7 @@
                         </t>
                     </t>
                     <div t-else="" class="o_mailpro_empty">
-                        <h3 class="o_mailpro_empty_title">Pick a conversation.</h3>
+                        <h3 class="o_mailpro_empty_title">No Conversation Selected</h3>
                     </div>
                 </div>
 
@@ -925,8 +911,7 @@
                     <t t-else="">
                         <t t-if="this.showPhoneLink" t-call="pan_mail_pro.PhoneLink"/>
                         <div class="o_mailpro_empty">
-                            <h3 class="o_mailpro_empty_title">No record yet.</h3>
-                            <p class="o_mailpro_empty_text">Link this conversation and it appears here.</p>
+                            <h3 class="o_mailpro_empty_title">No Record</h3>
                             <!-- Zoom hides the way back with the rest of the
                                  screen, so the way back comes along. -->
                             <button t-if="this.panes.state.zoom" type="button"
@@ -966,7 +951,7 @@
         skeleton itself.
     -->
     <t t-name="pan_mail_pro.Slow">
-        <p class="o_mailpro_slow">This is taking longer than usual.</p>
+        <p class="o_mailpro_slow">Still loading</p>
     </t>
 
     <t t-name="pan_mail_pro.ConversationMessages">
@@ -1183,8 +1168,7 @@
                                    attachments="this.files"
                                    unlinkAttachment.bind="this.unlinkAttachment"/>
             <div t-else="" class="o_mailpro_empty">
-                <h3 class="o_mailpro_empty_title">No files on this conversation.</h3>
-                <p class="o_mailpro_empty_text">Attachments on its mail and its notes appear here.</p>
+                <h3 class="o_mailpro_empty_title">No Files</h3>
             </div>
             <!--
                 An upload needs a record to land on. A conversation linked to
@@ -1234,8 +1218,7 @@
                 </t>
             </t>
             <div t-else="" class="o_mailpro_empty">
-                <h3 class="o_mailpro_empty_title">Nothing scheduled.</h3>
-                <p class="o_mailpro_empty_text">A follow-up with a date on it lives on the record.</p>
+                <h3 class="o_mailpro_empty_title">No Activities</h3>
             </div>
         </div>
     </t>
@@ -1619,9 +1602,9 @@
             </t>
             <div t-else="" class="o_mailpro_empty">
                 <h3 class="o_mailpro_empty_title" t-esc="this.props.record.name"/>
-                <p class="o_mailpro_empty_text">This record could not be shown here.</p>
+                <p class="o_mailpro_empty_text">Not available here</p>
                 <button type="button" class="btn btn-secondary btn-sm"
-                        t-on-click="() => this.openRecord()">Open record</button>
+                        t-on-click="() => this.openRecord()">Open Record</button>
             </div>
         </div>
     </t>

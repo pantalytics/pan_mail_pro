@@ -30,14 +30,14 @@ offer something a copy refuses says so in one line instead (`copy_line`), and
 shows what production configured without a red count the copy caused
 (docs/plans/staging.md).
 
-**A copy can be connected** (pan_mail_pro#384). Connect, Check approval and
-the heartbeat run on a copy too, and say so with `staging: true`; the
+**A copy can be connected** (pan_mail_pro#384). pan_apps' Connect
+and the heartbeat run on a copy too, and say so with `staging: true`; the
 platform links it as "staging of" a production and bills it nothing. Its
 signed answer then says `staging: true` back, and that is the second way
 `database_is_copy` answers yes: a database the platform treats as a copy
 never sends through a provider and never reads a mailbox, neutralized or
-not, because nobody pays for it. The license reads its own two secrets past
-the gate (`encryption_utils.decrypt_link_secret`); they reach no mailbox.
+not, because nobody pays for it. The license reads its own key past
+the gate (`encryption_utils.decrypt_link_secret`); it reaches no mailbox.
 
 **The host can say so too** (odoo-mcp-pro-admin#598). Odoo.sh sets
 `ODOO_STAGE` on every branch, and a `staging` or `dev` branch runs on a copy

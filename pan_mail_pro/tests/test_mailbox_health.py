@@ -123,7 +123,7 @@ class TestMailboxHealth(MailProTestCase):
         self.assertEqual(mailbox.health_status, 'error')
         self.assertEqual(mailbox.status_message,
                          'sales@company.test is an alias on another mailbox. '
-                         'Use the address of a real mailbox.')
+                         'Use a real mailbox address.')
 
     def test_an_owner_who_cannot_read_their_mailbox_is_an_error(self):
         mailbox = self.personal_mailbox
