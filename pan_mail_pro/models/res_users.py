@@ -84,11 +84,13 @@ class ResUsers(models.Model):
         store=True,
         help='The address the provider reported when this user signed in.',
     )
+    # The mailbox this user sends from unless they pick another one in the
+    # composer.
     x_default_mailbox_id = fields.Many2one(
         'pan.mail.mailbox',
         user_writeable=True,
         string='Default mailbox',
-        help='The mailbox this user sends from unless they pick another one in the composer.',
+        help='Default sender for this user.',
     )
 
     # CSRF nonce for one authorization round trip. It lives here rather than on
@@ -107,12 +109,13 @@ class ResUsers(models.Model):
     # asking an administrator for it makes a privacy decision somebody else's.
     # It is the mailbox's own `sync_level`, read and written through here so
     # there is one ladder and not a second copy of it.
+    # This user's own address. Shared mailboxes are the workspace's and are
+    # configured under Settings.
     x_pan_mail_personal_mailbox_id = fields.Many2one(
         'pan.mail.mailbox',
         string='My Mailbox',
         compute='_compute_pan_mail_personal_mailbox',
-        help='This user\'s own address. Shared mailboxes are the workspace\'s '
-             'and are configured under Settings.',
+        help="This user's own address.",
     )
 
     x_pan_mail_sync_level = fields.Selection(
@@ -128,8 +131,9 @@ class ResUsers(models.Model):
     # nowhere else: Settings > Mail Pro is a page they cannot open.
     x_pan_mail_connect_blocker = fields.Char(
         compute='_compute_pan_mail_connect_blocker',
-        help='What has to happen before this user can connect a mailbox.',
     )
+    # The blocker is the setup, and the reader can finish it: a button.
+    x_pan_mail_finish_setup = fields.Boolean(compute='_compute_pan_mail_connect_blocker')
 
     # A copy starts no sign-in, so the Mail Pro tab of somebody who is not
     # signed in holds nothing there: no tab, rather than one with a lone word.
@@ -209,8 +213,7 @@ class ResUsers(models.Model):
                 {'rows': [
                     {'key': 'disconnect', 'label': _('Disconnect'), 'destructive': True,
                      'chevron': False,
-                     'confirm': _('Odoo will stop sending and receiving mail for this '
-                                  'account until you connect it again.')},
+                     'confirm': _('Sending and receiving stop for this account.')},
                 ]},
             ]})
 
@@ -222,6 +225,7 @@ class ResUsers(models.Model):
             'x_pan_mail_tab_hidden',
             'x_default_mailbox_id',
             'x_pan_mail_connect_blocker',
+            'x_pan_mail_finish_setup',
             'x_pan_mail_connected',
             'x_pan_mail_connected_as',
             'x_pan_mail_personal_mailbox_id',
@@ -313,17 +317,16 @@ class ResUsers(models.Model):
         self.ensure_one()
         if len(self._pan_mail_own_senders(archived_ok=archived_ok)) > 1:
             return _(
-                'User "%s" has more than one mailbox and no default mailbox. Pick '
-                'Send From in the full composer, or ask an administrator to set the '
-                'Default Mailbox on the user.', self.name)
+                '%s has several mailboxes and no default. Pick Send From, or '
+                'set the Default Mailbox on the user.', self.name)
         client = get_provider_client(self.env, self.env['pan.mail.provider'].current_code())
         if client.uses_oauth and not self.x_pan_mail_connected:
             return _(
-                'User "%s" has not connected an email account yet. Open My '
-                'Preferences, Mail Pro, and press Connect Mailbox.', self.name)
+                '%s has no connected mailbox. Connect it under My Preferences '
+                '> Mail Pro.', self.name)
         return _(
-            'User "%s" has no mailbox to send from. An administrator adds one under '
-            'Settings → Mail Pro → Mailboxes.', self.name)
+            '%s has no mailbox to send from. An administrator adds one under '
+            'Settings > Mail Pro.', self.name)
 
     @api.depends('x_pan_mail_personal_mailbox_id')
     def _compute_pan_mail_sync_level(self):
@@ -391,18 +394,17 @@ class ResUsers(models.Model):
             # A portal login is a customer. Nothing in the OAuth round trip
             # asks who consented, so this is where a customer's Gmail is kept
             # from becoming a company mailbox the cron syncs.
-            raise AccessError(_('Only internal users connect a mailbox.'))
+            raise AccessError(_('Only internal users can connect a mailbox.'))
         provider = provider or self.env['pan.mail.provider'].current().provider
         if not provider:
             raise UserError(_(
-                'No email provider is set up yet. An administrator picks one '
-                'under Settings > Mail Pro before anybody can connect.'
+                'No email provider. An administrator adds one under Settings > '
+                'Mail Pro.'
             ))
         client = get_provider_client(self.env, provider)
         if not client.uses_oauth:
             raise UserError(_(
-                'An IMAP/SMTP mailbox has no sign-in screen. An administrator '
-                'enters its server, login and password on the account.'
+                'IMAP/SMTP mailboxes are set by an administrator.'
             ))
         License = self.env['pan.mail.license']
         account = self.sudo().x_pan_mail_account_ids.filtered(
@@ -469,8 +471,14 @@ class ResUsers(models.Model):
     @api.depends_context('uid')
     def _compute_pan_mail_connect_blocker(self):
         blocker = self._pan_mail_connect_blocker()
+        finish = blocker == _('Setup not finished')
         for user in self:
             user.x_pan_mail_connect_blocker = blocker
+            user.x_pan_mail_finish_setup = finish
+
+    def action_pan_mail_finish_setup(self):
+        """Settings, Mail Pro: what is left of the setup is there."""
+        return {'type': 'ir.actions.act_url', 'url': SETTINGS_URL, 'target': 'self'}
 
     @api.model
     def _pan_mail_connect_blocker(self, link=None, sync_allowed=None):
@@ -506,21 +514,24 @@ class ResUsers(models.Model):
             # one line takes the button's place (docs/plans/staging.md).
             return copy_line(self.env)
         if self.env.user.has_group('base.group_system'):
-            setup = _('Finish the setup under Settings > Mail Pro, then connect here.')
+            # With the button Finish Setup under it (`x_pan_mail_finish_setup`).
+            setup = _('Setup not finished')
         else:
-            setup = _('Ask your administrator to finish setting up Mail Pro.')
+            setup = _('Setup not finished. Ask your administrator.')
         provider = self.env['pan.mail.provider'].current().provider
         if not provider:
             return setup
         if not get_provider_client(self.env, provider).uses_oauth:
-            return _('An IMAP/SMTP mailbox is connected by an administrator, '
-                     'on the account.')
+            return _('Set by an administrator')
         if not self.env['pan.mail.setup'].credentials_set(provider):
             return setup
         if sync_allowed is None:
             License = self.env['pan.mail.license'] if link is None else link
-            sync_allowed = License.sync_allowed()
-        if not sync_allowed:
+            if not License.sync_allowed():
+                return License.waiting_message() if License.checking() else setup
+        elif not sync_allowed:
+            # The page load brings the answer and asks only whether, on one
+            # lookup of the link: which sentence is a question for the tab.
             return setup
         if not self.env['pan.mail.domain'].is_configured():
             return setup
@@ -657,7 +668,7 @@ class ResUsers(models.Model):
             'tag': 'display_notification',
             'params': {
                 'title': _('Disconnected'),
-                'message': _('Your email account has been disconnected.'),
+                'message': _('Mailbox disconnected'),
                 'type': 'info',
                 'sticky': False,
                 'next': {'type': 'ir.actions.client', 'tag': 'soft_reload'},
@@ -678,13 +689,13 @@ class ResUsers(models.Model):
         if not self.env.su and not self.env.user.has_group(
                 'pan_mail_pro.group_mail_mailbox_manager'):
             raise AccessError(_(
-                'Only a mailbox manager can ask users to connect their mailbox.'))
+                'Only mailbox managers can invite users.'))
         sent = self._send_connect_invites()
         skipped = len(self) - sent
-        message = _('Asked %d user(s) to connect their mailbox.') % sent
+        message = _('Invitations sent: %d.') % sent
         if skipped:
             message += ' ' + _(
-                '%d were skipped: already connected, or nothing to connect.'
+                'Skipped: %d.'
             ) % skipped
         return {
             'type': 'ir.actions.client',

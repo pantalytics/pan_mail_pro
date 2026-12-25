@@ -12,6 +12,7 @@ the customer's own, the internal domains, and Disconnect for everybody.
 import json
 from unittest.mock import patch
 
+from odoo import fields
 from odoo.exceptions import AccessError, UserError
 from odoo.tests import TransactionCase, tagged
 
@@ -41,7 +42,8 @@ class TestSetupRowsFirstSetUp(TransactionCase):
 
     def _connect_pantalytics(self):
         return self.env['pan.mail.license'].sudo().create(
-            {'status': 'active', 'key_encrypted': 'stored-key'})
+            {'status': 'active', 'key_encrypted': 'stored-key',
+             'valid_until': fields.Datetime.add(fields.Datetime.now(), days=14)})
 
     def _sign_in(self):
         self.env['pan.mail.provider'].create({
@@ -254,7 +256,8 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
     def setUp(self):
         super().setUp()
         self.link = self.env['pan.mail.license'].sudo().create(
-            {'status': 'active', 'key_encrypted': 'stored-key'})
+            {'status': 'active', 'key_encrypted': 'stored-key',
+             'valid_until': fields.Datetime.add(fields.Datetime.now(), days=14)})
         self.provider = self.env['pan.mail.provider'].create({
             'provider': 'outlook', 'registration': 'pantalytics',
             'pantalytics_client_id': 'app-id'})
@@ -425,7 +428,7 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
 
     def test_no_message_points_at_a_step_number(self):
         from ..models.pan_mail_provider import pantalytics_not_connected
-        self.assertIn('Pantalytics Account', pantalytics_not_connected())
+        self.assertIn('Not connected to Pantalytics', pantalytics_not_connected())
         self.assertNotIn('step', pantalytics_not_connected().lower())
 
     def test_disconnect_lets_go_of_every_sign_in_on_the_provider(self):
@@ -447,7 +450,7 @@ class TestSetupRowsAfterSetUp(MailProTestCase):
     def test_the_disconnect_confirm_says_it_is_everybody_s(self):
         disconnect = self._groups(self.salesperson)[-1]['rows'][0]
         self.assertEqual(disconnect['key'], 'disconnect')
-        self.assertIn('for everybody', disconnect['confirm'])
+        self.assertIn('All sign-ins', disconnect['confirm'])
 
     def test_the_rows_open_their_tables(self):
         Settings = self.env['res.config.settings']
@@ -512,7 +515,8 @@ class TestAccountPagesAreRows(TransactionCase):
         self.assertNotIn('<header', arch)
         self.env['pan.mail.license'].sudo().search([]).unlink()
         link = self.env['pan.mail.license'].sudo().create(
-            {'status': 'active', 'key_encrypted': 'stored-key', 'plan': 'Pro',
+            {'status': 'active', 'key_encrypted': 'stored-key',
+             'valid_until': fields.Datetime.add(fields.Datetime.now(), days=14), 'plan': 'Pro',
              'connected_account': 'boss@acme.test'})
         groups = json.loads(link.rows)['groups']
         facts = _by_key(groups[0]['rows'])
@@ -537,7 +541,7 @@ class TestAccountPagesAreRows(TransactionCase):
         License = type(link)
         with patch.object(License, 'dashboard_url', return_value='https://x.test/d'):
             self.assertEqual(link.action_open_row('dashboard')['url'], 'https://x.test/d')
-        with patch.object(License, 'action_check_approval', return_value=False) as check:
+        with patch.object(License, 'action_check_again', return_value=False) as check:
             link.action_open_row('check_again')
         check.assert_called_once()
         Apps = type(self.env['pan.apps.link'])

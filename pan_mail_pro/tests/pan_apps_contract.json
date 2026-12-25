@@ -5,7 +5,8 @@
     "request": {
       "db_uuid": "db-contract",
       "odoo_url": "https://odoo.example.com",
-      "module_version": "19.0.1.20.0"
+      "module_version": "19.0.1.20.0",
+      "confirm": true
     },
     "answer": {
       "http": 200,
@@ -16,13 +17,15 @@
         "verify_url": "https://mcp.pantalytics.test/admin/link",
         "verify_url_complete": "https://mcp.pantalytics.test/admin/link?code=ABCD-EFGH",
         "expires_at": "2099-01-01T09:15:00+00:00",
-        "interval_seconds": 5
+        "interval_seconds": 5,
+        "confirm_sha256": "343e8050bbde486a64b0f17367be35a3075838aa4cdf203b74491e96a80f9cc7"
       }
     }
   },
   "link_poll": {
     "request": {
-      "device_token": "device-token-of-the-contract"
+      "device_token": "device-token-of-the-contract",
+      "confirm": "confirm-of-the-contract"
     },
     "answers": {
       "pending": {
@@ -100,6 +103,7 @@
               "python": {},
               "python_lock": true
             },
+            "version": "",
             "plan": "",
             "usage": "",
             "manage_url": "https://mcp.pantalytics.test/admin/instance/7/apps/mail_pro"
@@ -144,12 +148,13 @@
               "python": {},
               "python_lock": true
             },
+            "version": "",
             "plan": "",
             "usage": "",
             "manage_url": "https://mcp.pantalytics.test/admin/instance/7/apps/mail_pro"
           }
         ],
-        "auto_update": null,
+        "auto_update": true,
         "listings": {},
         "hosted": true,
         "person": null,
