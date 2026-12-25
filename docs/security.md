@@ -121,6 +121,14 @@ over the stored parameter and nothing is written to `ir.config_parameter`.
 - **IMAP/SMTP:** the address's login and password, entered by an administrator
   and stored encrypted.
 
+## Who a Mail Is Sent As
+
+- A mail uses the mailboxes and the sign-in of the user who made it, whatever
+  author the message names. A personal mailbox sends only for its owner.
+- Mail Odoo makes itself (a scheduled action, a shop order) has no such user:
+  it leaves from the default mailbox of its author.
+- Mail made in a portal user's session leaves from the notification mailbox.
+
 ## Your Own Mailbox, Read Live
 
 The Inbox reads a user's own mailbox straight from the provider, without
