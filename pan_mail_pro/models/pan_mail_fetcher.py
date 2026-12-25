@@ -376,7 +376,7 @@ class PanMailFetcher(models.AbstractModel):
         # signatures; `_internal_domains()` reads it back, and falls back to a
         # fresh read for a caller that did not come through here (a forced
         # import from the live mailbox calls `_process_message` directly).
-        self = self.with_context(**{INTERNAL_DOMAINS_CTX: tuple(Domain.get_domains())})
+        self = self.with_context(**{INTERNAL_DOMAINS_CTX: tuple(Domain._get_domains())})
 
         # First sync: if sync_start_date is set, use it for historical sync
         # Otherwise just test connection and start from now
@@ -1513,7 +1513,7 @@ class PanMailFetcher(models.AbstractModel):
         """
         cached = self.env.context.get(INTERNAL_DOMAINS_CTX)
         if cached is None:
-            return frozenset(self.env['pan.mail.domain'].get_domains())
+            return frozenset(self.env['pan.mail.domain']._get_domains())
         return frozenset(cached)
 
     def _is_internal_domain(self, email, mailbox=None, domains=None):

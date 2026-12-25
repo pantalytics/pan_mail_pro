@@ -199,7 +199,7 @@ class TestInternalDomainFiltering(TransactionCase):
         configured one says external.
         """
         Domain = type(self.Domains)
-        with patch.object(Domain, 'get_domains', autospec=True,
+        with patch.object(Domain, '_get_domains', autospec=True,
                           side_effect=AssertionError('read the list')):
             self.assertTrue(self.Domains.is_internal(
                 'x@other.example', domains=frozenset({'other.example'})))

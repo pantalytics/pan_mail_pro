@@ -455,7 +455,7 @@ class TestOAuthCallback(HttpCase):
             response = self._callback(code='authcode', state='nonce-123')
         self.assertEqual(response.status_code, 303)
         self.assertEqual(self.env['pan.mail.domain'].sudo().get_domains(), [])
-        self.assertEqual(self.env['pan.mail.setup'].proposed_domains(), [('company.test', True)])
+        self.assertEqual(self.env['pan.mail.setup']._proposed_domains(), [('company.test', True)])
         self.assertFalse(self.env['pan.mail.mailbox'].sudo().search(
             [('email', '=ilike', 'nora@company.test')]))
 

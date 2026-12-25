@@ -5,7 +5,7 @@ from datetime import timedelta
 
 import requests
 
-from odoo import fields, models, modules, api, tools, _
+from odoo import SUPERUSER_ID, fields, models, modules, api, tools, _
 from odoo.addons.base.models.ir_mail_server import MailDeliveryException
 from odoo.addons.mail.tools.discuss import Store
 from odoo.exceptions import AccessError, UserError
@@ -113,7 +113,7 @@ class MailMail(models.Model):
     x_send_from_mailbox_id = fields.Many2one(
         'pan.mail.mailbox',
         string='Send From',
-        help="Empty: the author's default mailbox.",
+        help="Empty: the default mailbox of whoever sends it.",
     )
 
     # Written by `_fail`: this mail failed and certainly did not leave, so its
@@ -237,7 +237,7 @@ class MailMail(models.Model):
         # notification mailbox either. It fails, or goes out, on its own merits.
         if self.x_send_from_mailbox_id:
             return False
-        if not self._is_system_notification() and self._author_user():
+        if not self._is_system_notification() and self._default_route_user():
             return False
         flagged, admin, admin_sends = (
             senders if senders is not None else self._notification_senders(on_copy=on_copy))
@@ -1507,7 +1507,6 @@ class MailMail(models.Model):
         and the account is None.
         """
         self.ensure_one()
-        author_user = self._author_user()
 
         # An explicit "Send From" choice comes first, because it is the only
         # signal here that came from a person, and a person's choice is never
@@ -1520,7 +1519,7 @@ class MailMail(models.Model):
         # notifications@ while the record still named the salesperson — the
         # sender never found out (issue #39).
         if self.x_send_from_mailbox_id:
-            return self._mailbox_route(self.x_send_from_mailbox_id, author_user, on_copy)
+            return self._mailbox_route(self.x_send_from_mailbox_id, on_copy)
 
         # Nobody chose, so the mail itself decides: account mail, and system
         # mail to our own employees, is what the notification mailbox is for.
@@ -1531,49 +1530,64 @@ class MailMail(models.Model):
         # activity notification triggered by an incoming email — has no user to
         # send as. The notification mailbox is the answer by definition here,
         # not a fallback from a failed lookup.
-        if not author_user:
+        sender = self._default_route_user()
+        if not sender:
             return self._notification_route(on_copy=on_copy)
 
-        # Their default, or without one the only mailbox of their own that can
+        # The sender's default, or without one the only mailbox of their own that can
         # send. Never a shared one or a colleague's: that is a choice.
-        mailbox = author_user._pan_mail_default_sender(archived_ok=on_copy)
+        mailbox = sender._pan_mail_default_sender(archived_ok=on_copy)
         if not mailbox:
-            raise RoutingError(author_user._pan_mail_no_sender_error(
+            raise RoutingError(sender._pan_mail_no_sender_error(
                 archived_ok=on_copy))
-        return self._mailbox_route(mailbox, author_user, on_copy)
+        return self._mailbox_route(mailbox, on_copy)
 
-    def _mailbox_route(self, mailbox, author_user, on_copy=False):
+    def _mailbox_route(self, mailbox, on_copy=False):
         """A named mailbox and the credentials it sends with, or RoutingError.
 
-        Shared by the composer's explicit choice and by the author's default, so
-        neither can grow its own idea of what a permitted sender is.
+        Shared by the composer's explicit choice and by the sender's default, so
+        neither can grow its own idea of what a permitted sender is. Who that
+        sender is, `_sending_user` answers: never the author alone.
         """
         self.ensure_one()
+        sender = self._sending_user()
 
-        # Defence in depth behind `_check_mailbox_permission`, which already
-        # refused this at create time. A row can predate that check or arrive
-        # from a migration, so it is asked again here — and refused rather than
-        # rerouted. Rerouting was the older behaviour, chosen because raising
+        # A customer's session has nobody to send as and picks no mailbox. The
+        # notification mailbox is what their mail leaves from anyway, and is on
+        # the record already when such a mail is sent again.
+        if not sender and self._made_by_a_person() and not mailbox.is_notification_mailbox:
+            _logger.warning(
+                "[Outgoing Mail] Mail %s selects mailbox %s and was not made by an "
+                "internal user", self.id, mailbox.email)
+            raise RoutingError(_(
+                'Mail Pro will not send from %(mailbox)s: this mail was not made by '
+                'an employee. Only an internal user can choose a mailbox to send from.',
+                mailbox=mailbox.email,
+            ))
+
+        # The boundary for mail created under `sudo()`, which every chatter
+        # post's is: `_check_mailbox_permission` stands aside for it. Refused
+        # rather than rerouted. Rerouting was the older behaviour, chosen because raising
         # from inside the send loop stalled every mail queued behind it; that
         # constraint is gone now that a failure is recorded per mail, so the
         # security boundary gets to be a boundary.
-        if author_user and not mailbox._is_sendable_by(author_user, archived_ok=on_copy):
+        if sender and not mailbox._is_sendable_by(sender, archived_ok=on_copy):
             _logger.warning(
-                "[Outgoing Mail] Mail %s selects mailbox %s which its author %s may not use",
-                self.id, mailbox.email, author_user.login,
+                "[Outgoing Mail] Mail %s selects mailbox %s which its sender %s may not use",
+                self.id, mailbox.email, sender.login,
             )
             raise RoutingError(_(
                 'Mail Pro will not send from %(mailbox)s on behalf of "%(user)s". '
                 'A personal mailbox can only be used by its owner.',
-                mailbox=mailbox.email, user=author_user.name,
+                mailbox=mailbox.email, user=sender.name,
             ))
 
         if on_copy:
             return (mailbox, None)
         account = mailbox._get_client().resolve_sending_account(
-            mailbox, author_user=author_user)
+            mailbox, author_user=sender)
         if not account.connected:
-            raise RoutingError(mailbox._no_credentials_error(sender=author_user))
+            raise RoutingError(mailbox._no_credentials_error(sender=sender))
 
         _logger.info(f"[Outgoing Mail] Sending from {mailbox.email} (credentials: {account.email})")
         return (mailbox, account)
@@ -1716,6 +1730,41 @@ class MailMail(models.Model):
         """
         self.ensure_one()
         return self.author_id.user_ids.filtered(lambda user: not user.share)[:1]
+
+    def _made_by_a_person(self):
+        """Was this message made in somebody's session, not by Odoo itself?
+
+        `create_uid` is the real user, through `sudo()` as well, and no caller
+        can choose it. The message's and not the mail's: a post scheduled for
+        later gets its `mail.mail` from the cron. The superuser is Odoo: a
+        cron, the mail gateway, an order confirmed in the shop.
+        """
+        self.ensure_one()
+        creator = self.mail_message_id.sudo().create_uid
+        return bool(creator) and creator.id != SUPERUSER_ID
+
+    def _sending_user(self):
+        """The internal user whose mailboxes and sign-in this mail may use.
+
+        Whoever made the message. `author_id` cannot answer this: it is an
+        argument of `message_post`, so any poster could name a colleague and
+        send from that colleague's mailbox. Only on what Odoo made itself is
+        the author asked, because nobody else is there to ask. Empty for a
+        customer's session, and for Odoo's own mail without an internal author.
+        """
+        self.ensure_one()
+        if not self._made_by_a_person():
+            return self._author_user()
+        return self.mail_message_id.sudo().create_uid.filtered(lambda user: not user.share)
+
+    def _default_route_user(self):
+        """Whose default mailbox sends this when nobody chose one, or nobody.
+
+        The author still says what kind of mail it is: one attributed to a
+        customer or to the company is not a person's mail, whoever made it.
+        """
+        self.ensure_one()
+        return self._author_user() and self._sending_user()
 
 
 class MailNotification(models.Model):

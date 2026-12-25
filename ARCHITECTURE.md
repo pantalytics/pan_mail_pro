@@ -2043,8 +2043,13 @@ mail.mail._resolve_route()
         recipient partner who is one, or, with no partner, an email_to
         and email_cc that are all theirs, as Odoo's account alerts are)
     3. no author at all → notifications@ (same)
-    4. the author's default mailbox, or without one the only
+    4. the sender's default mailbox, or without one the only
        mailbox of their own that can send (never a shared one)
+  The sender is whoever made the message (`create_uid`, which
+  no caller can set), not its `author_id`, which any poster
+  can. Only on mail Odoo made itself (the superuser: a cron, a
+  shop order) is the author the sender. A mailbox named in 1
+  has to be one the sender may use, too.
   Anything unanswerable raises RoutingError and the mail FAILS.
   It is never rerouted to a different sender.
       │
@@ -3155,7 +3160,7 @@ credential gone, so the real Send From would be an empty list and the connect
 warning would ask for something that cannot work. On `x_on_test_instance` both
 are hidden, and a read-only Send From reading "Test inbox" takes the dropdown's
 place, with one line under it saying why it cannot be changed. The mail then
-leaves from the author's default mailbox or the notification mailbox, by the
+leaves from the sender's default mailbox or the notification mailbox, by the
 routing above.
 
 ---

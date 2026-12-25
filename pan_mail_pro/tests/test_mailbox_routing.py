@@ -6,7 +6,7 @@ order:
 
   1. The composer said which mailbox                -> that one
   2. It is a notification to one of our employees   -> the notification mailbox
-  3. The author has a default mailbox               -> that one
+  3. Whoever sent it has a default mailbox          -> that one
   4. There is no author at all (system mail)        -> the notification mailbox
 
 Row 1 comes first because it is the only one a person chose. Row 2 only ever
@@ -35,8 +35,8 @@ from .common import MailProTestCase, send_and_capture
 @tagged('pan_mail_pro', 'post_install', '-at_install')
 class TestMailboxRouting(MailProTestCase):
 
-    def _make_mail(self, **overrides):
-        """Create mail.mail as the salesperson but with admin rights.
+    def _make_mail(self, user=None, **overrides):
+        """Create mail.mail as the salesperson (or `user`) but with admin rights.
 
         env.user must be the salesperson (resolve_sending_account reads it for
         a shared mailbox) without hitting mail.mail's admin-only ACL.
@@ -49,7 +49,7 @@ class TestMailboxRouting(MailProTestCase):
             'author_id': self.salesperson.partner_id.id,
         }
         vals.update(overrides)
-        return self.env['mail.mail'].with_user(self.salesperson).sudo().create(vals)
+        return self.env['mail.mail'].with_user(user or self.salesperson).sudo().create(vals)
 
     # ------------------------------------------------------------------ #
     # 1. Notifications to internal users
@@ -228,7 +228,7 @@ class TestMailboxRouting(MailProTestCase):
         self.assertEqual(self.other_user.x_default_mailbox_id, self.personal_mailbox,
                          'the preference itself is not where the refusal lives')
 
-        mail = self._make_mail(author_id=self.other_user.partner_id.id)
+        mail = self._make_mail(user=self.other_user, author_id=self.other_user.partner_id.id)
         with self.assertRaises(RoutingError) as ctx:
             mail._resolve_route()
         self.assertIn(self.personal_mailbox.email, str(ctx.exception))

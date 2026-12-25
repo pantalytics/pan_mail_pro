@@ -50,6 +50,28 @@ ALLOWED_PUBLIC = {
         'link_scope', 'new_mail_recipients', 'verify_mailbox_password',
         'activity_store',
     },
+    # `get_domains` reads through the caller's own ACL and the three that
+    # write or derive ask for a mailbox manager. The rest say yes, no or one
+    # sentence.
+    'pan.mail.domain': {
+        'get_domains', 'set_domains', 'suggest_domains', 'action_add_suggested',
+        'is_configured', 'is_internal', 'should_skip', 'configuration_error',
+    },
+    # Whether set-up is done and what holds it up, in words of its own. What
+    # changes the database checks for a mailbox manager, or takes a user
+    # record. Ending the first run and reading the proposed domains do
+    # neither, so they are private.
+    'pan.mail.setup': {
+        'answers', 'credentials_set', 'provider_is_connected',
+        'notification_mailbox_usable', 'fallback_holds_mail',
+        'notification_mailbox_verified', 'blocking_step', 'phase', 'is_ready',
+        'blocking_step_label', 'propose_internal_domain',
+        'add_new_provider_domain', 'propose_notification_mailbox',
+        'first_run_done', 'first_run_mailbox', 'propose_internal_domains',
+        'toggle_proposed_domain', 'save_proposed_domains',
+        'claim_first_mailbox', 'mailbox_alert', 'step_dots', 'up_and_running',
+        'not_ready_error',
+    },
 }
 
 
@@ -149,6 +171,39 @@ class TestRpcSurface(TransactionCase):
         Domains.with_user(self.manager).set_domains(['surface.test', 'second.test'])
         self.assertEqual(sorted(Domains.get_domains()), ['second.test', 'surface.test'])
 
+    def test_the_domain_list_is_not_a_customers_to_read(self):
+        """An employee may read the list (`ir.model.access`), a portal user
+        may not; what could be on it is a mailbox manager's to ask."""
+        Domains = self.env['pan.mail.domain']
+        with self.assertRaises(AccessError):
+            Domains.with_user(self.portal).get_domains()
+        self.assertEqual(Domains.with_user(self.plain).get_domains(), ['surface.test'])
+        self.env.company.email = 'info@suggested.test'
+        for user in (self.portal, self.plain):
+            with self.subTest(user=user.login), self.assertRaises(AccessError):
+                Domains.with_user(user).suggest_domains()
+        self.assertIn('suggested.test', Domains.with_user(self.manager).suggest_domains())
+
+    def test_the_domain_rules_still_work_for_everybody(self):
+        """A send asks them as whoever sends, a customer included."""
+        Domains = self.env['pan.mail.domain'].with_user(self.portal)
+        self.assertTrue(Domains.is_configured())
+        self.assertFalse(Domains.configuration_error())
+        self.assertTrue(Domains.is_internal('colleague@surface.test'))
+        self.assertFalse(Domains.is_internal('customer@surface-customer.test'))
+
+    def test_the_first_run_is_a_managers_to_end(self):
+        Setup = self.env['pan.mail.setup']
+        self.env['ir.config_parameter'].sudo().set_param('pan_mail_pro.first_run_done', False)
+        self.env['pan.mail.mailbox'].with_context(active_test=False).search([]).write(
+            {'sync_enabled': False})
+        self.assertNotIn('finish_first_run', public_methods(self.env, 'pan.mail.setup'))
+        with self.assertRaises(AccessError):
+            self.mailbox.with_user(self.plain).action_start_sync()
+        self.assertFalse(Setup.first_run_done())
+        self.mailbox.with_user(self.manager).action_start_sync()
+        self.assertTrue(Setup.first_run_done())
+
     def test_the_pantalytics_connection_is_an_administrators(self):
         License = self.env['pan.mail.license']
         link = License.sudo().create({'status': 'canceled'})
@@ -174,7 +229,7 @@ class TestRpcSurface(TransactionCase):
     def test_what_only_our_own_code_calls_is_not_open_to_rpc(self):
         """Ending the first run turns on the sync of every mailbox it held,
         and a Microsoft sign-in is started under the installation's key."""
-        for model, name in (('pan.mail.setup', 'finish_first_run'),
+        for model, name in (('pan.mail.setup', '_finish_first_run'),
                             ('pan.mail.license', 'microsoft_start')):
             with self.subTest(method=name), self.assertRaises(AccessError):
                 get_public_method(self.env[model].with_user(self.plain), name)
