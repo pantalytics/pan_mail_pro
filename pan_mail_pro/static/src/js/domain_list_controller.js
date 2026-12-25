@@ -12,6 +12,7 @@
 import { onWillStart } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 import { useState } from "@pan_mail_pro/compat/owl";
+import { user } from "@web/core/user";
 import { useService } from "@web/core/utils/hooks";
 import { ListController } from "@web/views/list/list_controller";
 import { listView } from "@web/views/list/list_view";
@@ -22,8 +23,11 @@ export class DomainListController extends ListController {
         this.orm = useService("orm");
         this.suggestion = useState({ names: [] });
         onWillStart(async () => {
-            this.suggestion.names = await this.orm.call(
-                "pan.mail.domain", "suggest_domains", []);
+            // Only a manager can add them, so only a manager may ask.
+            if (await user.hasGroup("pan_mail_pro.group_mail_mailbox_manager")) {
+                this.suggestion.names = await this.orm.call(
+                    "pan.mail.domain", "suggest_domains", []);
+            }
         });
     }
 
