@@ -2,9 +2,8 @@
 /**
  * The sync level as a slider, with what reaches Odoo under it (#390, #419).
  *
- * Four stops, one to one with `sync_level`'s selection, in its order. Above
- * the slider one line on what Mail Pro does with a conversation; under it one
- * grid: the emails a mailbox receives and sends, in two groups, and an In
+ * Four stops, one to one with `sync_level`'s selection, in its order. Under
+ * the slider one grid: the emails a mailbox receives and sends, in two groups, and an In
  * Odoo column that follows the slider. One row is in Odoo at every stop, one
  * at none, and each stop above the first adds exactly one row.
  *
@@ -28,16 +27,13 @@ const STOPS = [
     _t("+ new contacts"),
 ];
 
-// The intro above the slider and the line under the grid. Both are true at
-// every stop: the first is what Mail Pro does, the second what no stop lets in
+// The line under the grid, true at every stop: what none of them lets in
 // (`_gate_internal_domain`, `_gate_blocked_contact`).
-const INTRO = _t("Mail Pro links each conversation to one Odoo record, such as a quote or a contact, and shows the conversation's emails on that record. The sync level decides which emails Mail Pro brings into Odoo from your mailbox. Your mail app keeps all of them.");
-const NEVER = _t("Email between colleagues on your internal domains never comes into Odoo. Neither does email with a contact who has Block Email Sync turned on.");
+const NEVER = _t("Never: internal domains and contacts with Block Email Sync");
 
 // Row `from` is the first stop at which the row is in Odoo, `null` for a row
-// no stop brings in. Each detail line is what `pan.mail.fetcher._gate_wanted`
-// and `_folders_to_sync` do and where `pan.mail.matcher` links the
-// conversation, in the reader's words; change one and change the other.
+// no stop brings in: what `pan.mail.fetcher._gate_wanted` and
+// `_folders_to_sync` do; change one and change the other.
 const GROUPS = [
     {
         name: _t("Receiving"),
@@ -45,17 +41,14 @@ const GROUPS = [
             {
                 name: _t("Replies"),
                 from: 0,
-                detail: _t("Someone replies in a conversation that is already in Odoo. Mail Pro adds the reply to that conversation, on the record it is linked to. The sender can be an existing or a new contact."),
             },
             {
-                name: _t("New conversation from an existing contact"),
+                name: _t("New conversations from existing contacts"),
                 from: 2,
-                detail: _t("Someone who is already a contact in Odoo starts a new conversation with you. Mail Pro links the conversation to the record whose number is in the subject, otherwise to that contact."),
             },
             {
-                name: _t("New conversation from a new contact"),
+                name: _t("New conversations from new contacts (adds the contact)"),
                 from: 3,
-                detail: _t("Someone who is not a contact in Odoo yet starts a new conversation with you. Mail Pro adds them as a contact, then links the conversation to the record whose number is in the subject, otherwise to the new contact."),
             },
         ],
     },
@@ -65,19 +58,17 @@ const GROUPS = [
             {
                 name: _t("Replies from your mail app"),
                 from: 1,
-                detail: _t("You reply from your mail app in a conversation that is already in Odoo. Mail Pro adds your reply to that conversation, on the record it is linked to."),
             },
             {
-                name: _t("New conversation from your mail app"),
+                name: _t("New conversations from your mail app"),
                 from: null,
-                detail: _t("You start a new conversation in your mail app, with an existing or a new contact. Mail Pro never brings it into Odoo, because it can't tell which record to link the conversation to."),
             },
         ],
     },
 ];
 
 // Every row once, numbered across the groups: the number is the row's key
-// for its info dot and its flash, and `data-row` on screen.
+// for its flash, and `data-row` on screen.
 const ROWS = GROUPS.flatMap((group) => group.rows);
 ROWS.forEach((row, index) => {
     row.index = index;
@@ -99,9 +90,8 @@ export class SyncLevelField extends Component {
         this.stops = STOPS;
         this.groups = GROUPS;
         this.rows = ROWS;
-        this.intro = INTRO;
         this.never = NEVER;
-        this.state = useState({ open: {}, flash: [] });
+        this.state = useState({ flash: [] });
         this.flashTimer = null;
         onWillUnmount(() => clearTimeout(this.flashTimer));
     }
@@ -160,10 +150,6 @@ export class SyncLevelField extends Component {
 
     onInput(ev) {
         this.choose(parseInt(ev.target.value, 10));
-    }
-
-    toggle(index) {
-        this.state.open[index] = !this.state.open[index];
     }
 }
 

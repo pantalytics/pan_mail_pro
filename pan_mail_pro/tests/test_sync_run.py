@@ -102,7 +102,7 @@ class TestSyncRun(TransactionCase):
         self.assertTrue(self.mailbox.sync_enabled)
         self.assertEqual(self.mailbox.sync_status, 'failing')
         self.assertEqual(self.mailbox.state, 'error')
-        self.assertEqual(len(self._said('could not read this mailbox')), 1)
+        self.assertEqual(len(self._said('syncs failed')), 1)
         self.assertEqual(len(self._runs()), SYNC_FAILURE_LIMIT + 2,
                          'every pass after the limit is still a try')
 
@@ -110,7 +110,7 @@ class TestSyncRun(TransactionCase):
         self.assertEqual(self.mailbox.sync_status, 'syncing')
         self.assertEqual(self.mailbox.state, 'active')
         self.assertFalse(self.mailbox.sync_retry_at)
-        self.assertEqual(len(self._said('can read this mailbox again')), 1)
+        self.assertEqual(len(self._said('Sync resumed.')), 1)
 
     def test_a_failed_run_waits_longer_each_time_up_to_an_hour(self):
         self.assertEqual([sync_retry_delay(n) for n in range(1, 10)],
@@ -135,7 +135,7 @@ class TestSyncRun(TransactionCase):
         with mute_logger('odoo.addons.pan_mail_pro.models.pan_mail_fetcher'):
             self._cron(lambda self_, mailbox: (_ for _ in ()).throw(ValueError('503')))
         self._cron(lambda self_, mailbox: None)
-        self.assertFalse(self._said('can read this mailbox again'))
+        self.assertFalse(self._said('Sync resumed.'))
         self.assertFalse(self.mailbox.sync_retry_at)
 
     def test_turning_it_on_starts_the_count_afresh(self):

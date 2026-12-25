@@ -167,14 +167,14 @@ def decrypt_value(env, encrypted_text):
 
 
 def decrypt_link_secret(env, encrypted_text):
-    """The Pantalytics key, or the device token of a pairing in progress,
-    on any database, a copy included (pan_mail_pro#384).
+    """The Pantalytics key, on any database, a copy included
+    (pan_mail_pro#384).
 
     The one read past the gate in `decrypt_value`, and the reason it is a
-    function of its own rather than a flag on that one: these two secrets
-    open the connection to Pantalytics and nothing else. No mailbox, no
-    provider, no address. A copy needs them to say it is a copy (the
-    heartbeat's `staging`) and to be linked as one. Only `pan.mail.license`
+    function of its own rather than a flag on that one: this secret
+    opens the connection to Pantalytics and nothing else. No mailbox, no
+    provider, no address. A copy needs it to say it is a copy (the
+    heartbeat's `staging`). Only `pan.mail.license`
     may call this, and `tests/test_staging.py` fails the day anything else
     does.
     """

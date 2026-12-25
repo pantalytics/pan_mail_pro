@@ -51,7 +51,8 @@ class _FirstRun(TransactionCase):
 
     def connect_pantalytics(self):
         return self.env['pan.mail.license'].sudo().create(
-            {'status': 'active', 'key_encrypted': 'stored-key'})
+            {'status': 'active', 'key_encrypted': 'stored-key',
+             'valid_until': fields.Datetime.add(fields.Datetime.now(), days=14)})
 
     def sign_in(self, email='rene@jmbbv.test'):
         provider = self.env['pan.mail.provider'].current() or \

@@ -51,17 +51,19 @@ class PanMailDraft(models.Model):
     user_id = fields.Many2one(
         'res.users', string='Author', required=True, index=True,
         ondelete='cascade', default=lambda self: self.env.user)
+    # The mailbox this draft will be sent from, and the one whose Drafts
+    # folder lists it.
     mailbox_id = fields.Many2one(
         'pan.mail.mailbox', string='Send from', index=True,
-        help="The mailbox this draft will be sent from, and the one whose "
-             "Drafts folder lists it.")
+        help='Sends from this mailbox.')
     model = fields.Char(string='Document Model', required=True)
     res_id = fields.Many2oneReference(
         string='Document', model_field='model', required=True)
+    # The message this draft replies to. It is what threads the answer for the
+    # recipient's mail client.
     parent_id = fields.Many2one(
         'mail.message', string='Answered message', ondelete='set null',
-        help="The message this draft replies to. It is what threads the "
-             "answer for the recipient's mail client.")
+        help='The message this draft replies to.')
     subject = fields.Char()
     body = fields.Html(sanitize_style=True)
     partner_ids = fields.Many2many('res.partner', string='To')
