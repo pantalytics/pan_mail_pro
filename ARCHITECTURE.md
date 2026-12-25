@@ -721,7 +721,7 @@ template selector back in the body, and Send saves the composer and calls
 `action_send_mail` itself, from the pane, because the pane is what closes when
 the mail is out.
 
-19.0.15.3.0 opens door 1: **Open in mail**, in every chatter on a record that
+19.0.15.3.0 opens door 1: **Open in Inbox** (then named Open in mail), in every chatter on a record that
 carries an emailed message. The chatter shows what is filed on one record and
 the conversation may be larger, so the button is the way across. It is drawn by
 inheriting Odoo's own `mail.Chatter` template
@@ -1103,7 +1103,7 @@ pan_mail_pro/
 │                                  # differently, resolved once against the running Odoo
 │                                  # (docs/plans/multi-version.md). Model files import from here
 ├── controllers/main.py            # /mail_pro/connect, the two OAuth callbacks (one handler),
-│                                  # /mail_pro/pantalytics/return -- see §12, The routes
+│                                  # /mail_pro/microsoft/return -- see §12, The routes
 ├── migrations/                    # One folder per schema-changing release -- see migrations/
 ├── views/  data/  security/  static/
 ├── tests/                         # see §12
@@ -1509,8 +1509,7 @@ app at none, and each stop above the first turns on exactly one more row, which
 is what makes it a ladder rather than a menu. An empty mark is a row a higher
 stop brings in, so the top stop leaves none empty; the row no stop brings in
 says Never instead of drawing a mark that waits for a stop that does not come
-(#513). Each row's info dot unfolds one
-muted line on which record Mail Pro links the conversation to; one line under
+(#513). One line under
 the grid names what no stop lets in (internal domains, Block Email Sync). The
 grid is a claim about the gates, so `tests/test_sync_level_slider.py` holds the
 widget's rows to `_reads_sent_folder`, `_syncs_new_conversations` and
@@ -3098,8 +3097,8 @@ refuses. On a copy the Inbox's gate offers the same Connect button as anywhere,
 and it pairs the copy as staging (below).
 
 **A copy is connected as staging** (pan_mail_pro#384, the platform half in
-`odoo-mcp-pro-admin` #594). `pan.mail.license` runs Connect, Check approval
-and the heartbeat on a copy as on production, and says what it is: on a
+`odoo-mcp-pro-admin` #594). pan_apps connects a copy as it connects
+production, `pan.mail.license` runs the heartbeat, and both say what it is: on a
 neutralized database, or an Odoo.sh staging or dev branch (below), the start
 call and every heartbeat carry `"staging": true`, a boolean and nothing else. It is what the database sees,
 never an echo of the last answer, which would keep a database staging for
@@ -3131,10 +3130,10 @@ Two things keep a connected copy a copy:
   #386 made the one place that asks). It is something the database sees, so
   `database_sees_a_copy` (neutralized, or the host says so) is what the start
   call and the heartbeat report as `staging`.
-- **Only the link reads past the gate.** The Pantalytics key and the
-  pairing's device token are Fernet-encrypted like everything else, and
-  `decrypt_value` refuses on a copy. They are read through
-  `encryption_utils.decrypt_link_secret` instead, which open the way to
+- **Only the link reads past the gate.** The Pantalytics key is
+  Fernet-encrypted like everything else, and
+  `decrypt_value` refuses on a copy. It is read through
+  `encryption_utils.decrypt_link_secret` instead, which opens the way to
   Pantalytics and to no mailbox. `tests/test_staging.py` fails the day
   anything but `pan_mail_license.py` calls it. A Microsoft sign-in through
   the Pantalytics app (`microsoft_start`) still stops on a copy: that is a
@@ -3627,8 +3626,8 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   is the only one** (#508). The provider row appears once the link is
   connected, and stays once it has: a link that broke later is a red count
   on the account row (the account page says `Disconnected`, `No Plan` or
-  `Incoming Paused`), never rows hiding. The row is the one action: with no link, a
-  lapsed pairing or a refused or revoked key (`DEAD_STATUSES`) it starts the
+  `Incoming Paused`), never rows hiding. The row is the one action: with no link
+  or a refused or revoked key (`DEAD_STATUSES`) it starts the
   pairing (`action_connect_open`, the same call the Inbox's gate makes);
   while pending it collects the key if it was approved or reopens the
   approval page; connected, it opens the account page, where Choose a plan,
@@ -3717,9 +3716,13 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   A carried section answered with neither (too_soon, bad_request, an answer
   pan_apps could not verify) on a row without a key of its own is
   `_pan_apps_waiting()`: `_retry_if_stuck` asks pan_apps again every
-  `RETRY_MINUTES` instead of a day later, the Settings row reads "Waiting
-  for Pantalytics" rather than a red count, and the account level and the
-  sign-in refusal say when it is asked next (`waiting_message`).
+  `RETRY_MINUTES` instead of a day later. Linked and not confirmed is one
+  state, `checking()`, on either key: the Settings row, the account page and
+  the Inbox's gate all read "Checking", the last two with Check Again
+  (`action_check_again`) and the time of the next check.
+  Once the last answer ended (`lapsed()`) nothing comes in, and the account
+  page says so in one line above that same Check Again; Settings > Apps reads
+  `checking()` too, so the two never disagree.
   **A database paired through Mail Pro keeps its key**: no migration moves
   it, nothing changes until pan_apps is connected, and the platform adopts
   the existing installation when pan_apps' heartbeat carries it. A copy is a
@@ -3740,15 +3743,15 @@ releases before 19.0.22.0.0 call, stays an alias of it.
   pan_apps' Connect; pan_apps waiting, its key is collected or its approval
   page opens again; connected, the account page (plan, usage and billing),
   whose last row, Connection, opens pan_apps' block in Settings
-  (`action_open_pan_apps`). Mail Pro's own Connect and Disconnect are no
-  longer offered there. The Inbox's gate pairs through pan_apps too
+  (`action_open_pan_apps`). Mail Pro's own Connect is gone
+  (19.0.60.7.0). The Inbox's gate pairs through pan_apps too
   (`action_connect_open` calls `pan.apps.link.action_connect`): the screen
   Connect was pressed on rides as `pan_apps_back` (Settings while setup is
   unfinished), pan_apps keeps it in the session and its return route
   (`/pan_apps/pantalytics/return`) pops it once, and on a copy pan_apps'
   start says `staging`, which the platform accepts for pan_apps as for
-  Mail Pro (`STAGING_PAIRED`). pan_apps already connected, the gate's
-  Connect opens its settings instead of pairing again.
+  Mail Pro (`STAGING_PAIRED`). pan_apps already connected, the gate
+  offers Check Again or the account page instead of pairing again.
   **Release order:** the platform, then pan_apps on every instance, then
   this version, then both `latest_version`s checked; a Mail Pro whose
   pan_apps is not installed is skipped from Odoo's module graph
@@ -4355,7 +4358,6 @@ it, and the answer belongs somewhere a reviewer reads.
 | `/mail_pro/connect` | `user` | The button in the invitation mail. Sends the user straight to their provider's consent screen, or to the settings page when the provider has none (IMAP). `?admin_consent=1` sends a Microsoft 365 administrator to approve the Pantalytics app for the organization |
 | `/microsoft_oauth/callback` | `user` | Where Microsoft returns. Validates the nonce, exchanges the code, stores the account, claims the personal mailbox |
 | `/google_oauth/callback` | `user` | The same, for Google. One implementation, two routes |
-| `/mail_pro/pantalytics/return` | `user` | Where our own approval page sends an administrator after Approve. Not an OAuth callback: it collects the key with this Odoo's own device token and lands where Connect was pressed (the Inbox's gate or Settings), as the session remembers it (#380) |
 | `/mail_pro/microsoft/return` | `user` | Where our platform sends a sign-in through the Pantalytics app back to (§9.20). Matches the state against this session's, then is the Microsoft callback with the platform's redirect URI and the PKCE verifier; also answers an administrator's approval for the organization |
 
 None of them is public. The callback writes credentials, the connect route

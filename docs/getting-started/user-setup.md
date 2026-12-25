@@ -14,9 +14,8 @@ See [IMAP/SMTP Setup](imap-setup.md).
 
 ## The banner
 
-Until you connect, a banner sits above every screen: *"Your mailbox is not
-connected yet."* Its **Connect my mailbox** button drops you straight on the
-consent screen. **Hide** dismisses it until your next sign-in.
+Until you connect, a banner sits above every screen: *"Your mailbox is not connected"*. Its
+**Connect Mailbox** button opens the consent screen. **Hide** dismisses it until your next sign-in.
 
 The banner only appears where the button would work: for an internal user who
 is not connected, once the provider is set up and signs in with Microsoft or
@@ -36,7 +35,7 @@ that is the identity your mail provider knows, which is not always the one on
 your Odoo user.
 
 An administrator can invite everybody at once: select them on the Users list
-(**Settings > Users & Companies > Users**) and click **Send Mail Pro invite**.
+(**Settings > Users & Companies > Users**) and click **Send Mail Pro Invitation**.
 
 ## Check it works
 

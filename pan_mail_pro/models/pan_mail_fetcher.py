@@ -538,10 +538,9 @@ class PanMailFetcher(models.AbstractModel):
         folder, message = stalls[0]
         subject = message.get('subject') or _('(no subject)')
         return _(
-            'Sync stopped in %(folder)s at a message that could not be '
-            'processed: "%(subject)s" (%(message_id)s). Mail behind it is not '
-            'fetched until this one succeeds; the server log has the '
-            'traceback. Nothing has been skipped.',
+            'Sync stopped in %(folder)s: "%(subject)s" (%(message_id)s) could '
+            'not be processed. Mail after it is not imported yet; nothing is '
+            'lost. See the server log.',
             folder=folder,
             subject=subject,
             message_id=message.get('provider_message_id') or _('unknown id'),

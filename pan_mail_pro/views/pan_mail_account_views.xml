@@ -59,9 +59,7 @@
                     <!-- OAuth providers: nothing to type here, the consent
                          screen fills it in. -->
                     <div class="alert alert-info" role="alert" invisible="provider == 'imap'">
-                        These credentials are granted through the provider's consent screen.
-                        Connect the account from
-                        <b>My Preferences → Mail Pro</b>, or from the dialog that opens when the provider is saved.
+                        Sign in under <b>My Preferences &gt; Mail Pro</b>
                     </div>
 
                     <notebook invisible="provider != 'imap'">

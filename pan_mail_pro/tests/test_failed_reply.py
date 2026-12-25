@@ -105,7 +105,7 @@ class TestFailedReply(TransactionCase):
         raw = ("HTTPSConnectionPool(host='graph.microsoft.com', port=443): Max retries "
                "exceeded with url: /v1.0/me (Caused by SSLError(SSLCertVerificationError()))")
         mail._keep_for_later(raw, timedelta(minutes=5))
-        self.assertTrue(mail.failure_reason.startswith('The mail provider could not be reached'))
+        self.assertTrue(mail.failure_reason.startswith('Mail provider not reachable'))
         thread = self.Conversation.read_conversation('crm.lead', self.lead.id)
         row = {row['id']: row for row in thread['messages']}[message.id]
         self.assertTrue(row['sending'])

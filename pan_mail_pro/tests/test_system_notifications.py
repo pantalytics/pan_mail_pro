@@ -279,5 +279,5 @@ class TestSystemNotifications(MailProTestCase):
         with self.mock_graph() as calls:
             mail.send()
         self.assertEqual(mail.state, 'exception')
-        self.assertIn('has not connected', mail.failure_reason)
+        self.assertIn('has no connected mailbox', mail.failure_reason)
         self.assertIsNone(calls['draft'])

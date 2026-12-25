@@ -261,7 +261,7 @@ class PanMailSetup(models.AbstractModel):
         if not blocking:
             return ''
         index, _code, label = blocking
-        return _('Step %(index)s of %(total)s — %(label)s',
+        return _('Step %(index)s of %(total)s: %(label)s',
                  index=index, total=PAGE_STEPS, label=label)
 
     # -------------------------------------------------------------------------
@@ -373,6 +373,7 @@ class PanMailSetup(models.AbstractModel):
         return bool(self.env['pan.mail.mailbox'].sudo().search_count(
             [('sync_enabled', '=', True)], limit=1))
 
+    @api.private
     @api.model
     def _finish_first_run(self):
         """The first run is over, once. The personal mailboxes it held with
@@ -575,7 +576,7 @@ class PanMailSetup(models.AbstractModel):
         is paused for want of a card; the open dot before it was connected."""
         License = self.env['pan.mail.license']
         link = License.current()
-        if not link or link.status in ('not_connected', 'pending'):
+        if not link or link.status == 'not_connected':
             return 'todo'
         if not License.sync_allowed() or link.incoming_paused():
             return 'warn'
@@ -656,12 +657,12 @@ class PanMailSetup(models.AbstractModel):
         mailbox = self.env['mail.mail']._notification_mailbox()
         if blocking and blocking[1] == 'mailboxes' and mailbox:
             return _(
-                'Nothing is synced while %(address)s, the mailbox that sends the '
-                'system email, is signed out. Sign it in again, or pick another one '
-                'under Settings → Mail Pro → Email Provider → Notification Mailbox.',
+                'Sync is paused: the notification mailbox %(address)s is '
+                'signed out. Sign in again, or pick another under Settings > '
+                'Mail Pro.',
                 address=mailbox.email)
         return _(
-            'Mail Pro is still being set up (%(step)s). Incoming mail is not '
-            'synced until every setup step is done — Settings → Mail Pro.',
+            'Setup not finished (%(step)s). Incoming mail is not synced. '
+            'Finish it under Settings > Mail Pro.',
             step=self.blocking_step_label(),
         )

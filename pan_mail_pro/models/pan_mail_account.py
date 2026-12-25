@@ -65,13 +65,14 @@ class PanMailAccount(models.Model):
         required=True,
         default=lambda self: self.env['pan.mail.provider'].current_code(),
     )
+    # The user who owns this connection. Empty for a service account that
+    # belongs to a mailbox rather than a person.
     user_id = fields.Many2one(
         'res.users',
         string='Odoo User',
         ondelete='cascade',
         index=True,
-        help='The user who owns this connection. Empty for a service account '
-             'that belongs to a mailbox rather than a person.',
+        help='Empty for a service account.',
     )
     active = fields.Boolean(default=True)
 
@@ -113,25 +114,27 @@ class PanMailAccount(models.Model):
     # directory before it fails at the first send. All of it is the
     # provider's word, written by the consent callback and never typed.
     # -------------------------------------------------------------------------
+    # The provider's own stable id for this sign-in: the object id in Entra,
+    # `sub` on Google. Survives a rename of the address.
     provider_user_id = fields.Char(
         string='Provider id', readonly=True, copy=False,
-        help="The provider's own stable id for this sign-in: the object id "
-             "in Entra, `sub` on Google. Survives a rename of the address.")
+        help='User ID at the provider.')
+    # The name the sign-in is known by at the provider (userPrincipalName on
+    # Microsoft 365), which is not always the mail address.
     principal_name = fields.Char(
         string='Sign-in name', readonly=True, copy=False,
-        help='The name the sign-in is known by at the provider '
-             '(userPrincipalName on Microsoft 365), which is not always the '
-             'mail address.')
+        help='Sign-in name at the provider.')
     # Not `display_name`: that is Odoo's own computed label on every model
     # (`_rec_name`, the address here), and a stored column of that name is
     # overwritten by the compute on every read.
     identity_name = fields.Char(
         string='Name', readonly=True, copy=False,
         help='What the provider calls the person.')
+    # The directory this sign-in belongs to: the Entra tenant id, or the
+    # Google Workspace domain.
     tenant_id = fields.Char(
         string='Tenant', readonly=True, copy=False,
-        help='The directory this sign-in belongs to: the Entra tenant id, or '
-             'the Google Workspace domain.')
+        help='Entra tenant ID or Google Workspace domain.')
     # The addresses that are this sign-in's own mailbox, as the provider
     # listed them: an alias or a second domain (fabio@x.nl on the mailbox of
     # fabio@x.com) is the person's own address, not a shared one, and only
@@ -139,17 +142,18 @@ class PanMailAccount(models.Model):
     # (`pan.mail.mailbox._owner_rule_type_of`). Empty until the provider was
     # asked; a provider that cannot say (Gmail, IMAP) never fills it, and
     # the address alone stands in.
+    # Every address mail to this sign-in's own mailbox arrives at, as the
+    # provider listed them: aliases and second domains included.
     own_addresses = fields.Char(
         string='Own addresses', readonly=True, copy=False,
         groups='pan_mail_pro.group_mail_mailbox_manager',
-        help='Every address mail to this sign-in\'s own mailbox arrives at, '
-             'as the provider listed them: aliases and second domains '
-             'included.')
+        help='All addresses of this mailbox, aliases included.')
+    # The permissions this grant carries, as the provider reported them at
+    # consent. A permission added to the module after this grant is not in it
+    # until the person reconnects.
     granted_scopes = fields.Char(
         string='Granted scopes', readonly=True, copy=False,
-        help='The permissions this grant carries, as the provider reported '
-             'them at consent. A permission added to the module after this '
-             'grant is not in it until the person reconnects.')
+        help='Permissions granted at sign-in.')
     connected_date = fields.Datetime(
         string='Connected on', readonly=True, copy=False,
         help='When this grant was made.')
@@ -163,12 +167,13 @@ class PanMailAccount(models.Model):
     # row moved to the Pantalytics app, until its person signs in once more
     # (ARCHITECTURE.md §9.20). Written by the consent callback from the round
     # that produced the tokens.
+    # The application these tokens were issued to. A refresh goes through the
+    # same one.
     registration = fields.Selection(
         [('pantalytics', "Mail Pro's Microsoft app"),
          ('own', 'Your own app registration')],
         string='Signed in through', readonly=True, copy=False,
-        help='The application these tokens were issued to. A refresh goes '
-             'through the same one.')
+        help='The application these tokens were issued to.')
 
     # -------------------------------------------------------------------------
     # IMAP / SMTP credentials
@@ -217,11 +222,12 @@ class PanMailAccount(models.Model):
         ('starttls', 'STARTTLS'),
         ('none', 'None'),
     ], string='IMAP Security', groups='base.group_system', default='ssl')
+    # IMAP folder holding sent mail. Leave empty to detect it from the
+    # server's \Sent flag, falling back to "Sent".
     imap_sent_folder = fields.Char(
         string='Sent Folder',
         groups='base.group_system',
-        help='IMAP folder holding sent mail. Leave empty to detect it from the '
-             'server\'s \\Sent flag, falling back to "Sent".',
+        help='Leave empty to detect it.',
     )
 
     smtp_host = fields.Char(
@@ -368,9 +374,8 @@ class PanMailAccount(models.Model):
                     # identity over two personal mailboxes and sends from A
                     # with B's token. Refuse, and name the way out.
                     raise UserError(_(
-                        'This Odoo user is connected as %(current)s. To connect '
-                        '%(new)s instead, first press Disconnect under My '
-                        'Preferences, Mail Pro.', current=account.email, new=email))
+                        'Connected as %(current)s. Disconnect under My '
+                        'Preferences > Mail Pro before connecting %(new)s.', current=account.email, new=email))
                 # Disconnected, and back as another address: the address
                 # changed (a rename at the provider, a wrong first consent).
                 # The row follows the person; the personal mailbox of the old
@@ -506,11 +511,9 @@ class PanMailAccount(models.Model):
                 'shared, it is the default mailbox of %s other user(s)',
                 self.email, address, mailbox.email, len(users))
             mailbox.message_post(body=_(
-                '%(provider_account)s lists %(address)s as an address of its own '
-                'mailbox, which would make this mailbox personal to %(owner)s and '
-                'stop %(users)s sending from it. It stays shared. To make it '
-                'personal, pick another default mailbox for them first, then '
-                'have %(owner)s sign in again.',
+                '%(address)s stays shared: %(users)s send from it. To make it '
+                'personal, set another default mailbox for them, then have '
+                '%(owner)s sign in again with %(provider_account)s.',
                 provider_account=self.email, address=mailbox.email,
                 owner=self.user_id.name, users=', '.join(users.mapped('name'))))
         return [address for address in addresses if address_key(address) not in held]
@@ -602,8 +605,8 @@ class PanMailAccount(models.Model):
                         account.email, account.user_id.login or '-',
                     )
                     raise AccessError(_(
-                        'Only an administrator may change the user or the address '
-                        'of an email account. %(email)s stays with whoever connected it.',
+                        'Only administrators can change the user or address of '
+                        'an email account. %(email)s stays with its owner.',
                         email=account.email,
                     ))
         result = super().write(vals)

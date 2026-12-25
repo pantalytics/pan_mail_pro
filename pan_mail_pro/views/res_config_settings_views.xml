@@ -45,7 +45,7 @@
                                        class="d-inline-block"/>
                                 <label for="x_improve" class="o_form_label ms-2 mb-0"/>
                                 <i class="fa fa-info-circle text-muted ms-2" role="img"
-                                   title="On for your Pantalytics workspace. The Mail Pro inbox reports which screens, tabs and buttons are used, and records the session with every word and field masked. Never a mail, an address, a name or a subject. Off here refuses it for this Odoo instance only."/>
+                                   title="On for your Pantalytics workspace. Sends which Inbox screens and buttons are used, and a session recording with all text masked. No email content. Applies to this Odoo instance only."/>
                             </div>
                         </div>
                     </div>
@@ -64,9 +64,8 @@
             <xpath expr="//setting[@id='email_servers_setting']" position="before">
                 <div class="alert alert-info mb-3" role="alert">
                     <i class="fa fa-info-circle me-2" title="Info"/>
-                    <strong>Mail Pro is installed.</strong>
-                    Outgoing and incoming email is handled by Mail Pro.
-                    <a href="/odoo/settings#pan_mail_pro" class="alert-link ms-1">Configure in Settings → Mail Pro</a>
+                    <strong>Email runs on Mail Pro</strong>
+                    <a href="/odoo/settings#pan_mail_pro" class="alert-link ms-1">Mail Pro Settings</a>
                 </div>
             </xpath>
         </field>

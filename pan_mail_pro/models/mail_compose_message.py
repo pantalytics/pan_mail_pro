@@ -23,11 +23,12 @@ class MailComposeMessage(models.TransientModel):
         compute='_compute_setup_warning',
         store=False
     )
+    # A neutralized copy: mail goes to the host's test inbox, so there is no
+    # mailbox to pick and nothing to connect.
     x_on_test_instance = fields.Boolean(
         string='On a Test Instance',
         compute='_compute_on_test_instance',
-        help='A neutralized copy: mail goes to the host\'s test inbox, so there '
-             'is no mailbox to pick and nothing to connect.',
+        help='Staging: email goes to the test inbox.',
     )
     x_test_send_from = fields.Char(
         string='Send From',
@@ -96,7 +97,8 @@ class MailComposeMessage(models.TransientModel):
             self.env, self.env['pan.mail.provider'].current_code()).uses_oauth
         for record in self:
             if connects and not user.x_pan_mail_account_ids.filtered('connected'):
-                record.x_setup_warning = _("Connect your email account: My Preferences, Mail Pro, Connect Mailbox.")
+                record.x_setup_warning = _('Connect your mailbox under My '
+                                           'Preferences > Mail Pro.')
             elif record.x_send_from_mailbox_id or user._pan_mail_default_sender():
                 record.x_setup_warning = False
             else:
