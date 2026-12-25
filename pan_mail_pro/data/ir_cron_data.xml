@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <data noupdate="0">
+    <!-- noupdate: rewriting a cron that is running aborts the whole upgrade, and
+         the mail fetch runs every minute. To change a cron that exists, use a
+         migration script. -->
+    <data noupdate="1">
         <!-- Incoming mail: every syncing mailbox, whatever its provider -->
         <record id="ir_cron_pan_mail_fetch_incoming_mail" model="ir.cron">
             <field name="name">Mail Pro: Fetch Incoming Mail</field>
