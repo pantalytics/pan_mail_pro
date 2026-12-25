@@ -1911,9 +1911,14 @@ class Checks:
         # internal margin. It lives in Mail + notes, which is the tab that shows
         # a note once it is written.
         page.click('.o_mailpro_tab:has-text("Mail + notes")')
-        page.wait_for_timeout(900)
-        if page.query_selector('.o_mailpro_conversation_head button:has-text("Reply")'):
+        # Wait for the tab to be drawn rather than for a fixed time: on a busy
+        # runner 900 ms was too short, and the Mail tab's Reply was still there.
+        try:
+            page.wait_for_selector('.o_mailpro_conversation_head button:has-text("Reply")',
+                                   state='detached', timeout=15000)
+        except Exception:
             self.fail('the Mail + notes tab offers Reply')
+        page.wait_for_timeout(900)
         note = page.query_selector('.o_mailpro_conversation_head button:has-text("Log note")')
         if not note:
             self.fail('there is no way to log a note')
