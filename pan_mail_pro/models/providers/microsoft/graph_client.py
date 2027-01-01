@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import base64
+import html
 import logging
 import mimetypes
 import re
@@ -9,8 +10,10 @@ import requests
 # `time` module, so it stays importable from this one.
 import time  # noqa: F401
 from datetime import datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 from odoo import models, fields, api, _
 from odoo.exceptions import UserError
+from odoo.tools import consteq
 from ....compat import attachment_bytes
 from ... import encryption_utils
 from .. import http_utils
@@ -824,17 +827,44 @@ class MicrosoftGraphClient(models.AbstractModel):
         return hint or headline or (
             _('Microsoft returned HTTP %s.') % response.status_code)
 
+    @staticmethod
+    def _may_embed(attachment_sudo, url, own_attachments):
+        """May this image go out as a part of the mail?
+
+        Only what the mail itself brings: one of its own attachments, a public
+        file, or a link that carries the file's access token. Odoo puts that
+        token on every non-public image it writes into a body (an upload, a
+        pasted image, an image that came in by mail), so it is still there in
+        a quoted reply. The rights of whoever sends are not asked: a quoted
+        text or a signature is somebody else's.
+        """
+        if attachment_sudo in own_attachments or attachment_sudo.public:
+            return True
+        # The address can come from a stranger's mail somebody is quoting, so
+        # one that does not parse is a no, never a mail that cannot be sent.
+        try:
+            query = parse_qs(urlsplit(html.unescape(url)).query)
+        except ValueError:
+            return False
+        token = query.get('access_token', [''])[0]
+        # As bytes: `consteq` raises on a text that is not ASCII.
+        return bool(token and attachment_sudo.access_token and consteq(
+            attachment_sudo.access_token.encode(), token.encode(errors='replace')))
+
     @api.model
-    def _prepare_inline_images(self, body_html):
+    def _prepare_inline_images(self, body_html, own_attachments):
         """
         Convert /web/image/ references in HTML body to cid: inline attachments.
 
         Parses the body for <img src="/web/image/ID..."> references, loads the
         corresponding ir.attachment records, and replaces the URLs with cid:
         references. Returns the modified body and Graph API inline attachment dicts.
+        An image `_may_embed` refuses keeps its URL, and Odoo's own route then
+        decides who opens it.
 
         Args:
             body_html: HTML body string
+            own_attachments: the ir.attachment records of the mail itself
 
         Returns:
             tuple: (processed_body, inline_attachments, inline_attachment_ids)
@@ -851,12 +881,18 @@ class MicrosoftGraphClient(models.AbstractModel):
 
         def _replace_with_cid(match):
             try:
-                att_id = int(match.group(1))
+                att_id = int(match.group('id'))
             except (ValueError, TypeError):
                 return match.group(0)
 
             attachment = self.env['ir.attachment'].sudo().browse(att_id)
-            if not attachment.exists() or not attachment_bytes(attachment):
+            if not attachment.exists():
+                return match.group(0)
+            if not self._may_embed(attachment, match.group('url'), own_attachments):
+                _logger.info("[Graph API] Inline image %s is not part of this mail, "
+                             "left as a link", att_id)
+                return match.group(0)
+            if not attachment_bytes(attachment):
                 return match.group(0)
 
             counter[0] += 1
@@ -878,7 +914,8 @@ class MicrosoftGraphClient(models.AbstractModel):
 
             return f'src="cid:{content_id}"'
 
-        processed_body = re.sub(r'src="[^"]*?/web/image/(\d+)[^"]*"', _replace_with_cid, body_html)
+        processed_body = re.sub(
+            r'src="(?P<url>[^"]*?/web/image/(?P<id>\d+)[^"]*)"', _replace_with_cid, body_html)
 
         if inline_attachments:
             _logger.info(f"[Graph API] Converted {len(inline_attachments)} inline image(s) to cid: references")
@@ -1103,7 +1140,8 @@ class MicrosoftGraphClient(models.AbstractModel):
         # This embeds images directly in the email so they work regardless
         # of whether the Odoo server is publicly accessible
         body_html = mail_record.body_html or mail_record.body or ''
-        body_html, inline_attachments, inline_att_ids = self._prepare_inline_images(body_html)
+        body_html, inline_attachments, inline_att_ids = self._prepare_inline_images(
+            body_html, mail_record.attachment_ids)
 
         # Build regular attachments (skip those already embedded inline)
         regular_attachments = []
