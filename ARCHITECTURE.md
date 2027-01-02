@@ -4108,6 +4108,16 @@ Two consequences, and what the module does about each:
   fails the suite. Per-user state goes in a model of its own, like
   `pan.mail.account`.
 
+### 9.22 Only the mail's own images are embedded
+
+The Graph sender turns `/web/image/<id>` in a body into an inline part. It does
+so for three kinds of image only (`_may_embed`): an attachment of the mail
+itself, a public file, and a link that carries the file's access token, which
+Odoo writes on every non-public image it puts in a body. Anything else stays a
+link, and Odoo's own route decides who opens it. The rule does not ask what the
+sender may read, because a body also holds text somebody else wrote: a quoted
+mail, a signature.
+
 ## 10. Security and permissions
 
 All Microsoft permissions are **delegated** (user context, never application) —
